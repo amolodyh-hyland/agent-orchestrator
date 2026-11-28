@@ -2942,7 +2942,7 @@ export const ChatComposer = memo(function ChatComposer({
 									// the path menu opens from a contextmenu on the tile, which bubbles to the wrapper.
 									if (file.kind !== "folder") return (
 										<AttachmentPathMenu key={file.id} path={path ?? ""}>
-											<span className="contents">
+											<span className="contents" data-menu-anchor="child">
 												<ComposerAttachmentTile
 													name={file.name}
 													bytes={"bytes" in file ? file.bytes : undefined}

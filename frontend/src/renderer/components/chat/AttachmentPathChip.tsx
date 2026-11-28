@@ -38,7 +38,10 @@ export function AttachmentPathMenu({ path, folder, children, actions }: {
 				if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
 				event.preventDefault();
 				event.stopPropagation();
-				const rect = event.currentTarget.getBoundingClientRect();
+				// A display:contents trigger has no box (its rect is all zeros); one marked data-menu-anchor="child"
+				// anchors the menu on the element it wraps instead.
+				const anchor = event.currentTarget.dataset.menuAnchor === "child" ? event.currentTarget.firstElementChild ?? event.currentTarget : event.currentTarget;
+				const rect = anchor.getBoundingClientRect();
 				event.currentTarget.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom }));
 			}}>{children}</ContextMenuTrigger>
 			<ContextMenuContent>
