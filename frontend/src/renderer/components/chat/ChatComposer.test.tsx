@@ -4460,7 +4460,8 @@ it.each(["paste", "drop", "picker"])("inserts a non-image attachment at the care
 	await placeLexicalCaret(field, 5);
 	const file = textFile("notes.txt");
 	if (source === "paste") fireEvent.paste(field, { clipboardData: clipboardData([file]) });
-	else if (source === "drop") fireEvent.drop(field, { dataTransfer: { files: [file] } });
+	// The composer lets a drop continue to the editor, which reads the drag marker, so the mock needs getData as a real DataTransfer has.
+	else if (source === "drop") fireEvent.drop(field, { dataTransfer: { files: [file], types: ["Files"], getData: () => "" } });
 	else fireEvent.change(field.closest("form")!.querySelector('input[type="file"]')!, { target: { files: [file] } });
 	await screen.findByLabelText("Remove notes.txt");
 	await waitFor(() => expect(composerWireText(field)).toBe(`Read ${path} here`));
