@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
 import { aoBridge } from "../../lib/bridge";
-import { AttachmentPathChip } from "./AttachmentPathChip";
+import { AttachmentPathChip, AttachmentPathMenu } from "./AttachmentPathChip";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -92,5 +92,63 @@ describe("attachment path chip", () => {
 		expect(await screen.findByRole("menuitem", { name: "Copy path" })).toHaveAttribute("aria-disabled", "true");
 		expect(screen.queryByRole("menuitem", { name: /Finder|File Explorer|file manager/ })).toBeNull();
 		expect(resolve).not.toHaveBeenCalled();
+	});
+});
+
+describe("attachment path menu anchor for the keyboard", () => {
+	const cleanups: Array<() => void> = [];
+	afterEach(() => cleanups.splice(0).forEach((cleanup) => cleanup()));
+	/** The point the keyboard-opened menu is anchored at: the clientX/clientY of the contextmenu the handler dispatches. */
+	function dispatchedMenuPoints(): Array<{ x: number; y: number }> {
+		const points: Array<{ x: number; y: number }> = [];
+		const record = (event: MouseEvent) => points.push({ x: event.clientX, y: event.clientY });
+		document.addEventListener("contextmenu", record);
+		cleanups.push(() => document.removeEventListener("contextmenu", record));
+		return points;
+	}
+	const rect = (left: number, bottom: number) => ({ left, bottom, top: bottom - 20, right: left + 60, width: 60, height: 20, x: left, y: bottom - 20, toJSON: () => ({}) }) as DOMRect;
+
+	it.each([["ContextMenu", false], ["F10", true]])("opens a marked display:contents wrapper's menu under its tile with %s, not at the viewport corner", async (key, shiftKey) => {
+		const points = dispatchedMenuPoints();
+		render(
+			<AttachmentPathMenu path={path}>
+				<span className="contents" data-menu-anchor="child" data-testid="wrapper">
+					<button type="button" data-testid="tile">tile</button>
+				</span>
+			</AttachmentPathMenu>,
+		);
+		// A display:contents element has no box, so its rect is all zeros; the tile inside has the real one.
+		vi.spyOn(screen.getByTestId("wrapper"), "getBoundingClientRect").mockReturnValue(rect(0, 0));
+		vi.spyOn(screen.getByTestId("tile"), "getBoundingClientRect").mockReturnValue(rect(40, 90));
+		const tile = screen.getByTestId("tile");
+		tile.focus();
+		fireEvent.keyDown(tile, { key, shiftKey });
+		expect(points).toEqual([{ x: 40, y: 90 }]);
+		expect(await screen.findByRole("menuitem", { name: "Copy path" })).toBeInTheDocument();
+	});
+
+	it.each([["ContextMenu", false], ["F10", true]])("still anchors an unmarked trigger on itself with %s", (key, shiftKey) => {
+		const points = dispatchedMenuPoints();
+		render(<AttachmentPathChip path={path} folder />);
+		const chip = screen.getByRole("button");
+		vi.spyOn(chip, "getBoundingClientRect").mockReturnValue(rect(10, 20));
+		chip.focus();
+		fireEvent.keyDown(chip, { key, shiftKey });
+		expect(points).toEqual([{ x: 10, y: 20 }]);
+	});
+
+	it("falls back to the marked wrapper itself when it has no child, without throwing", async () => {
+		const points = dispatchedMenuPoints();
+		render(
+			<AttachmentPathMenu path={path}>
+				<span data-menu-anchor="child" data-testid="wrapper" tabIndex={0} />
+			</AttachmentPathMenu>,
+		);
+		const wrapper = screen.getByTestId("wrapper");
+		vi.spyOn(wrapper, "getBoundingClientRect").mockReturnValue(rect(5, 6));
+		wrapper.focus();
+		fireEvent.keyDown(wrapper, { key: "ContextMenu" });
+		expect(points).toEqual([{ x: 5, y: 6 }]);
+		expect(await screen.findByRole("menuitem", { name: "Copy path" })).toBeInTheDocument();
 	});
 });
