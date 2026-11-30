@@ -163,6 +163,8 @@ func (c *Controller) loadSkillCatalogLocked(ctx context.Context, reload bool, re
 	if !c.skillIsCurrent(ctx) {
 		return ports.ChatSkillCatalog{}, skillError("stale_controller")
 	}
+	// Skills other agents share with this session sit beside the provider's own.
+	native = withSharedSkills(native, sharedSkillIndex(ctx, c.skillSharing, c.dataDir, c.sessionID))
 	home, _ := os.UserHomeDir()
 	native = withSkillMetadata(native, skillRoots(c.workspacePath, home))
 	for i, row := range native {

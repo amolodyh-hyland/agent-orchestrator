@@ -31,8 +31,6 @@ import {
 import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
 import { isSettingsPageOpen, useAppShortcut, useSessionShortcut } from "../hooks/useAppShortcut";
 import { useTerminateSession } from "../hooks/useTerminateSession";
-import { useBackgroundTaskReadings } from "../hooks/useBackgroundTasks";
-import { BackgroundTasksBadge } from "./BackgroundTasks";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useSessionParticipants } from "../hooks/useSessionParticipants";
 import { useCloudProjectsQuery, useRemoteProjectQuery, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
@@ -107,7 +105,6 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	// Only this machine's cloud projects start in place: a remote host's board
 	// never reads this machine's cloud settings (as useCloudCp below).
 	const localCloudBoard = !hostId && workspace?.kind === CLOUD_PROJECT_KIND;
-	const backgroundTasks = useBackgroundTaskReadings(!hostId && !localCloudBoard, projectId);
 	const cloudProjects = useCloudProjectsQuery({ enabled: localCloudBoard });
 	const offering = useCloudOffering(localCloudBoard);
 	const cloudProject = cloudProjects.data?.find((candidate) => candidate.id === projectId);
@@ -439,7 +436,6 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 						labels={boardLabels}
 						renderSessionCard={(session) => (
 							<BoardSessionCardAdapter
-								backgroundTasks={!hostId && !localCloudBoard ? <BackgroundTasksBadge session={session} reading={backgroundTasks.data?.get(session.id)} stale={backgroundTasks.isError} /> : undefined}
 								participants={participantsBySession.get(session.id)}
 								me={cloudUserId}
 								memory={memoryBySession?.get(session.id)}
@@ -494,6 +490,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 					projectName={shareTargetWorkspace?.name}
 					people={teams}
 					standaloneAgent={shareTargetWorkspace?.standaloneAgent}
+					viewOnly={Boolean(shareTarget.cloud.automationRunId)}
 				/>
 			) : null}
 		</div>

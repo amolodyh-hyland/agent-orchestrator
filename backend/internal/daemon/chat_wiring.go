@@ -27,11 +27,13 @@ type chatServiceDeps struct {
 	AppRunID           string
 	VersionRefresh     func() (time.Duration, bool)
 	HibernationEnabled func() bool
-	Drivers            ports.ChatDriverRegistry
-	Activity           *lifecycle.Manager
-	Log                *slog.Logger
-	OnAccountChanged   func(domain.SessionID, domain.AgentHarness)
-	PRChanged          func(domain.SessionID)
+	// SkillSharingEnabled reports the "Share skills between agents" setting.
+	SkillSharingEnabled func(context.Context) bool
+	Drivers             ports.ChatDriverRegistry
+	Activity            *lifecycle.Manager
+	Log                 *slog.Logger
+	OnAccountChanged    func(domain.SessionID, domain.AgentHarness)
+	PRChanged           func(domain.SessionID)
 }
 
 // chatAgentService is what the Codex account hooks need from the agent service.
@@ -98,6 +100,7 @@ func newChatServiceOptions(ctx context.Context, deps chatServiceDeps) (chatsvc.O
 		AppRunID:            deps.AppRunID,
 		ReconcileOutputType: deps.Activity.ReconcileSessionOutputType,
 		HibernationEnabled:  deps.HibernationEnabled,
+		SkillSharingEnabled: deps.SkillSharingEnabled,
 		StopProviderHost: func(ctx context.Context, id domain.SessionID) error {
 			return persistenthost.Shutdown(ctx, deps.DataDir, string(id))
 		},
@@ -183,6 +186,17 @@ func newChatServiceOptions(ctx context.Context, deps chatServiceDeps) (chatsvc.O
 			if err := sessMgr.PersistChatModel(ctx, sessionID, model); err != nil {
 				deps.Log.Warn("persist ChatUI model on session failed; a TUI rebuild may resume with a different model",
 					"sessionID", sessionID, "model", model, "error", err)
+			}
+		},
+		// Sync ChatUI's reasoning effort the same way, so a TUI rebuild resumes with it.
+		OnEffortChanged: func(sessionID domain.SessionID, effort string) {
+			sessMgr := currentSessions()
+			if sessMgr == nil {
+				return
+			}
+			if err := sessMgr.PersistChatEffort(ctx, sessionID, effort); err != nil {
+				deps.Log.Warn("persist ChatUI effort on session failed; session selection may be stale",
+					"sessionID", sessionID, "effort", effort, "error", err)
 			}
 		},
 		// Record the mode a session really runs with after the permission

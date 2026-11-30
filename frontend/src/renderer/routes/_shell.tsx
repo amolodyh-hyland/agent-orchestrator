@@ -26,9 +26,11 @@ import { TrayRuntime } from "../components/TrayRuntime";
 import { SharedWithYouNotifier } from "../components/teams/SharedWithYouNotifier";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
-import { GuidedTour } from "../components/onboarding/GuidedTour";
+import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
+import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
 import { GlobalToast } from "../components/GlobalToast";
+import { GlobalApprovalCard } from "../components/approvals/ApprovalHost";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
@@ -38,11 +40,14 @@ import { TopbarTabsLifecycle } from "../components/topbar-tabs/TopbarTabsLifecyc
 import { TopbarTabsRouteSync } from "../components/topbar-tabs/TopbarTabsRouteSync";
 import { TopbarTabsRow } from "../components/topbar-tabs/TopbarTabsRow";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
+import { ExitFeedbackPrompt } from "../components/ExitFeedbackPrompt";
 import { PageTopbar } from "../components/PageTopbar";
 import { SessionTopbarProvider } from "../components/SessionTopbarPortal";
 import { OrchestratorReplacementDialog } from "../components/OrchestratorReplacementDialog";
 import { RestartToUpdateDialog } from "../components/RestartToUpdateDialog";
 import { SessionImportDialog } from "../components/SessionImportDialog";
+import { MoveSessionDialog } from "../components/MoveSessionDialog";
+import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
 import { useRemoteHosts } from "../hooks/useRemoteHosts";
@@ -194,6 +199,8 @@ function ShellLayoutWithSettings() {
 	return (
 		<SettingsProvider>
 			<ShellLayout />
+			{/* Outside ShellLayout, so an open prompt survives the startup readiness swap. */}
+			<ExitFeedbackPrompt />
 			{/* Outside ShellLayout, so links it holds survive every route and the
 			    startup loader that replaces the shell while the daemon restarts. */}
 			<SharedArtifactLinkHost />
@@ -286,12 +293,14 @@ type CreateProjectConfigInput = {
 	defaultBranch?: string;
 };
 
-export function createProjectConfig(input: CreateProjectConfigInput): components["schemas"]["ProjectConfig"] {
+/** `defaults`: how agents finish their work, as chosen in onboarding (project-defaults.ts). */
+export function createProjectConfig(input: CreateProjectConfigInput, defaults: ProjectDefaults | null = null): components["schemas"]["ProjectConfig"] {
 	return {
 		...(input.defaultBranch ? { defaultBranch: input.defaultBranch } : {}),
 		worker: { agent: input.workerAgent as components["schemas"]["RoleOverride"]["agent"] },
 		orchestrator: { agent: input.orchestratorAgent as components["schemas"]["RoleOverride"]["agent"] },
 		...(input.reviewerAgent ? { reviewers: [{ harness: input.reviewerAgent }] } : {}),
+		...projectDefaultsConfig(defaults, input.reviewerAgent),
 		...(input.trackerIntake ? { trackerIntake: input.trackerIntake } : {}),
 	};
 }
@@ -973,7 +982,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					path: input.path,
 					asWorkspace: input.asWorkspace || undefined,
 					clonePreparationId: input.clonePreparationId,
-					config: createProjectConfig(input),
+					config: createProjectConfig(input, readProjectDefaults()),
 				},
 			}).catch((requestError: unknown) => {
 				reportFailure("REQUEST_FAILED");
@@ -1072,7 +1081,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				body: {
 					remoteUrl: input.remoteUrl,
 					destinationParent: input.destinationParent,
-					config: createProjectConfig(input),
+					config: createProjectConfig(input, readProjectDefaults()),
 				},
 			}).catch((requestError: unknown) => {
 				// A clone the user cancelled is not a failure.
@@ -1123,7 +1132,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			path: input.path,
 			asWorkspace: input.asWorkspace || undefined,
 			clonePreparationId: input.clonePreparationId,
-			config: createProjectConfig(input),
+			config: createProjectConfig(input, remoteProjectDefaults(readProjectDefaults())),
 		} });
 		let projectId = error ? undefined : data?.project.id;
 		if (input.clonePreparationId && apiErrorCode(error) === "PATH_ALREADY_REGISTERED") {
@@ -1721,11 +1730,14 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				) : null}
 				<NewTaskNavigator />
 				<FirstRunOnboarding />
-				<GuidedTour />
+				<FirstTaskFunnel />
 				<ArchiveModalHost />
 				<GlobalToast />
+				{daemonStatus.state === "ready" ? <GlobalApprovalCard /> : null}
 				<RestartToUpdateDialog />
 				<SessionImportDialog />
+				<MoveSessionDialog />
+				<UnfinishedMoves />
 				{quitConfirmDialog}
 				<KeyboardShortcutsDialog
 					open={isKeyboardShortcutsOpen}
@@ -1903,4 +1915,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			</AppBrowserLinkContext.Provider>
 		</ShellProvider>
 	);
+}
+
+/** Retries the last step of moves that failed after their session started elsewhere. */
+function UnfinishedMoves() {
+	useFinishUnfinishedMoves();
+	return null;
 }

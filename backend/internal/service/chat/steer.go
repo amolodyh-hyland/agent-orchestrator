@@ -397,7 +397,8 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID string)
 		release()
 		return PromoteQueuedTurnResult{}, admissionErr
 	}
-	ref, err := steerer.Steer(ctx, target, excerptDeliveryMessage(msg))
+	providerMessage := c.withSharedSkillInstructions(ctx, msg)
+	ref, err := steerer.Steer(ctx, target, excerptDeliveryMessage(providerMessage))
 	libraryRelease()
 	if err != nil {
 		classified := classify(err)
@@ -425,7 +426,7 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID string)
 	}
 	activityID := c.newID()
 	activity, err := makeSteerActivity(activityID, msg, turnID, steerProviderInput{
-		Text: msg.Text, Content: msg.Content, SourceTurnIDs: []string{turnID},
+		Text: providerMessage.Text, Content: providerMessage.Content, SourceTurnIDs: []string{turnID},
 	})
 	if err != nil {
 		return PromoteQueuedTurnResult{}, settleUncertain(err)
@@ -589,7 +590,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	} else if err != nil {
 		return SteerResult{}, fmt.Errorf("%w: claim pending messages: %w", ErrSteerDeliveryUncertain, err)
 	}
-	providerMessage := msg
+	providerMessage := c.withSharedSkillInstructions(ctx, msg)
 	if len(batch) > 0 {
 		providerMessage, err = c.queuedBatchInput(ctx, batch, &msg)
 		if err != nil {

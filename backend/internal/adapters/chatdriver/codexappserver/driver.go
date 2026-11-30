@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentassets"
@@ -416,7 +418,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	}
 
 	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
-	if err := configureAssetSkills(ctx, conv, cfg.Env); err != nil {
+	if err := d.configureSkillRoots(ctx, conv, cfg.Env, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID)); err != nil {
 		_ = conv.Terminate()
 		return nil, err
 	}
@@ -467,6 +469,10 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	return conv, nil
 }
 
+// skillRootsTimeout bounds how long a session start waits for Codex to take the
+// bridged skills.
+const skillRootsTimeout = 5 * time.Second
+
 // Reconnect attaches to a surviving provider without launching a replacement.
 func (d *Driver) Reconnect(ctx context.Context, cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
 	cfg.ReconnectOnly = true
@@ -513,7 +519,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	}
 
 	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
-	if err := configureAssetSkills(ctx, conv, cfg.Env); err != nil {
+	if err := d.configureSkillRoots(ctx, conv, cfg.Env, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID)); err != nil {
 		_ = conv.Terminate()
 		return nil, err
 	}
@@ -723,7 +729,7 @@ func (d *Driver) connectSession(
 		DataDir:       dataDir,
 		Workdir:       workdir,
 		Env:           envSlice(env),
-		Argv:          []string{bin, "app-server"},
+		Argv:          append([]string{bin}, appServerArgs(env)...),
 	}
 	if prepareEnv != nil {
 		hostConfig.Prepare = func(prepareCtx context.Context) (persistenthost.PreparedProvider, error) {
@@ -732,7 +738,7 @@ func (d *Driver) connectSession(
 				return persistenthost.PreparedProvider{}, prepareErr
 			}
 			return persistenthost.PreparedProvider{
-				Env: envSlice(preparedEnv), Argv: []string{bin, "app-server"},
+				Env: envSlice(preparedEnv), Argv: append([]string{bin}, appServerArgs(preparedEnv)...),
 			}, nil
 		}
 	}
@@ -788,18 +794,41 @@ func (d *Driver) connectSession(
 	return conv, false, nil
 }
 
-func configureAssetSkills(ctx context.Context, conv *conversation, env map[string]string) error {
-	roots, err := agentassets.CodexSkillRoots(ctx, env, func(message string) { conv.log.Warn(message) })
+// configureSkillRoots gives a new app-server every extra skill root it should read: the
+// roots of the configured agent asset sources and the session's bridged skills. Codex
+// replaces the previous list on every skills/extraRoots/set, so both go in one request.
+// A refusal is fatal when asset roots were configured (the launch would silently lack
+// them); for bridged skills alone it only costs those skills, as it always did.
+func (d *Driver) configureSkillRoots(ctx context.Context, conv *conversation, env map[string]string, dataDir string, sessionID domain.SessionID) error {
+	assetRoots, err := agentassets.CodexSkillRoots(ctx, env, func(message string) { conv.log.Warn(message) })
 	if err != nil {
 		return err
+	}
+	roots := append([]string{}, assetRoots...)
+	seen := make(map[string]bool, len(roots))
+	for _, root := range roots {
+		seen[root] = true
+	}
+	for _, root := range codexagent.SkillRoots(dataDir, string(sessionID)) {
+		if !seen[root] {
+			seen[root] = true
+			roots = append(roots, root)
+		}
 	}
 	if len(roots) == 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	timeout := skillRootsTimeout
+	if len(assetRoots) > 0 {
+		timeout = handshakeTimeout
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if err := conv.conn.request(ctx, "skills/extraRoots/set", map[string]any{"extraRoots": roots}, nil); err != nil {
-		return fmt.Errorf("configure native skill roots (requires Codex skills/extraRoots/set support): %w", err)
+	if err := conv.conn.request(requestCtx, codexproto.MethodSkillsExtraRootsSet, map[string]any{"extraRoots": roots}, nil); err != nil {
+		if len(assetRoots) > 0 {
+			return fmt.Errorf("configure native skill roots (requires Codex skills/extraRoots/set support): %w", err)
+		}
+		d.log.Warn("codex: bridged skills not added", "sessionID", sessionID, "error", err)
 	}
 	return nil
 }
@@ -922,9 +951,26 @@ func setApprovalParams(params map[string]any, policy, sandbox, reviewer string) 
 	}
 }
 
+// appServerArgs are the arguments that start `codex app-server` for env,
+// including the overrides for a custom endpoint the env carries.
+func appServerArgs(env map[string]string) []string {
+	return append(codexagent.EndpointArgs(env), "app-server")
+}
+
+// envFromSlice reads a KEY=VALUE environment list back into a map.
+func envFromSlice(env []string) map[string]string {
+	out := make(map[string]string, len(env))
+	for _, entry := range env {
+		if key, value, ok := strings.Cut(entry, "="); ok {
+			out[key] = value
+		}
+	}
+	return out
+}
+
 // spawnAppServer is the real launcher.
 func spawnAppServer(ctx context.Context, bin, workdir string, env []string) (*process, error) {
-	args := []string{"app-server"}
+	args := appServerArgs(envFromSlice(env))
 	cmd := aoprocess.Command(bin, args...)
 	cmd.Dir = workdir
 	if len(env) > 0 {
@@ -1025,7 +1071,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 		_ = conv.Close()
 		return nil, errors.New("side provider host already owns a conversation")
 	}
-	if err := configureAssetSkills(ctx, conv, cfg.Env); err != nil {
+	if err := d.configureSkillRoots(ctx, conv, cfg.Env, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID)); err != nil {
 		_ = conv.Terminate()
 		return nil, err
 	}

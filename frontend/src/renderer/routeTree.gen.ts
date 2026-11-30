@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as ShellRouteImport } from './routes/_shell'
 import { Route as ShellIndexRouteImport } from './routes/_shell.index'
 import { Route as ShellUsageRouteImport } from './routes/_shell.usage'
+import { Route as ShellThreadsRouteImport } from './routes/_shell.threads'
 import { Route as ShellSettingsRouteImport } from './routes/_shell.settings'
 import { Route as ShellSessionsRouteImport } from './routes/_shell.sessions'
 import { Route as ShellOuterRouteImport } from './routes/_shell.outer'
@@ -40,6 +41,11 @@ const ShellIndexRoute = ShellIndexRouteImport.update({
 const ShellUsageRoute = ShellUsageRouteImport.update({
   id: '/usage',
   path: '/usage',
+  getParentRoute: () => ShellRoute,
+} as any)
+const ShellThreadsRoute = ShellThreadsRouteImport.update({
+  id: '/threads',
+  path: '/threads',
   getParentRoute: () => ShellRoute,
 } as any)
 const ShellSettingsRoute = ShellSettingsRouteImport.update({
@@ -132,6 +138,7 @@ export interface FileRoutesByFullPath {
   '/outer': typeof ShellOuterRoute
   '/sessions': typeof ShellSessionsRouteWithChildren
   '/settings': typeof ShellSettingsRoute
+  '/threads': typeof ShellThreadsRoute
   '/usage': typeof ShellUsageRoute
   '/projects/$projectId': typeof ShellProjectsProjectIdRoute
   '/sessions/$sessionId': typeof ShellSessionsSessionIdRoute
@@ -149,6 +156,7 @@ export interface FileRoutesByTo {
   '/new': typeof ShellNewRoute
   '/outer': typeof ShellOuterRoute
   '/settings': typeof ShellSettingsRoute
+  '/threads': typeof ShellThreadsRoute
   '/usage': typeof ShellUsageRoute
   '/': typeof ShellIndexRoute
   '/projects/$projectId': typeof ShellProjectsProjectIdRoute
@@ -170,6 +178,7 @@ export interface FileRoutesById {
   '/_shell/outer': typeof ShellOuterRoute
   '/_shell/sessions': typeof ShellSessionsRouteWithChildren
   '/_shell/settings': typeof ShellSettingsRoute
+  '/_shell/threads': typeof ShellThreadsRoute
   '/_shell/usage': typeof ShellUsageRoute
   '/_shell/': typeof ShellIndexRoute
   '/_shell/projects/$projectId': typeof ShellProjectsProjectIdRoute
@@ -192,6 +201,7 @@ export interface FileRouteTypes {
     | '/outer'
     | '/sessions'
     | '/settings'
+    | '/threads'
     | '/usage'
     | '/projects/$projectId'
     | '/sessions/$sessionId'
@@ -209,6 +219,7 @@ export interface FileRouteTypes {
     | '/new'
     | '/outer'
     | '/settings'
+    | '/threads'
     | '/usage'
     | '/'
     | '/projects/$projectId'
@@ -229,6 +240,7 @@ export interface FileRouteTypes {
     | '/_shell/outer'
     | '/_shell/sessions'
     | '/_shell/settings'
+    | '/_shell/threads'
     | '/_shell/usage'
     | '/_shell/'
     | '/_shell/projects/$projectId'
@@ -266,6 +278,13 @@ declare module '@tanstack/react-router' {
       path: '/usage'
       fullPath: '/usage'
       preLoaderRoute: typeof ShellUsageRouteImport
+      parentRoute: typeof ShellRoute
+    }
+    '/_shell/threads': {
+      id: '/_shell/threads'
+      path: '/threads'
+      fullPath: '/threads'
+      preLoaderRoute: typeof ShellThreadsRouteImport
       parentRoute: typeof ShellRoute
     }
     '/_shell/settings': {
@@ -398,6 +417,7 @@ interface ShellRouteChildren {
   ShellOuterRoute: typeof ShellOuterRoute
   ShellSessionsRoute: typeof ShellSessionsRouteWithChildren
   ShellSettingsRoute: typeof ShellSettingsRoute
+  ShellThreadsRoute: typeof ShellThreadsRoute
   ShellUsageRoute: typeof ShellUsageRoute
   ShellIndexRoute: typeof ShellIndexRoute
   ShellProjectsProjectIdRoute: typeof ShellProjectsProjectIdRoute
@@ -416,6 +436,7 @@ const ShellRouteChildren: ShellRouteChildren = {
   ShellOuterRoute: ShellOuterRoute,
   ShellSessionsRoute: ShellSessionsRouteWithChildren,
   ShellSettingsRoute: ShellSettingsRoute,
+  ShellThreadsRoute: ShellThreadsRoute,
   ShellUsageRoute: ShellUsageRoute,
   ShellIndexRoute: ShellIndexRoute,
   ShellProjectsProjectIdRoute: ShellProjectsProjectIdRoute,

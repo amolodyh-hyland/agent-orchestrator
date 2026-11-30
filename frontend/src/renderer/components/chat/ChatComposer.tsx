@@ -6,7 +6,7 @@ import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { useSessionPaneAutoFocus } from "../session-pane-context";
 import { DictationControls, type DictationControlHandle } from "./DictationControls";
 import { hasCodeSelection } from "../diffs/SelectionStableContent";
-import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
+import { asideReplyBoxHasFocus, isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
 import { useOuterNativeAction } from "../../hooks/useOuter";
 import type { OuterSendExpectation } from "../../../shared/outer-native";
@@ -99,10 +99,16 @@ import {
 	type ComposerPromptSuggestion,
 	type ComposerTrigger,
 } from "./ComposerEditor";
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { messageTokenScope, recordSentComposerTokens, sessionTokenScope } from "./sentComposerTokens";
 import { composerModelPicker, openComposerModelPicker } from "../../lib/composer-shortcuts";
 import { selectSkill, selectedTokenPresent, selectionIsCurrent, skillKey, skillSelectable, skillToken, type ComposerSkillSelection } from "../../lib/chat-skill-selection";
-import { moveHighlight, rankFiles, rankSkills, type Suggestion } from "./composerSuggest";
+import { MAX_SUGGESTIONS, moveHighlight, rankFiles, rankSkills, type Suggestion } from "./composerSuggest";
+import { useTranslation } from "react-i18next";
+import { MAX_MENTIONS, isPathQuery, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
+import type { CloudCpMentionPerson, CloudCpMentionTeam } from "../../lib/cloud-cp/types";
+import { mentionSuggestions } from "./mentionSuggestions";
+import { readDraftMentions, writeDraftMentions } from "../../lib/chat-draft-mentions";
 import {
 	attachmentPayload,
 	isSupportedImageAttachment,
@@ -111,7 +117,6 @@ import {
 	MAX_ATTACHMENTS,
 	type FileAttachmentPayload,
 } from "../../hooks/useFileAttachments";
-import { useTranslation } from "react-i18next";
 import { Folder } from "@/components/app-icons";
 import type { ChatFolderAttachmentError, ChatFolderAttachmentPickerResult } from "../../../shared/chat-folder-attachment";
 import { effectiveShortcutBindings, shortcutBindingLabel, type AppShortcutId } from "../../../shared/shortcuts";
@@ -129,6 +134,7 @@ import {
 	clearRejectedChatComposerDelivery,
 	clearUncertainChatComposerDelivery,
 	discardUnsentChatComposerDelivery,
+	draftStagedPaths,
 	finishChatComposerMutation,
 	getChatComposerMutation,
 	isChatComposerMutationCurrent,
@@ -302,6 +308,23 @@ export type ChatComposerHandle = {
 };
 
 /**
+ * People and teams for the `@` menu of a shared Cloud session, beside files:
+ * the people in this session first (those here now first), then the
+ * workspace's teams, then its other people, then files. Only what the control
+ * plane returned is offered: people who can open the session, and for a guest
+ * only the people in it. A query that reads as a path offers only files.
+ */
+export interface ComposerMentionSource {
+	/** Told what follows "@" while it is not a path (undefined once it is not), to look people and teams up. */
+	onQuery: (query: string | undefined) => void;
+	candidates?: { people: readonly CloudCpMentionPerson[]; teams: readonly CloudCpMentionTeam[] };
+	/** The workspace's name, for "People in <workspace>"; absent reads "People in this workspace". */
+	workspaceName?: string;
+	/** The signed-in person, never offered. */
+	selfUserId?: string;
+}
+
+/**
  * Whether a dock above the composer slides in. One already up when the composer
  * mounts (a chat switched to with a queued message, a question or an unsent
  * message waiting) was on screen before the switch, so it is drawn in place;
@@ -349,6 +372,7 @@ export const ChatComposer = memo(function ChatComposer({
 	onFileQuery,
 	onStageAttachments,
 	onChooseFolder,
+	onUpdateAttachmentLeases,
 	cloudAttachments,
 	nativeImages,
 	onSteer,
@@ -399,6 +423,7 @@ export const ChatComposer = memo(function ChatComposer({
 	fileReferenceDelivery,
 	messageByteLimit = LOCAL_CHAT_MESSAGE_BYTES,
 	parkUnsentSends = true,
+	mentions: mentionSource,
 }: {
 	onOpenFile?: (path: string) => void;
 	pathActionsRemote?: boolean;
@@ -423,8 +448,12 @@ export const ChatComposer = memo(function ChatComposer({
 		skillSelection?: ChatSkillSelection | null,
 		/** With text delivery, the message as typed, before its captures were inlined into `text`. */
 		displayText?: string,
+		/** The people and teams the message mentions. */
+		mentions?: ComposerMention[],
 		queueOnly?: boolean,
 	) => void | Promise<unknown>;
+	/** People and teams in the `@` menu; absent, `@` offers files only. */
+	mentions?: ComposerMentionSource;
 	settings?: ReactNode;
 	/** Mode rows for the add menu. With them the plus button opens a menu instead of the file picker. */
 	addMenuItems?: ReactNode;
@@ -496,6 +525,13 @@ export const ChatComposer = memo(function ChatComposer({
 	 */
 	onStageAttachments?: (attachments: FileAttachmentPayload[], signal?: AbortSignal) => Promise<string[]>;
 	/**
+	 * Releases staged paths this draft gave up and renews the ones it still
+	 * holds, answering which renewed paths are already gone. Removing a chip or
+	 * letting a discarded unsent message lapse releases its files; restoring a
+	 * draft renews them. The daemon never deletes a file a sent message names.
+	 */
+	onUpdateAttachmentLeases?: (release: string[], renew?: string[]) => Promise<string[]>;
+	/**
 	 * Staged files are uploaded to AO Cloud, which takes files up to maxBytes
 	 * each. Each file uploads on its own and shows its own failure, removing one
 	 * while it uploads cancels it, and an upload in flight does not hold the
@@ -509,7 +545,7 @@ export const ChatComposer = memo(function ChatComposer({
 	 * Deliver this text into the turn already running. Absent means the harness
 	 * cannot steer and the choice is never offered.
 	 */
-	onSteer?: (text: string, attachments?: FileAttachmentPayload[], clientMessageId?: string, recoverOnly?: boolean) => Promise<ChatSteerOutcome | void>;
+	onSteer?: (text: string, attachments?: FileAttachmentPayload[], clientMessageId?: string, recoverOnly?: boolean, mentions?: ComposerMention[]) => Promise<ChatSteerOutcome | void>;
 	/** Expose steering as a separate action while a Cloud turn is running. */
 	showSteerButton?: boolean;
 	/** Stop the turn already running when there is no draft to send. */
@@ -530,7 +566,9 @@ export const ChatComposer = memo(function ChatComposer({
 	/** Why the last steer was refused. */
 	steerRefusal?: string;
 	/** A selected history message to load into the composer as a new draft. */
-	draftSeed?: { id: string; text: string; attachments?: StoredComposerAttachment[]; stagedAttachments?: ChatDraftAttachment[]; skillSelection?: ComposerSkillSelection | null; preservedSkillToken?: string };
+	draftSeed?: { id: string; text: string; attachments?: StoredComposerAttachment[]; stagedAttachments?: ChatDraftAttachment[]; skillSelection?: ComposerSkillSelection | null; preservedSkillToken?: string;
+		/** The people and teams the seeded text names, drawn as chips (a draft with no saved scope). */
+		mentions?: readonly ComposerMention[] };
 	/** A queued turn being edited in the composer instead of the dock. */
 	editingQueuedTurnId?: string;
 	onCancelQueuedEdit?: () => void;
@@ -685,6 +723,9 @@ export const ChatComposer = memo(function ChatComposer({
 	 */
 
 	const editor = useRef<ComposerEditorHandle>(null);
+	// A draft is saved as text; the people and teams its chips name are kept
+	// beside it, so a restored draft draws them as chips again.
+	const readSavedMentions = useCallback(() => (draftScopeKey ? readDraftMentions(draftScopeKey) : draftSeed?.mentions ?? []), [draftScopeKey, draftSeed?.mentions]);
 	const formRef = useRef<HTMLFormElement>(null);
 	const filePicker = useRef<HTMLInputElement>(null);
 	const addMenuTrigger = useRef<HTMLButtonElement>(null);
@@ -735,7 +776,8 @@ export const ChatComposer = memo(function ChatComposer({
 	 * message is never saved as the draft until it is edited: leaving mid-browse keeps
 	 * the user's own text.
 	 */
-	const historyBrowse = useRef<{ entries: string[]; index: number; draft: string; shown: string; skillSelection?: ComposerSkillSelection } | null>(null);
+	// draftMentions: the draft's chips, in order, put back with its text when browsing returns to it.
+	const historyBrowse = useRef<{ entries: string[]; index: number; draft: string; draftMentions: ComposerMention[]; shown: string; skillSelection?: ComposerSkillSelection } | null>(null);
 	const plainPasteShortcut = useRef(false);
 	const pendingTextPastes = useRef(new Set<Promise<boolean>>());
 	const textPasteUploads = useRef(new Map<string, { cancelled: boolean }>());
@@ -834,12 +876,12 @@ export const ChatComposer = memo(function ChatComposer({
 	);
 	const prepareAttachments = useCallback(
 		async (attachments: FileAttachment[], signal: AbortSignal): Promise<FileAttachment[]> => {
-			if (!onStageAttachments) throw new Error("Attachment staging is unavailable");
+			if (!onStageAttachments) throw new AoError("ATTACHMENT_STAGING_UNAVAILABLE", "Attachment staging is unavailable");
 			// A file too large to inline goes as its handle on disk; the stager
 			// streams it to the daemon (toWireAttachments).
 			const paths = await onStageAttachments(attachments.flatMap(attachmentPayload), signal);
 			if (paths.length !== attachments.length) {
-				throw new Error("Attachment staging returned an incomplete result");
+				throw new AoError("ATTACHMENT_STAGING_INCOMPLETE", "Attachment staging returned an incomplete result");
 			}
 			return attachments.map((attachment, index) => {
 				const stagedPath = paths[index];
@@ -905,6 +947,43 @@ export const ChatComposer = memo(function ChatComposer({
 		prepareEach: Boolean(cloudAttachments),
 	});
 	const { pendingAttachments } = fileAttachments;
+	const fileAttachmentsRef = useRef(fileAttachments);
+	fileAttachmentsRef.current = fileAttachments;
+	const draftScopeRef = useRef(draftScope);
+	draftScopeRef.current = draftScope;
+	// Give up staged files this draft no longer holds. A path the saved draft
+	// still names elsewhere (a send in flight, an unsent message, a queued edit)
+	// stays leased. Best effort: an unreleased lease expires on its own.
+	const releaseStagedPaths = useCallback((paths: (string | undefined)[]) => {
+		if (!onUpdateAttachmentLeases) return;
+		const scope = draftScopeRef.current;
+		const held = scope ? draftStagedPaths(readChatSessionDraft(scope), { composer: false }) : new Set<string>();
+		const release = [...new Set(paths)].filter((path): path is string =>
+			Boolean(path) && !isCloudAttachmentReference(path!) && !held.has(path!));
+		if (release.length > 0) void onUpdateAttachmentLeases(release).catch(() => undefined);
+	}, [onUpdateAttachmentLeases]);
+	const queuedDraftScopeRef = useRef(queuedDraftScope);
+	queuedDraftScopeRef.current = queuedDraftScope;
+	// A restored draft renews its files so they outlive the lease expiry, and
+	// drops any chip whose file is already gone rather than sending a dead path.
+	// A queued-edit editor has no draft scope of its own; its files live in the
+	// session draft's queued edit.
+	useEffect(() => {
+		const scope = draftScopeRef.current ?? queuedDraftScopeRef.current;
+		if (!scope || !onUpdateAttachmentLeases) return;
+		const renew = [...draftStagedPaths(readChatSessionDraft(scope), { composer: true })]
+			.filter((path) => !isCloudAttachmentReference(path));
+		if (renew.length === 0) return;
+		let current = true;
+		void onUpdateAttachmentLeases([], renew).then((missing) => {
+			if (!current || missing.length === 0) return;
+			const gone = new Set(missing);
+			for (const attachment of fileAttachmentsRef.current.getAttachments()) {
+				if (attachment.stagedPath && gone.has(attachment.stagedPath)) fileAttachmentsRef.current.remove(attachment.id);
+			}
+		}, () => undefined);
+		return () => { current = false; };
+	}, [attachmentScopeKey, onUpdateAttachmentLeases]);
 	const canAttach = (Boolean(onStageAttachments) || Boolean(holdAttachments)) && !queuedEditRecovery;
 	useEffect(() => {
 		if (!holdAttachments || !onHeldAttachmentsChange) return;
@@ -949,6 +1028,13 @@ export const ChatComposer = memo(function ChatComposer({
 		[offersModelCommand],
 	);
 
+	const { t } = useTranslation();
+	const mentionCandidates = mentionSource?.candidates;
+	const mentionWorkspaceName = mentionSource?.workspaceName;
+	const mentionSelf = mentionSource?.selfUserId;
+	// A queued message's edit carries its text and files only (the control plane's
+	// edit takes no mentions), so people and teams are not offered while editing one.
+	const mentionsOffered = Boolean(mentionSource) && !editingQueuedTurnId;
 	const suggestionsFor = useCallback((currentTrigger?: ComposerTrigger): Suggestion[] => {
 		if (!currentTrigger || currentTrigger.key === dismissedKeyRef.current) return [];
 		// An empty candidate list is the whole reason the sigil stays ordinary: with
@@ -959,8 +1045,19 @@ export const ChatComposer = memo(function ChatComposer({
 				: slashCommands;
 			return rankSkills(currentTrigger.sigil === "$" ? commands.filter((skill) => skillToken(skill).startsWith("$")) : commands, currentTrigger.query);
 		}
-		return rankFiles(filePaths, currentTrigger.query);
-	}, [slashCommands, filePaths, offersModelCommand, modelMenuUsable]);
+		const files = rankFiles(filePaths, currentTrigger.query);
+		// A path query (a slash or a dot) is about files: people and teams hide.
+		if (!mentionsOffered || isPathQuery(currentTrigger.query)) return files;
+		return [
+			...mentionSuggestions(mentionCandidates, currentTrigger.query, mentionSelf, {
+				inSession: t("mention.section.inSession"),
+				teams: t("mention.section.teams"),
+				workspace: mentionWorkspaceName ? t("mention.section.workspace", { name: mentionWorkspaceName }) : t("mention.section.workspaceUnnamed"),
+				hereNow: t("mention.hereNow"),
+			}),
+			...files.map((file) => ({ ...file, section: t("mention.section.files") })),
+		].slice(0, MAX_SUGGESTIONS);
+	}, [slashCommands, filePaths, offersModelCommand, modelMenuUsable, mentionsOffered, mentionCandidates, mentionSelf, mentionWorkspaceName, t]);
 
 	const suggestions: Suggestion[] = useMemo(
 		() => suggestionsFor(trigger),
@@ -970,6 +1067,11 @@ export const ChatComposer = memo(function ChatComposer({
 	useEffect(() => {
 		if (fileQuery !== undefined) onFileQuery?.(fileQuery);
 	}, [fileQuery, onFileQuery]);
+	const mentionQuery = mentionsOffered && fileQuery !== undefined && !isPathQuery(fileQuery) ? fileQuery : undefined;
+	const onMentionQuery = mentionSource?.onQuery;
+	useEffect(() => {
+		onMentionQuery?.(mentionQuery);
+	}, [mentionQuery, onMentionQuery]);
 
 	const menuOpen = suggestions.length > 0;
 	// Drawn even with nothing to pick while the skills are on their way, so `/` is
@@ -1024,13 +1126,14 @@ export const ChatComposer = memo(function ChatComposer({
 	const stripAttachments = (stripConcealed || (sentFiles && (optimisticSend || nextDraftHasChanged)) ? [] : [...visibleRetainedAttachments, ...fileAttachments.attachments]).map((file) => {
 		const path = "stagedPath" in file ? file.stagedPath : "path" in file ? file.path : undefined;
 		const assetOrigin = remoteHost ? assetBaseUrl : assetBaseUrl ?? getApiBaseUrl();
+		const previewSessionId = assetSessionId ?? boundarySessionId ?? "";
 		// A cloud file's reference is no daemon path: it previews from its bytes
 		// while they are in memory, else as a file.
-		const preview = file.kind === "folder" ? undefined : file.dataUrl ?? (path && !isCloudAttachmentReference(path) && assetOrigin !== undefined && IMAGE_ATTACHMENT_PATH.test(path)
-			? attachmentURL(assetOrigin, assetSessionId ?? boundarySessionId ?? "", path) : undefined);
+		const preview = file.kind === "folder" ? undefined : file.dataUrl ?? (path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && IMAGE_ATTACHMENT_PATH.test(path)
+			? attachmentURL(assetOrigin, previewSessionId, path) : undefined);
 		// Videos, PDFs and text files preview from the staged copy once the picked file is gone.
-		const mediaUrl = path && !isCloudAttachmentReference(path) && assetOrigin !== undefined && attachmentPreviewKind(path)
-			? attachmentURL(assetOrigin, assetSessionId ?? boundarySessionId ?? "", path) : undefined;
+		const mediaUrl = path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && attachmentPreviewKind(path)
+			? attachmentURL(assetOrigin, previewSessionId, path) : undefined;
 		return { file, path, preview, mediaUrl };
 	});
 	const composerImages: ComposerImage[] = stripAttachments.flatMap(({ file, path, preview }) =>
@@ -1194,14 +1297,23 @@ export const ChatComposer = memo(function ChatComposer({
 		editor.current?.focus();
 	}, [disabled]);
 
+	// Taking the caret on its own (the session opening, the composer turning
+	// enabled, the window coming back) leaves it in the aside pane's reply box:
+	// opening a mention or an aside reply focuses that box. A person clicking
+	// back into the conversation still moves it (the focus handle).
+	const autoFocusEditor = useCallback(() => {
+		if (asideReplyBoxHasFocus()) return;
+		focusEditor();
+	}, [focusEditor]);
+
 	const previousAutoFocusKey = useRef(autoFocusKey);
 	useEffect(() => {
 		const changedSession = previousAutoFocusKey.current !== autoFocusKey;
 		previousAutoFocusKey.current = autoFocusKey;
 		if (!autoFocus) return;
 		if (!changedSession && (window.getSelection()?.isCollapsed === false || hasCodeSelection(document.body))) return;
-		focusEditor();
-	}, [autoFocus, autoFocusKey, focusEditor]);
+		autoFocusEditor();
+	}, [autoFocus, autoFocusKey, autoFocusEditor]);
 
 	const hasQueuedDock = Boolean(queuedDock);
 	const restoreFocusAfterQueueAppears =
@@ -1223,7 +1335,7 @@ export const ChatComposer = memo(function ChatComposer({
 			// address bar, a terminal) before this fires; taking focus would send the
 			// user's typing into the composer instead.
 			if (isTextEntryFocused()) return;
-			focusEditor();
+			autoFocusEditor();
 		};
 		const onVisibilityChange = () => {
 			if (document.visibilityState === "visible") onWindowFocus();
@@ -1235,7 +1347,7 @@ export const ChatComposer = memo(function ChatComposer({
 			window.removeEventListener("focus", onWindowFocus);
 			document.removeEventListener("visibilitychange", onVisibilityChange);
 		};
-	}, [autoFocus, focusEditor]);
+	}, [autoFocus, autoFocusEditor]);
 
 	const clearEditorView = useCallback(() => {
 		editorClears.current += 1;
@@ -1253,7 +1365,10 @@ export const ChatComposer = memo(function ChatComposer({
 		setHighlighted(0);
 		setMarkdownPreview(false);
 		editor.current?.clear();
-	}, []);
+		// The cleared text never reaches onEditorChange's save (textRef is already
+		// empty), so the chips saved beside it go here, or a later draft revives them.
+		if (draftScopeKey) writeDraftMentions(draftScopeKey, []);
+	}, [draftScopeKey]);
 
 	const applyAcceptedDraftResult = useCallback(
 		(result: DraftClearResult) => {
@@ -1612,9 +1727,15 @@ export const ChatComposer = memo(function ChatComposer({
 	};
 	useEffect(() => {
 		if (!discardedUnsent) return;
-		const timer = window.setTimeout(() => setDiscardedUnsent(undefined), UNSENT_UNDO_MS);
+		const timer = window.setTimeout(() => {
+			// Undo can no longer bring it back, so its files are given up, except
+			// any the composer still shows.
+			const shown = new Set(fileAttachmentsRef.current.getAttachments().flatMap((attachment) => attachment.stagedPath ?? []));
+			releaseStagedPaths((discardedUnsent.draft?.attachments ?? []).map((attachment) => attachment.path).filter((path) => !shown.has(path)));
+			setDiscardedUnsent(undefined);
+		}, UNSENT_UNDO_MS);
 		return () => window.clearTimeout(timer);
-	}, [discardedUnsent]);
+	}, [discardedUnsent, releaseStagedPaths]);
 
 	const approvalActive = Boolean(approval);
 	const previousApprovalActive = useRef(approvalActive);
@@ -1726,7 +1847,10 @@ export const ChatComposer = memo(function ChatComposer({
 			if (surfaceOf(document.activeElement) === "composer") uiUsage.draftDiscarded();
 		}
 		onQueuedDraftChange?.(snapshot.text, selectedSkill.current ?? (queuedSelectionCleared.current ? null : undefined));
-		if (snapshot.text !== previousText && !historyBrowse.current) persistComposerText(snapshot.text);
+		if (snapshot.text !== previousText && !historyBrowse.current) {
+			persistComposerText(snapshot.text);
+			if (draftScopeKey) writeDraftMentions(draftScopeKey, snapshot.mentionChips ?? snapshot.mentions ?? []);
+		}
 		if (snapshot.text !== previousText || snapshot.caret !== draftCaretRef.current) {
 			draftCaretRef.current = snapshot.caret;
 			onDraftInput?.(snapshot.text, snapshot.caret);
@@ -1754,7 +1878,7 @@ export const ChatComposer = memo(function ChatComposer({
 			dismissedKeyRef.current = null;
 			setDismissedKey(null);
 		}
-	}, [onDraftInput, onQueuedDraftChange, optimisticSend, persistComposerText, nativeSession]);
+	}, [draftScopeKey, onDraftInput, onQueuedDraftChange, optimisticSend, persistComposerText, nativeSession]);
 	// A walk holds one branch's prompts. Once another branch or conversation is
 	// active they are abandoned history, so put the user's own draft back.
 	const walkedScope = useRef(sentMessagesScope);
@@ -1765,7 +1889,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!browse) return;
 		historyBrowse.current = null;
 		selectedSkill.current = browse.skillSelection;
-		editor.current?.setText(browse.draft, "start");
+		editor.current?.setText(browse.draft, "start", browse.draftMentions);
 		const snapshot = editor.current?.getSnapshot();
 		if (snapshot) onEditorChange(snapshot);
 	}, [onEditorChange, sentMessagesScope]);
@@ -1811,8 +1935,10 @@ export const ChatComposer = memo(function ChatComposer({
 		else markMentionPick();
 		const opensModelMenu = currentTrigger.kind === "skill" && value === MODEL_COMMAND && modelMenuUsable();
 		if (opensModelMenu) editor.current?.removeTrigger(currentTrigger);
-		else editor.current?.insertToken(currentTrigger, chosen.token ?? value);
-
+		else {
+			const mention = suggestionsFor(currentTrigger).find((suggestion) => suggestion.value === value)?.mention;
+			editor.current?.insertToken(currentTrigger, mention ?? chosen.token ?? value);
+		}
 		triggerRef.current = undefined;
 		previousTrigger.current = undefined;
 		setTrigger(undefined);
@@ -1857,7 +1983,7 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [submitting]);
 
 	const completeFromEditor = useCallback(
-		(snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab"): string | typeof CONSUME_TRIGGER | undefined => {
+		(snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab"): string | ComposerMention | typeof CONSUME_TRIGGER | undefined => {
 			const currentTrigger = snapshot.trigger;
 			if (!currentTrigger) return undefined;
 			if (key === "Enter" && snapshot.text.trim() === "/compact" && onCompact) {
@@ -1883,7 +2009,7 @@ export const ChatComposer = memo(function ChatComposer({
 				openModelMenu();
 				return CONSUME_TRIGGER;
 			}
-			return chosen.token ?? chosen.value;
+			return chosen.mention ?? chosen.token ?? chosen.value;
 		},
 		[markMentionPick, markSlashPick, modelMenuUsable, onCompact, openModelMenu, skills, suggestionsFor],
 	);
@@ -1934,6 +2060,11 @@ export const ChatComposer = memo(function ChatComposer({
 			draftCaretRef.current = 0;
 			onDraftInput?.("", 0);
 			openModelMenu();
+			return Promise.resolve();
+		}
+		// One send names at most MAX_MENTIONS people and teams; past that it waits.
+		if (mentionSource && !durableDelivery && (editor.current?.getSnapshot().mentions?.length ?? 0) > MAX_MENTIONS) {
+			setSendError({ message: t("mention.tooMany", { max: MAX_MENTIONS }), code: "MENTION_LIMIT" });
 			return Promise.resolve();
 		}
 		countSend();
@@ -2010,6 +2141,10 @@ export const ChatComposer = memo(function ChatComposer({
 			? undefined
 			: durableDelivery;
 		const sendNativeImages = recoveringDelivery?.nativeImages ?? Boolean(nativeImages);
+		// What the chips name now, every chip in order (so a refusal can put each
+		// back as it was); a retry keeps the mentions it was first sent with.
+		const draftMentions = editor.current?.getSnapshot().mentionChips ?? [];
+		const sendMentions = recoveringDelivery ? recoveringDelivery.mentions : draftMentions.length > 0 ? draftMentions : undefined;
 		setSendError(null);
 		setSteerOutcomeNotice(null);
 
@@ -2097,6 +2232,22 @@ export const ChatComposer = memo(function ChatComposer({
 			}
 			return;
 		}
+		// A draft left open past the lease expiry can hold a chip whose file was
+		// already reclaimed (by a later stage or the startup pass). Renew right
+		// before sending: a file reported gone loses its chip and nothing is sent,
+		// so the send is not refused, and retried, for a file that no longer exists.
+		const renewPaths = settledPaths.filter((path) => !isCloudAttachmentReference(path));
+		if (onUpdateAttachmentLeases && renewPaths.length > 0 && !recoveringDelivery) {
+			const missing = await onUpdateAttachmentLeases([], renewPaths).catch(() => [] as string[]);
+			if (missing.length > 0) {
+				const gone = new Set(missing);
+				for (const attachment of fileAttachmentsRef.current.getAttachments()) {
+					if (attachment.stagedPath && gone.has(attachment.stagedPath)) fileAttachmentsRef.current.remove(attachment.id);
+				}
+				setSendError({ message: "chat.draft.filesUnavailable", code: "ATTACHMENTS_UNAVAILABLE" });
+				return;
+			}
+		}
 		// Held files carry their bytes, or a large one its handle on disk, to the
 		// send instead of a staged path.
 		const heldPayloads = holdAttachments
@@ -2159,8 +2310,10 @@ export const ChatComposer = memo(function ChatComposer({
 					}
 					if (!attachment.stagedPath) throw new Error("Missing staged attachment");
 					const assetOrigin = remoteHost ? assetBaseUrl : assetBaseUrl ?? getApiBaseUrl();
+					const previewSessionId = assetSessionId ?? attachmentScope.sessionId;
 					if (assetOrigin === undefined) throw new Error("Remote host disconnected");
-					const response = await fetch(attachmentURL(assetOrigin, assetSessionId ?? attachmentScope.sessionId, attachment.stagedPath));
+					if (!previewSessionId) throw new Error("Missing staged attachment");
+					const response = await fetch(attachmentURL(assetOrigin, previewSessionId, attachment.stagedPath));
 					if (!response.ok) throw new Error("Could not read staged attachment");
 					const blob = await response.blob();
 					const data = await new Promise<string>((resolve, reject) => {
@@ -2193,7 +2346,9 @@ export const ChatComposer = memo(function ChatComposer({
 			try {
 				if (clearForLocalEcho) clearEditorView();
 				if (shouldSteer && onSteer) {
-					const outcome = nativePayloads.length > 0
+					const outcome = sendMentions
+						? await onSteer(message, nativePayloads.length > 0 ? nativePayloads : undefined, undefined, undefined, sendMentions)
+						: nativePayloads.length > 0
 						? await onSteer(message, nativePayloads)
 						: await onSteer(message);
 					if (outcome?.status === "not-accepted") {
@@ -2201,9 +2356,10 @@ export const ChatComposer = memo(function ChatComposer({
 						return;
 					}
 				} else if (savingQueuedEdit) {
-					await onSend(message, nativePayloads.length ? nativePayloads : undefined, undefined,
-						visibleRetainedAttachments.flatMap((item) => item.contentIndex === undefined ? [] : [item.contentIndex]), undefined, fileReferences.length ? fileReferences : undefined,
-						...(skillSelection ? [skillSelection] as const : queuedSelectionCleared.current ? [null] as const : []));
+					const retained = visibleRetainedAttachments.flatMap((item) => item.contentIndex === undefined ? [] : [item.contentIndex]);
+					// A queued message keeps the people its chips name.
+					await onSend(message, nativePayloads.length ? nativePayloads : undefined, undefined, retained, undefined, fileReferences.length ? fileReferences : undefined,
+						skillSelection ?? (queuedSelectionCleared.current ? null : undefined), undefined, sendMentions);
 					// The parent leaves this editor only after proving durable cleanup.
 					return;
 				} else if (queueOnly && humanPriorityCapability.current) {
@@ -2212,7 +2368,10 @@ export const ChatComposer = memo(function ChatComposer({
     } else if (skillSelection) {
 					await onSend(message, nativePayloads.length ? nativePayloads : undefined, undefined, undefined, undefined, undefined, skillSelection);
 				} else if (nativePayloads.length > 0 || heldPayloads.length > 0) {
-					await onSend(message, sendPayloads(nativePayloads));
+					if (sendMentions) await onSend(message, sendPayloads(nativePayloads), undefined, undefined, undefined, undefined, undefined, sendMentions);
+					else await onSend(message, sendPayloads(nativePayloads));
+				} else if (sendMentions) {
+					await onSend(message, undefined, undefined, undefined, undefined, undefined, undefined, sendMentions);
 				} else {
 					await onSend(message);
 				}
@@ -2225,7 +2384,7 @@ export const ChatComposer = memo(function ChatComposer({
 					textRef.current = currentText;
 					hasTextRef.current = currentText.trim().length > 0;
 					setHasText(hasTextRef.current);
-					editor.current?.setText(currentText);
+					editor.current?.setText(currentText, undefined, sendMentions ?? []);
 				}
 				setSendError({
 					message: savingQueuedEdit
@@ -2292,6 +2451,7 @@ export const ChatComposer = memo(function ChatComposer({
 			),
 			excerpts: capturedReferences,
 			fileReferences: capturedFiles,
+			mentions: sendMentions,
 			requestText,
 			clientMessageId: recoveringDelivery?.clientMessageId ?? crypto.randomUUID(),
 		});
@@ -2330,7 +2490,12 @@ export const ChatComposer = memo(function ChatComposer({
 			if (!isChatComposerMutationCurrent(draftScope, mutationToken)) return;
 			if (delivery.kind === "steer") {
 				if (!onSteer) throw new Error("Steering is unavailable");
-				const outcome = await onSteer(delivery.requestText, prepared.recovered || nativePayloads.length === 0 ? undefined : nativePayloads, delivery.clientMessageId, prepared.recovered);
+				const steerAttachments = prepared.recovered || nativePayloads.length === 0 ? undefined : nativePayloads;
+				// The chips go as tokens, each person or team once.
+				const sentMentions = delivery.mentions?.length ? uniqueMentions(delivery.mentions) : undefined;
+				const outcome = sentMentions
+					? await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered, sentMentions)
+					: await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered);
 				if (outcome?.status === "not-accepted") {
 					const cleared = clearRejectedChatComposerDelivery(
 						draftScope,
@@ -2352,21 +2517,22 @@ export const ChatComposer = memo(function ChatComposer({
 				}
 			} else {
 				const deliveryAttachments = sendPayloads(sendNativeImages ? nativePayloads : []);
+				const sentMentions = delivery.mentions?.length ? uniqueMentions(delivery.mentions) : undefined;
     if (delivery.queueOnly && humanPriorityCapability.current) {
      await onSend(delivery.fileReferences?.length && fileReferenceDelivery === "text"
       ? formatCapturedFileReferences(delivery.requestText, delivery.fileReferences, delivery.fileReferenceFormat === "quoted-v1") : delivery.requestText,
       deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts, delivery.fileReferences,
-      delivery.skillSelection?.selection, delivery.requestText, true);
+      delivery.skillSelection?.selection, delivery.requestText, sentMentions, true);
     } else if (delivery.fileReferences?.length) {
      if (fileReferenceDelivery === "text") {
       // The text carries the captures for the agent; they are passed too, so the
       // surface can show the message as typed with its captures beside it.
-      await onSend(formatCapturedFileReferences(delivery.requestText, delivery.fileReferences, delivery.fileReferenceFormat === "quoted-v1"), deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts, delivery.fileReferences, delivery.skillSelection?.selection, delivery.requestText);
+      await onSend(formatCapturedFileReferences(delivery.requestText, delivery.fileReferences, delivery.fileReferenceFormat === "quoted-v1"), deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts, delivery.fileReferences, delivery.skillSelection?.selection, delivery.requestText, sentMentions);
      } else {
-      await onSend(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts, delivery.fileReferences, delivery.skillSelection?.selection);
+      await onSend(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts, delivery.fileReferences, delivery.skillSelection?.selection, undefined, sentMentions);
      }
-    } else if (delivery.skillSelection) {
-     await onSend(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts, undefined, delivery.skillSelection.selection);
+    } else if (delivery.skillSelection || sentMentions) {
+     await onSend(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts?.length ? delivery.excerpts : undefined, undefined, delivery.skillSelection?.selection, undefined, sentMentions);
     } else if (delivery.excerpts?.length) {
      await onSend(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts);
     } else {
@@ -2391,7 +2557,9 @@ export const ChatComposer = memo(function ChatComposer({
 				textRef.current = delivery.draft?.text ?? currentText;
 				hasTextRef.current = textRef.current.trim().length > 0;
 				setHasText(hasTextRef.current);
-				editor.current?.setText(textRef.current);
+				editor.current?.setText(textRef.current, undefined, delivery.mentions ?? []);
+				// The chips go back beside the text too, so a remount still draws them.
+				if (draftScopeKey) writeDraftMentions(draftScopeKey, delivery.mentions ?? []);
 			}
 			if (refused) {
 				const cleared = unsavedText.current
@@ -2403,7 +2571,8 @@ export const ChatComposer = memo(function ChatComposer({
 					textRef.current = cleared.draft.composer.text;
 					hasTextRef.current = textRef.current.trim().length > 0;
 					setHasText(hasTextRef.current);
-					editor.current?.setText(textRef.current);
+					editor.current?.setText(textRef.current, undefined, delivery.mentions ?? []);
+					if (draftScopeKey) writeDraftMentions(draftScopeKey, delivery.mentions ?? []);
 				}
 				setDeliveryUncertain(false);
 				setDeliveryRecoveryNotice(null);
@@ -2625,13 +2794,13 @@ export const ChatComposer = memo(function ChatComposer({
 		const browsing = historyBrowse.current;
 		if (!caret || !(caret.atStart || (browsing && !older && caret.atEnd))) return false;
 		const browse = browsing ?? (older && sentMessages?.length
-			? { entries: [...sentMessages].reverse(), index: -1, draft: textRef.current, shown: textRef.current, skillSelection: selectedSkill.current }
+			? { entries: [...sentMessages].reverse(), index: -1, draft: textRef.current, draftMentions: editor.current?.getSnapshot().mentionChips ?? [], shown: textRef.current, skillSelection: selectedSkill.current }
 			: null);
 		if (!browse) return false;
 		const index = browse.index + (older ? 1 : -1);
 		if (index >= browse.entries.length) return false;
 		selectedSkill.current = index < 0 ? browse.skillSelection : undefined;
-		editor.current?.setText(index < 0 ? browse.draft : browse.entries[index]!, "start");
+		editor.current?.setText(index < 0 ? browse.draft : browse.entries[index]!, "start", index < 0 ? browse.draftMentions : []);
 		const snapshot = editor.current?.getSnapshot();
 		historyBrowse.current = index < 0 || !snapshot ? null : { ...browse, index, shown: snapshot.text };
 		// Stepping back to the saved draft is not erasing anything.
@@ -2935,7 +3104,10 @@ export const ChatComposer = memo(function ChatComposer({
 											const next = retainedAttachments.filter((attachment) => attachment.id !== file.id);
 											setRetainedAttachments(next);
 											onQueuedRetainedAttachmentsChange?.(next);
-										} else fileAttachments.remove(file.id);
+										} else {
+											fileAttachments.remove(file.id);
+											releaseStagedPaths([path]);
+										}
 										editor.current?.focus();
 									};
 									// Files and pictures share the tiles of their placeholders, so nothing shifts when a file lands;
@@ -3040,6 +3212,7 @@ export const ChatComposer = memo(function ChatComposer({
 				<div className={markdownPreview ? "hidden" : undefined}>
 					<ComposerEditor
 						workspacePaths={filePaths}
+						savedMentions={readSavedMentions}
 						ref={editor}
 						dictating={dictating}
 						readOnly={typingLocked}

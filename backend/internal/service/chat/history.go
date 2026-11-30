@@ -1307,7 +1307,8 @@ func (s *Service) newReplacementController(
 		id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider,
 		s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
 	replacement.orchestrator = source.orchestrator
-	replacement.artifactDir = source.artifactDir
+	replacement.artifactDir, replacement.dataDir = source.artifactDir, source.dataDir
+	replacement.skillSharing = source.skillSharing
 	replacement.outerInput = s.acquireOuterInput
 	replacement.libraryInput = s.acquireLibraryInput
 	replacement.feedbackInput = s.acquireFeedbackInput

@@ -94,6 +94,9 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 				return ports.ChatUserMessage{}, batchInputError{queued.TurnID, err}
 			}
 		}
+		authored := msg
+		authored.AuthoredByUser = queued.AuthoredByUser
+		msg.Text = c.withSharedSkillInstructions(ctx, authored).Text
 		msg = excerptDeliveryMessage(msg)
 		items = append(items, batchInputItem{
 			Kind: "message", Text: msg.Text, Origin: msg.Origin,
@@ -115,7 +118,7 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 		if len(resolved.NativeSkills) > 0 {
 			return ports.ChatUserMessage{}, nativeSkillBatchBoundary{limit: len(batch)}
 		}
-		rendered := excerptDeliveryMessage(resolved)
+		rendered := excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, resolved))
 		combined.ClientMessageID = rendered.ClientMessageID
 		combined.Origin = rendered.Origin
 		combined.Settings = rendered.Settings

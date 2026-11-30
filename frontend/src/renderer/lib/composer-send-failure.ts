@@ -27,6 +27,7 @@ export const SEND_REJECTION_CODES = [
 	"CHAT_INPUT_WAITING",
 	"CHAT_SKILL_UNAVAILABLE",
 	"CHAT_RESUME_FAILED",
+	"CHAT_USAGE_LIMITED",
 	"CHAT_INTERFACE_TRANSITION",
 	"CHAT_OPEN_ELSEWHERE",
 	// A shared session refused the send because someone else holds its
@@ -58,6 +59,7 @@ type SendRejectionCode = (typeof SEND_REJECTION_CODES)[number];
  */
 export const COMPOSER_FAILURE_CODES = [
 	"ANNOTATION_LIMIT",
+	"MENTION_LIMIT",
 	"EXCERPT_TOO_LONG",
 	"MESSAGE_TOO_LONG",
 	"FILE_REFERENCES_UNSUPPORTED",
