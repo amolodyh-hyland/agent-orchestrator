@@ -3236,12 +3236,22 @@ func (s *Store) SettleTurnByID(
 	errMessage string,
 	now time.Time,
 ) error {
+	return s.settleTurnByID(ctx, turnID, state, errMessage, "", now)
+}
+
+const failureCodeDeliveryUncertain = "delivery_uncertain"
+
+func (s *Store) SettleUncertainTurnDelivery(ctx context.Context, turnID, errMessage string, now time.Time) error {
+	return s.settleTurnByID(ctx, turnID, domain.TurnStateFailed, errMessage, failureCodeDeliveryUncertain, now)
+}
+
+func (s *Store) settleTurnByID(ctx context.Context, turnID string, state domain.TurnState, errMessage, failureCode string, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.SettleConversationTurn(ctx, gen.SettleConversationTurnParams{
 		State:        state,
 		ErrorMessage: errMessage,
-		FailureCode:  "",
+		FailureCode:  failureCode,
 		CompletedAt:  sql.NullTime{Time: now, Valid: true},
 		ID:           turnID,
 	}); err != nil {
@@ -4778,9 +4788,28 @@ func (s *Store) conversationHistoryPresentation(
 	ctx context.Context,
 	conversationID string,
 ) conversationHistoryPresentation {
+	presentation, branches := s.conversationBranchPresentation(ctx, conversationID)
+	if branches == nil {
+		return presentation
+	}
+	if sequence, queryErr := s.qr.SelectConversationNativeForkAvailableAfterSequence(ctx, conversationID); queryErr == nil {
+		presentation.nativeForkAvailableAfterSequence = sequence
+	}
+	for _, branch := range branches {
+		if branch.ID == presentation.activeProviderBindingID {
+			presentation.editFloorSequence = branch.ForkAfterSequence
+			break
+		}
+	}
+	presentation.branchPoints = conversationBranchPointsForProviderBinding(
+		branches, presentation.activeProviderBindingID)
+	return presentation
+}
+
+func (s *Store) conversationBranchPresentation(ctx context.Context, conversationID string) (conversationHistoryPresentation, []domain.ConversationBranch) {
 	branches, err := s.ConversationBranches(ctx, conversationID)
 	if err != nil {
-		return conversationHistoryPresentation{}
+		return conversationHistoryPresentation{}, nil
 	}
 	presentation := conversationHistoryPresentation{
 		branchProviderScopes: make(map[string]string, len(branches)),
@@ -4795,18 +4824,7 @@ func (s *Store) conversationHistoryPresentation(
 				branch.ParentBranchID != "" && branch.ReplacedTurnID != ""
 		}
 	}
-	if sequence, queryErr := s.qr.SelectConversationNativeForkAvailableAfterSequence(ctx, conversationID); queryErr == nil {
-		presentation.nativeForkAvailableAfterSequence = sequence
-	}
-	for _, branch := range branches {
-		if branch.ID == presentation.activeProviderBindingID {
-			presentation.editFloorSequence = branch.ForkAfterSequence
-			break
-		}
-	}
-	presentation.branchPoints = conversationBranchPointsForProviderBinding(
-		branches, presentation.activeProviderBindingID)
-	return presentation
+	return presentation, branches
 }
 
 func conversationBranchPointsForProviderBinding(
@@ -5041,6 +5059,10 @@ func rateLimitsFromRow(row gen.Conversation) *domain.ConversationRateLimits {
 }
 
 func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
+	failureCode := domain.ConversationFailureCode(row.FailureCode)
+	if failureCode == failureCodeDeliveryUncertain {
+		failureCode = ""
+	}
 	turn := domain.ConversationTurn{
 		ID:                 row.ID,
 		ConversationID:     row.ConversationID,
@@ -5050,7 +5072,7 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 		ProviderInputText:  row.ProviderInputText,
 		State:              row.State,
 		ErrorMessage:       row.ErrorMessage,
-		FailureCode:        domain.ConversationFailureCode(row.FailureCode),
+		FailureCode:        failureCode,
 		RequestedAt:        row.RequestedAt,
 	}
 	if row.RetryOfTurnID.Valid {
@@ -5707,16 +5729,24 @@ func (s *Store) SettleReviewChatWork(ctx context.Context, reviewID string, now t
 	})
 }
 
-// RebindUnansweredBranchProvider points a branch that never had a turn at the
-// provider conversation that replaced one its provider never saved.
+// RebindUnansweredBranchProvider points a branch whose provider was never given
+// a turn at the provider conversation that replaced one it never saved.
 func (s *Store) RebindUnansweredBranchProvider(ctx context.Context, conversationID, branchID, previous, provider string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	delivered, err := s.qw.ConversationBranchHasDeliveredTurn(ctx, gen.ConversationBranchHasDeliveredTurnParams{
+		ConversationID: conversationID, BranchID: branchID,
+	})
+	if err != nil {
+		return fmt.Errorf("rebind branch %s provider: %w", branchID, err)
+	}
+	if delivered {
+		return fmt.Errorf("rebind branch %s provider: a turn already reached it", branchID)
+	}
 	res, err := s.writeDB.ExecContext(ctx, `
 UPDATE conversation_branches SET provider_conversation_id = ?
-WHERE id = ? AND conversation_id = ? AND provider_conversation_id = ?
-  AND NOT EXISTS (SELECT 1 FROM conversation_turns WHERE conversation_id = ? AND branch_id = ?)`,
-		provider, branchID, conversationID, previous, conversationID, branchID)
+WHERE id = ? AND conversation_id = ? AND provider_conversation_id = ?`,
+		provider, branchID, conversationID, previous)
 	if err != nil {
 		return fmt.Errorf("rebind branch %s provider: %w", branchID, err)
 	}

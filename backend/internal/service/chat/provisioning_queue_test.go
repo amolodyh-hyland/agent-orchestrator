@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -840,8 +841,14 @@ func TestReplacementOrchestratorFirstStartReservesBoundaryForInheritedThread(t *
 		{Kind: ports.ChatEventTurnCompleted, ProviderEventID: "replay-complete", ProviderTurnID: "replayed-turn", TurnState: domain.TurnStateCompleted},
 	}}
 	var resumedCfg ports.ChatResumeConfig
+	var fullLoads atomic.Int32
+	reader := fullSnapshotReader(st)
 	restarted := chatsvc.New(chatsvc.Options{
-		Store: st, Sessions: st, Reader: fullSnapshotReader(st),
+		Store: st, Sessions: st,
+		Reader: chatsvc.SnapshotReaderFunc(func(ctx context.Context, conversationID string) (chatsvc.ConversationRows, error) {
+			fullLoads.Add(1)
+			return reader.LoadConversationSnapshot(ctx, conversationID)
+		}),
 		Drivers: fakeRegistry{driver: fakeDriver{conv: replay, resumeCfg: &resumedCfg}},
 		Log:     slog.New(slog.DiscardHandler),
 		NewID:   sequentialIDs("restart"),
@@ -854,6 +861,9 @@ func TestReplacementOrchestratorFirstStartReservesBoundaryForInheritedThread(t *
 		t.Fatalf("resume after restart: %v", err)
 	}
 	t.Cleanup(func() { _ = restarted.Stop(context.Background(), id) })
+	if loads := fullLoads.Load(); loads != 0 {
+		t.Fatalf("restart loaded the whole project conversation %d times", loads)
+	}
 	if resumedCfg.FreshIfMissing {
 		t.Fatal("a boundary that answered a turn may start fresh, which would drop its thread")
 	}
@@ -875,11 +885,28 @@ func TestReplacementOrchestratorFirstStartReservesBoundaryForInheritedThread(t *
 	}
 }
 
-// A replacement orchestrator nobody wrote to never had a turn on its own
-// boundary, so its provider may never have saved the thread (Codex keeps no
-// rollout before the first message). After a restart it starts fresh in place
-// instead of failing every resume, and the branch moves to the fresh thread.
+// A replacement orchestrator whose own boundary never got a turn to its
+// provider may have no saved thread (Codex keeps no rollout, and Claude Code no
+// transcript, before the first message). After a restart it starts fresh in
+// place instead of failing every resume, and the branch moves to the fresh
+// thread. Messages that waited in the queue and never ran do not change that.
 func TestUnansweredReplacementOrchestratorStartsFreshAfterRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		message bool
+		settle  domain.TurnState
+	}{
+		{name: "nobody wrote to it"},
+		{name: "a message is still queued", message: true},
+		{name: "a queued message failed before it ran", message: true, settle: domain.TurnStateFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testUnansweredReplacementStartsFresh(t, tc.message, tc.settle)
+		})
+	}
+}
+
+func testUnansweredReplacementStartsFresh(t *testing.T, message bool, settle domain.TurnState) {
 	st, id := openProvisioningStore(t, domain.SessionProvisionProvisioning)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -944,6 +971,26 @@ func TestUnansweredReplacementOrchestratorStartsFreshAfterRestart(t *testing.T) 
 	}
 	if err := svc.Stop(ctx, id); err != nil {
 		t.Fatal(err)
+	}
+	if message {
+		rec, _, err := st.GetSession(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.AppendUserMessage(ctx, project.ID, id, rec.Metadata.ControllerGeneration, domain.ConversationMessage{
+			ID: "waiting-message", ClientMessageID: "waiting-message", Text: "status?", Origin: domain.MessageOriginHuman,
+		}, "waiting-turn", now); err != nil {
+			t.Fatalf("queue a message: %v", err)
+		}
+		if settle != "" {
+			if err := st.SettleTurnByID(ctx, "waiting-turn", settle, "controller ended before the turn completed", now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		turn, err := st.TurnByID(ctx, "waiting-turn")
+		if err != nil || turn.ProviderTurnID != "" || turn.StartedAt != nil {
+			t.Fatalf("seeded turn = %+v, err=%v; want one that never reached the provider", turn, err)
+		}
 	}
 
 	// The provider cannot find thread-1 and starts fresh-thread in its place.
