@@ -574,6 +574,12 @@ When Codex proves fork ancestry, replay omits copied prefixes only if their stab
 item IDs and complete content match retained ancestor rows. Those rows stay in
 their original scope. Unknown ancestry or changed content is retained in full.
 
+On restart, a replacement orchestrator may rebind a missing native conversation
+if no turn on its branch reached the provider. Queued and pre-dispatch failures
+allow rebind. Uncertain sends require native recovery. Live reconnect reads only
+visible running turns. Native replay reads the active provider scope unless
+the adapter reconciles inherited history or the conversation is unscoped.
+
 Side-chat tabs are launch-scoped drafts until their first accepted Send. Draft
 creation reads conversation metadata only: it does not wake the parent, read its
 full transcript, or create a provider. Separate creation keys never merge unused

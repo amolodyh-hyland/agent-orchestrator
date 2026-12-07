@@ -678,6 +678,36 @@ func (q *Queries) ConversationActivityExistsForProviderItem(ctx context.Context,
 	return exists, err
 }
 
+const conversationBranchHasDeliveredTurn = `-- name: ConversationBranchHasDeliveredTurn :one
+
+SELECT EXISTS (
+    SELECT 1 FROM conversation_turns
+    WHERE conversation_id = ?1
+      AND branch_id = ?2
+      AND (provider_turn_id <> '' OR started_at IS NOT NULL
+          OR state IN ('running', 'completed', 'recovered')
+          OR failure_code = 'delivery_uncertain'
+          OR (state <> 'queued' AND provider_input_text <> ''))
+)
+`
+
+type ConversationBranchHasDeliveredTurnParams struct {
+	ConversationID string
+	BranchID       string
+}
+
+// Chat startup reads. They ask for what a starting controller uses, so a long
+// project conversation is not loaded whole. Visibility rules match the full
+// snapshot queries above.
+// Treat uncertain delivery as prior provider activity. Older builds recorded
+// nonempty input before dispatch but could fail without recording a start.
+func (q *Queries) ConversationBranchHasDeliveredTurn(ctx context.Context, arg ConversationBranchHasDeliveredTurnParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, conversationBranchHasDeliveredTurn, arg.ConversationID, arg.BranchID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const detachSessionConversation = `-- name: DetachSessionConversation :exec
 UPDATE conversations SET current_session_id = NULL, updated_at = ?
 WHERE id = ? AND scope = 'session' AND current_session_id = ?
@@ -2525,6 +2555,93 @@ func (q *Queries) SelectConversationActivities(ctx context.Context, conversation
 	return items, nil
 }
 
+const selectConversationActivitiesInScope = `-- name: SelectConversationActivitiesInScope :many
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = ?1
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+), scope_branches(id) AS (
+    SELECT branch.id
+    FROM conversation_branches AS branch
+    WHERE branch.conversation_id = ?1
+      AND branch.provider_scope_id = ?2
+    UNION ALL
+    SELECT edit.id
+    FROM scope_branches AS parent
+    JOIN conversation_branches AS edit ON edit.parent_branch_id = parent.id
+    WHERE edit.conversation_id = ?1
+      AND edit.provider_scope_id = ''
+      AND edit.replaced_turn_id IS NOT NULL
+)
+SELECT conversation_activities.id, conversation_activities.conversation_id, conversation_activities.turn_id, conversation_activities.sequence, conversation_activities.revision, conversation_activities.kind, conversation_activities.status, conversation_activities.summary, conversation_activities.detail_json, conversation_activities.request_id, conversation_activities.provider_item_id, conversation_activities.created_at, conversation_activities.updated_at, conversation_activities.command_output, conversation_activities.command_output_truncated, conversation_activities.streamed_text, conversation_activities.streamed_text_truncated, conversation_activities.branch_id FROM scope_branches AS scoped
+CROSS JOIN conversation_turns AS owner ON owner.conversation_id = ?1
+    AND owner.branch_id = scoped.id
+CROSS JOIN conversation_activities ON conversation_activities.turn_id = owner.id
+JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
+WHERE conversation_activities.conversation_id = ?1
+  AND (path.max_sequence IS NULL OR conversation_activities.sequence <= path.max_sequence)
+  -- An AO action outlives its turn: rolling back does not undo a spawn or a kill.
+  AND (conversation_activities.kind = 'ao_action' OR (owner.rolled_back_at IS NULL AND owner.state <> 'cancelled'))
+ORDER BY conversation_activities.sequence
+`
+
+type SelectConversationActivitiesInScopeParams struct {
+	ConversationID  string
+	ProviderScopeID string
+}
+
+func (q *Queries) SelectConversationActivitiesInScope(ctx context.Context, arg SelectConversationActivitiesInScopeParams) ([]ConversationActivity, error) {
+	rows, err := q.db.QueryContext(ctx, selectConversationActivitiesInScope, arg.ConversationID, arg.ProviderScopeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ConversationActivity{}
+	for rows.Next() {
+		var i ConversationActivity
+		if err := rows.Scan(
+			&i.ID,
+			&i.ConversationID,
+			&i.TurnID,
+			&i.Sequence,
+			&i.Revision,
+			&i.Kind,
+			&i.Status,
+			&i.Summary,
+			&i.DetailJson,
+			&i.RequestID,
+			&i.ProviderItemID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CommandOutput,
+			&i.CommandOutputTruncated,
+			&i.StreamedText,
+			&i.StreamedTextTruncated,
+			&i.BranchID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const selectConversationActivitiesPage = `-- name: SelectConversationActivitiesPage :many
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
@@ -3519,6 +3636,97 @@ func (q *Queries) SelectConversationMessages(ctx context.Context, conversationID
 	return items, nil
 }
 
+const selectConversationMessagesInScope = `-- name: SelectConversationMessagesInScope :many
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = ?1
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+), scope_branches(id) AS (
+    SELECT branch.id
+    FROM conversation_branches AS branch
+    WHERE branch.conversation_id = ?1
+      AND branch.provider_scope_id = ?2
+    UNION ALL
+    SELECT edit.id
+    FROM scope_branches AS parent
+    JOIN conversation_branches AS edit ON edit.parent_branch_id = parent.id
+    WHERE edit.conversation_id = ?1
+      AND edit.provider_scope_id = ''
+      AND edit.replaced_turn_id IS NOT NULL
+)
+SELECT conversation_messages.id, conversation_messages.conversation_id, conversation_messages.turn_id, conversation_messages.sequence, conversation_messages.revision, conversation_messages.role, conversation_messages.origin, conversation_messages.text, conversation_messages.streaming, conversation_messages.provider_item_id, conversation_messages.client_message_id, conversation_messages.created_at, conversation_messages.updated_at, conversation_messages.delivery_content_json, conversation_messages.branch_id, conversation_messages.client_payload_hash, conversation_messages.sender_session_id, conversation_messages.sender_project_id, conversation_messages.sender_display_name, conversation_messages.continuation, conversation_messages.authored_by_user FROM scope_branches AS scoped
+CROSS JOIN conversation_turns AS owner ON owner.conversation_id = ?1
+    AND owner.branch_id = scoped.id
+CROSS JOIN conversation_messages ON conversation_messages.turn_id = owner.id
+JOIN active_path AS path ON path.branch_id = conversation_messages.branch_id
+WHERE conversation_messages.conversation_id = ?1
+  AND (path.max_sequence IS NULL OR conversation_messages.sequence <= path.max_sequence)
+  AND owner.rolled_back_at IS NULL
+  AND (owner.promoted_to_turn_id IS NULL OR owner.batched_input <> 0)
+  AND owner.state <> 'cancelled'
+ORDER BY conversation_messages.sequence
+`
+
+type SelectConversationMessagesInScopeParams struct {
+	ConversationID  string
+	ProviderScopeID string
+}
+
+func (q *Queries) SelectConversationMessagesInScope(ctx context.Context, arg SelectConversationMessagesInScopeParams) ([]ConversationMessage, error) {
+	rows, err := q.db.QueryContext(ctx, selectConversationMessagesInScope, arg.ConversationID, arg.ProviderScopeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ConversationMessage{}
+	for rows.Next() {
+		var i ConversationMessage
+		if err := rows.Scan(
+			&i.ID,
+			&i.ConversationID,
+			&i.TurnID,
+			&i.Sequence,
+			&i.Revision,
+			&i.Role,
+			&i.Origin,
+			&i.Text,
+			&i.Streaming,
+			&i.ProviderItemID,
+			&i.ClientMessageID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeliveryContentJson,
+			&i.BranchID,
+			&i.ClientPayloadHash,
+			&i.SenderSessionID,
+			&i.SenderProjectID,
+			&i.SenderDisplayName,
+			&i.Continuation,
+			&i.AuthoredByUser,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const selectConversationMessagesPage = `-- name: SelectConversationMessagesPage :many
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
@@ -4089,6 +4297,109 @@ ORDER BY conversation_turns.requested_at, conversation_turns.rowid
 // offset, so a multi-byte character here silently corrupts later queries.
 func (q *Queries) SelectConversationTurns(ctx context.Context, conversationID string) ([]ConversationTurn, error) {
 	rows, err := q.db.QueryContext(ctx, selectConversationTurns, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ConversationTurn{}
+	for rows.Next() {
+		var i ConversationTurn
+		if err := rows.Scan(
+			&i.ID,
+			&i.ConversationID,
+			&i.HandledBySessionID,
+			&i.ProviderTurnID,
+			&i.ControllerGeneration,
+			&i.State,
+			&i.ErrorMessage,
+			&i.RequestedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.DiffJson,
+			&i.RolledBackAt,
+			&i.PlanJson,
+			&i.BranchID,
+			&i.PromotionStartedAt,
+			&i.PromotedToTurnID,
+			&i.RetryOfTurnID,
+			&i.HandledByReviewID,
+			&i.UsageLimitResetsAt,
+			&i.UsageLimitAutoResume,
+			&i.UsageLimitResumeError,
+			&i.BatchedInput,
+			&i.ProviderInputText,
+			&i.FailureCode,
+			&i.BatchDeliveryKind,
+			&i.BatchDeliverySteerID,
+			&i.ArtifactsJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const selectConversationTurnsInScope = `-- name: SelectConversationTurnsInScope :many
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = ?1
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+), scope_branches(id) AS (
+    SELECT branch.id
+    FROM conversation_branches AS branch
+    WHERE branch.conversation_id = ?1
+      AND branch.provider_scope_id = ?2
+    UNION ALL
+    SELECT edit.id
+    FROM scope_branches AS parent
+    JOIN conversation_branches AS edit ON edit.parent_branch_id = parent.id
+    WHERE edit.conversation_id = ?1
+      AND edit.provider_scope_id = ''
+      AND edit.replaced_turn_id IS NOT NULL
+)
+SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_turns.handled_by_session_id, conversation_turns.provider_turn_id, conversation_turns.controller_generation, conversation_turns.state, conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.started_at, conversation_turns.completed_at, conversation_turns.diff_json, conversation_turns.rolled_back_at, conversation_turns.plan_json, conversation_turns.branch_id, conversation_turns.promotion_started_at, conversation_turns.promoted_to_turn_id, conversation_turns.retry_of_turn_id, conversation_turns.handled_by_review_id, conversation_turns.usage_limit_resets_at, conversation_turns.usage_limit_auto_resume, conversation_turns.usage_limit_resume_error, conversation_turns.batched_input, conversation_turns.provider_input_text, conversation_turns.failure_code, conversation_turns.batch_delivery_kind, conversation_turns.batch_delivery_steer_id, conversation_turns.artifacts_json FROM scope_branches AS scoped
+CROSS JOIN conversation_turns ON conversation_turns.conversation_id = ?1
+    AND conversation_turns.branch_id = scoped.id
+JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
+WHERE conversation_turns.promoted_to_turn_id IS NULL
+  AND (path.max_sequence IS NULL OR EXISTS (
+      SELECT 1 FROM conversation_messages AS lineage_message
+      WHERE lineage_message.turn_id = conversation_turns.id
+        AND lineage_message.conversation_id = conversation_turns.conversation_id
+        AND lineage_message.sequence <= path.max_sequence
+      UNION ALL
+      SELECT 1 FROM conversation_activities AS lineage_activity
+      WHERE lineage_activity.turn_id = conversation_turns.id
+        AND lineage_activity.conversation_id = conversation_turns.conversation_id
+        AND lineage_activity.sequence <= path.max_sequence
+  ))
+ORDER BY conversation_turns.requested_at, conversation_turns.rowid
+`
+
+type SelectConversationTurnsInScopeParams struct {
+	ConversationID  string
+	ProviderScopeID string
+}
+
+func (q *Queries) SelectConversationTurnsInScope(ctx context.Context, arg SelectConversationTurnsInScopeParams) ([]ConversationTurn, error) {
+	rows, err := q.db.QueryContext(ctx, selectConversationTurnsInScope, arg.ConversationID, arg.ProviderScopeID)
 	if err != nil {
 		return nil, err
 	}
@@ -4922,6 +5233,92 @@ func (q *Queries) SelectRetryableConversationPrompt(ctx context.Context, arg Sel
 		&i.ActiveLineage,
 	)
 	return i, err
+}
+
+const selectRunningConversationTurns = `-- name: SelectRunningConversationTurns :many
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = ?1
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
+SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_turns.handled_by_session_id, conversation_turns.provider_turn_id, conversation_turns.controller_generation, conversation_turns.state, conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.started_at, conversation_turns.completed_at, conversation_turns.diff_json, conversation_turns.rolled_back_at, conversation_turns.plan_json, conversation_turns.branch_id, conversation_turns.promotion_started_at, conversation_turns.promoted_to_turn_id, conversation_turns.retry_of_turn_id, conversation_turns.handled_by_review_id, conversation_turns.usage_limit_resets_at, conversation_turns.usage_limit_auto_resume, conversation_turns.usage_limit_resume_error, conversation_turns.batched_input, conversation_turns.provider_input_text, conversation_turns.failure_code, conversation_turns.batch_delivery_kind, conversation_turns.batch_delivery_steer_id, conversation_turns.artifacts_json FROM conversation_turns
+JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
+WHERE conversation_turns.conversation_id = ?1
+  AND conversation_turns.state = 'running'
+  AND conversation_turns.promoted_to_turn_id IS NULL
+  AND (path.max_sequence IS NULL OR EXISTS (
+      SELECT 1 FROM conversation_messages AS lineage_message
+      WHERE lineage_message.turn_id = conversation_turns.id
+        AND lineage_message.conversation_id = conversation_turns.conversation_id
+        AND lineage_message.sequence <= path.max_sequence
+      UNION ALL
+      SELECT 1 FROM conversation_activities AS lineage_activity
+      WHERE lineage_activity.turn_id = conversation_turns.id
+        AND lineage_activity.conversation_id = conversation_turns.conversation_id
+        AND lineage_activity.sequence <= path.max_sequence
+  ))
+ORDER BY conversation_turns.requested_at, conversation_turns.rowid
+`
+
+func (q *Queries) SelectRunningConversationTurns(ctx context.Context, conversationID string) ([]ConversationTurn, error) {
+	rows, err := q.db.QueryContext(ctx, selectRunningConversationTurns, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ConversationTurn{}
+	for rows.Next() {
+		var i ConversationTurn
+		if err := rows.Scan(
+			&i.ID,
+			&i.ConversationID,
+			&i.HandledBySessionID,
+			&i.ProviderTurnID,
+			&i.ControllerGeneration,
+			&i.State,
+			&i.ErrorMessage,
+			&i.RequestedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.DiffJson,
+			&i.RolledBackAt,
+			&i.PlanJson,
+			&i.BranchID,
+			&i.PromotionStartedAt,
+			&i.PromotedToTurnID,
+			&i.RetryOfTurnID,
+			&i.HandledByReviewID,
+			&i.UsageLimitResetsAt,
+			&i.UsageLimitAutoResume,
+			&i.UsageLimitResumeError,
+			&i.BatchedInput,
+			&i.ProviderInputText,
+			&i.FailureCode,
+			&i.BatchDeliveryKind,
+			&i.BatchDeliverySteerID,
+			&i.ArtifactsJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const selectSessionForActivityProviderItem = `-- name: SelectSessionForActivityProviderItem :one
