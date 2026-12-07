@@ -15,6 +15,14 @@
     "operation": "native_only",
     "mode": "held"
   },
+  "DELETE /api/v1/agents/{agent}/endpoint": {
+    "operation": "native_only",
+    "mode": "held"
+  },
+  "DELETE /api/v1/approvals/sites": {
+    "operation": "native_only",
+    "mode": "held"
+  },
   "DELETE /api/v1/automations/{automationId}": {
     "operation": "native_only",
     "mode": "confirm"
@@ -106,6 +114,10 @@
   "DELETE /api/v1/task-preparations/{token}": {
     "operation": "native_only",
     "mode": "held"
+  },
+  "PATCH /api/v1/agents/accounts/{accountId}": {
+    "operation": "native_only",
+    "mode": "confirm"
   },
   "PATCH /api/v1/automations/{automationId}": {
     "operation": "native_only",
@@ -206,6 +218,10 @@
   "PATCH /api/v1/settings/session-retention": {
     "operation": "native_only",
     "mode": "held"
+  },
+  "PATCH /api/v1/settings/skill-sharing": {
+    "operation": "native_only",
+    "mode": "confirm"
   },
   "PATCH /api/v1/settings/version-refresh": {
     "operation": "native_only",
@@ -335,6 +351,10 @@
     "operation": "native_only",
     "mode": "confirm"
   },
+  "POST /api/v1/approvals/{id}/decision": {
+    "operation": "native_only",
+    "mode": "held"
+  },
   "POST /api/v1/attachment-uploads": {
     "operation": "native_only",
     "mode": "held"
@@ -386,6 +406,10 @@
   "POST /api/v1/browser/commands": {
     "operation": "native_only",
     "mode": "confirm"
+  },
+  "POST /api/v1/browser/remote-commands": {
+    "operation": "native_only",
+    "mode": "held"
   },
   "POST /api/v1/computer-use/call": {
     "operation": "native_only",
@@ -607,6 +631,10 @@
     "operation": "session.scoped",
     "mode": "held"
   },
+  "POST /api/v1/sessions/move/import": {
+    "operation": "native_only",
+    "mode": "held"
+  },
   "POST /api/v1/sessions/{sessionId}/activity": {
     "operation": "session.scoped",
     "mode": "confirm"
@@ -641,6 +669,10 @@
   },
   "POST /api/v1/sessions/{sessionId}/attachments": {
     "operation": "session.scoped",
+    "mode": "confirm"
+  },
+  "POST /api/v1/sessions/{sessionId}/attachments/leases": {
+    "operation": "native_only",
     "mode": "confirm"
   },
   "POST /api/v1/sessions/{sessionId}/background-tasks/{taskId}/stop": {
@@ -811,6 +843,18 @@
     "operation": "mailbox.scoped",
     "mode": "held"
   },
+  "POST /api/v1/sessions/{sessionId}/move/abandon": {
+    "operation": "native_only",
+    "mode": "held"
+  },
+  "POST /api/v1/sessions/{sessionId}/move/complete": {
+    "operation": "native_only",
+    "mode": "held"
+  },
+  "POST /api/v1/sessions/{sessionId}/move/export": {
+    "operation": "native_only",
+    "mode": "held"
+  },
   "POST /api/v1/sessions/{sessionId}/panes": {
     "operation": "native_only",
     "mode": "held"
@@ -956,6 +1000,14 @@
     "mode": "held"
   },
   "PUT /api/v1/agents/provider-keys/{name}": {
+    "operation": "native_only",
+    "mode": "held"
+  },
+  "PUT /api/v1/agents/{agent}/endpoint": {
+    "operation": "native_only",
+    "mode": "held"
+  },
+  "PUT /api/v1/approvals/policy": {
     "operation": "native_only",
     "mode": "held"
   },
