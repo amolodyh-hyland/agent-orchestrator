@@ -3241,6 +3241,7 @@ func (s *Store) SettleTurnByID(
 
 const failureCodeDeliveryUncertain = "delivery_uncertain"
 
+// SettleUncertainTurnDelivery records a failed send whose provider acceptance is unknown.
 func (s *Store) SettleUncertainTurnDelivery(ctx context.Context, turnID, errMessage string, now time.Time) error {
 	return s.settleTurnByID(ctx, turnID, domain.TurnStateFailed, errMessage, failureCodeDeliveryUncertain, now)
 }
