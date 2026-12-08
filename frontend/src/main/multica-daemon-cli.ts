@@ -1,9 +1,10 @@
 import { execFile as nodeExecFile } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
-import { open, stat } from "node:fs/promises";
+import { lstat, open, stat } from "node:fs/promises";
 import path from "node:path";
 import { daemonStatusKey, mapDaemonStatus, probeFromStatus, type DaemonStatus, type LocalRuntimeProbe } from "../shared/multica-daemon";
 import type { MulticaDaemonScanResult, RunningMulticaDaemon } from "./multica-daemon-guard";
+import { constrainMulticaProfileEnvironment, scopedMulticaProfileDirectory, type MulticaProfileRoot } from "./multica-profile-root";
 
 // A minimal daemon control surface for the embedded Multica UI. It shells out to
 // the installed `multica` CLI (fixed argument arrays through execFile, never a
@@ -97,6 +98,7 @@ export function findMulticaBinary(options: FindBinaryOptions): string | null {
 }
 
 export type MulticaDaemonServiceOptions = {
+	profileRoot?: MulticaProfileRoot;
 	/** Pushes a main-to-renderer message to the Multica view. */
 	emit: (channel: string, payload: unknown) => void;
 	findBinary: () => string | null;
@@ -130,16 +132,25 @@ export function createMulticaDaemonService(options: MulticaDaemonServiceOptions)
 		return binary;
 	};
 
-	const run = (bin: string, args: string[], timeout: number, launchedByDesktop = false): Promise<{ error: Error | null; stdout: string; stderr: string }> =>
-		new Promise((resolve) => {
+	const validateProfile = async () => {
+		if (options.profileRoot && options.profile !== options.profileRoot.profile) throw new Error("multica_profile_root_unavailable");
+		await options.profileRoot?.validate();
+		return constrainMulticaProfileEnvironment(options.profileRoot, process.env);
+	};
+	const run = async (bin: string, args: string[], timeout: number, launchedByDesktop = false): Promise<{ error: Error | null; stdout: string; stderr: string }> => {
+		let env: NodeJS.ProcessEnv;
+		try { env = await validateProfile(); }
+		catch { return { error: new Error("multica_profile_root_unavailable"), stdout: "", stderr: "" }; }
+		return new Promise((resolve) => {
 			const execOptions = {
 				timeout,
 				maxBuffer: MAX_BUFFER,
 				windowsHide: true,
-				...(launchedByDesktop ? { env: { ...process.env, MULTICA_LAUNCHED_BY: "desktop" } } : {}),
+				...(options.profileRoot || launchedByDesktop ? { env: { ...env, ...(launchedByDesktop ? { MULTICA_LAUNCHED_BY: "desktop" } : {}) } } : {}),
 			};
 			exec(bin, args, execOptions, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
 		});
+	};
 
 	// Concurrent callers (the page may ask repeatedly) share one CLI process.
 	type StatusSnapshot = { status: DaemonStatus; statusName?: string; known: boolean };
@@ -148,6 +159,7 @@ export function createMulticaDaemonService(options: MulticaDaemonServiceOptions)
 		if (statusInFlight) return statusInFlight;
 		let pending: Promise<StatusSnapshot>;
 		pending = (async (): Promise<StatusSnapshot> => {
+			try { await validateProfile(); } catch { return { status: mapDaemonStatus(""), known: false }; }
 			const bin = locate();
 			if (!bin) return { status: { state: "cli_not_found" }, known: false };
 			// A stopped daemon may exit non-zero; the JSON (when any) still says so.
@@ -192,6 +204,7 @@ export function createMulticaDaemonService(options: MulticaDaemonServiceOptions)
 		transient: "starting" | "stopping",
 		action: "start" | "stop" | "restart",
 	): Promise<DaemonResult> => {
+		try { await validateProfile(); } catch { return { success: false, error: "multica_profile_root_unavailable" }; }
 		const bin = locate();
 		if (!bin) return { success: false, error: options.cliNotFoundMessage ?? "multica CLI is not installed" };
 		if (lifecycleBusy) return { success: false, error: DAEMON_BUSY_MESSAGE };
@@ -329,7 +342,7 @@ export function createMulticaDaemonService(options: MulticaDaemonServiceOptions)
 	};
 
 	const readRange = async (from: number, length: number): Promise<string> => {
-		const handle = await open(activeLogPath, "r");
+		const handle = await open(activeLogPath, options.profileRoot ? constants.O_RDONLY | constants.O_NOFOLLOW : "r");
 		try {
 			const buffer = Buffer.alloc(length);
 			const { bytesRead } = await handle.read(buffer, 0, length, from);
@@ -344,6 +357,8 @@ export function createMulticaDaemonService(options: MulticaDaemonServiceOptions)
 		logBusy = true;
 		const generation = logGeneration;
 		try {
+			await validateProfile();
+			if (options.profileRoot && (activeLogPath !== path.join(scopedMulticaProfileDirectory(options.profileRoot), "daemon.log") || (await lstat(activeLogPath)).isSymbolicLink())) return;
 			const { size } = await stat(activeLogPath);
 			if (logPosition === null) {
 				const length = Math.min(size, LOG_INITIAL_BYTES);
@@ -386,7 +401,7 @@ export function createMulticaDaemonService(options: MulticaDaemonServiceOptions)
 		start: () => lifecycle([...profileArgs, "daemon", "start"], START_TIMEOUT_MS, "starting", "start"),
 		stop: () => lifecycle([...profileArgs, "daemon", "stop"], STOP_TIMEOUT_MS, "stopping", "stop"),
 		restart: () => lifecycle([...profileArgs, "daemon", "restart"], RESTART_TIMEOUT_MS, "starting", "restart"),
-		isInstalled: async () => locate() !== null,
+		isInstalled: async () => { try { await validateProfile(); return locate() !== null; } catch { return false; } },
 		refreshBinary: () => {
 			binary = undefined;
 		},

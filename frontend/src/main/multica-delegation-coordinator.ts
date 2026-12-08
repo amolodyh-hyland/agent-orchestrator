@@ -134,7 +134,7 @@ export function createMulticaDelegationCoordinator(options: Options): { human: M
 		if (firstAttempt) {
 			if (rejected.includes(result.code)) return journal.save({ ...record, state: "rejected", failureCode: result.code });
 		}
-		return record;
+		return journal.save({ ...record, failureCode: result.code });
 	}
 	const human: MainProcessDelegationActions = {
 		async confirmFromUserAction(intent: DelegationIntent, approved: UserConfirmation, rerunOf = ""): Promise<DelegationRecord> {
