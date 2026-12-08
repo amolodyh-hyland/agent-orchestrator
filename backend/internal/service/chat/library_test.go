@@ -109,6 +109,10 @@ func (s *libraryDispatchStore) SettleTurnByID(_ context.Context, _ string, state
 	return nil
 }
 
+func (s *libraryDispatchStore) SettleUncertainTurnDelivery(ctx context.Context, turnID, errMessage string, now time.Time) error {
+	return s.SettleTurnByID(ctx, turnID, domain.TurnStateFailed, errMessage, now)
+}
+
 func TestLibraryDeferredMainDispatchRejectsCompletedRevocation(t *testing.T) {
 	admission := &deferredLibraryAdmission{prepared: make(chan struct{}), resume: make(chan struct{})}
 	provider := &libraryDeferredConversation{}

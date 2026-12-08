@@ -1309,13 +1309,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			return nil, err
 		}
 	}
-	var liveRows ConversationRows
+	var liveTurns []domain.ConversationTurn
 	if liveReconnect {
-		if s.reader == nil {
-			_ = cleanupUnpublishedConversation(conv, false)
-			return nil, fmt.Errorf("%w: durable conversation snapshot is unavailable", ports.ErrChatRecoveryInconclusive)
-		}
-		liveRows, err = s.reader.LoadConversationSnapshot(ctx, conversation.ID)
+		liveTurns, err = s.store.RunningConversationTurns(ctx, conversation.ID)
 		if err != nil {
 			_ = cleanupUnpublishedConversation(conv, false)
 			return nil, fmt.Errorf("%w: load live conversation before reconnect: %w", ports.ErrChatRecoveryInconclusive, err)
@@ -1367,7 +1363,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		// A provider may have accepted a prompt before its ID could be bound.
 		// Its replayed events will be adopted separately; leave bound live work
 		// and queued intake intact while closing the unbound visible spinner.
-		for _, turn := range liveRows.Turns {
+		for _, turn := range liveTurns {
 			if turn.State != domain.TurnStateRunning || turn.ProviderTurnID != "" || turn.RolledBackAt != nil {
 				continue
 			}
@@ -1443,7 +1439,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			_ = cleanupUnpublishedConversation(conv, false)
 			return nil, fmt.Errorf("settle uncertain queued batch: %w", err)
 		}
-		providerTurnID := controller.restoreLiveTurnOwnership(liveRows.Turns)
+		providerTurnID := controller.restoreLiveTurnOwnership(liveTurns)
 		if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
 			if err := activator.ActivateLiveReconnect(ctx, providerTurnID); err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)
@@ -1463,7 +1459,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		// restart duplication race.
 		var existing ConversationRows
 		if s.reader != nil {
-			existing, err = s.reader.LoadConversationSnapshot(ctx, conversation.ID)
+			existing, err = s.nativeReplaySource(ctx, conv, conversation.ID, activeBranch)
 			if err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)
 				return nil, fmt.Errorf("load conversation before native history import: %w", err)
@@ -3078,7 +3074,22 @@ func withHandoffNote(systemPrompt, note string) string {
 	return strings.TrimSpace(strings.TrimSpace(systemPrompt) + "\n\nAO provider handoff context:\n\n" + note)
 }
 
-// branchUnanswered reports a branch whose agent never had a turn, so its
+// nativeReplaySource reads the rows native history is reconciled against. Only
+// the active provider scope's rows survive nativeReplayRows, so only those are
+// read. An unscoped conversation, and a provider that maps inherited history
+// onto its ancestors' rows, need all of it.
+func (s *Service) nativeReplaySource(ctx context.Context, provider ports.ChatConversation, conversationID string, active domain.ConversationBranch) (ConversationRows, error) {
+	if _, inherits := provider.(ports.ChatInheritedHistory); inherits || active.ProviderScopeID == "" {
+		return s.reader.LoadConversationSnapshot(ctx, conversationID)
+	}
+	turns, messages, activities, err := s.store.ConversationProviderScopeRows(ctx, conversationID, active.ProviderScopeID)
+	if err != nil {
+		return ConversationRows{}, err
+	}
+	return ConversationRows{Turns: turns, Messages: messages, Activities: activities}, nil
+}
+
+// branchUnanswered reports a branch whose agent was never given a turn, so its
 // provider may never have saved the conversation: one a switch opened (its
 // handoff note holds the context), or a provider boundary the session reserved
 // for itself, as a replacement orchestrator's first start does over inherited
@@ -3086,19 +3097,11 @@ func withHandoffNote(systemPrompt, note string) string {
 func (s *Service) branchUnanswered(ctx context.Context, session domain.SessionID, conversationID string, branch domain.ConversationBranch) bool {
 	switchBranch := branch.Strategy == domain.ConversationBranchStrategyApproximateContext && branch.HandoffNote != ""
 	ownBoundary := branch.ParentBranchID != "" && branch.SessionID == session
-	if s.reader == nil || !switchBranch && !ownBoundary {
+	if !switchBranch && !ownBoundary {
 		return false
 	}
-	rows, err := s.reader.LoadConversationSnapshot(ctx, conversationID)
-	if err != nil {
-		return false
-	}
-	for _, turn := range rows.Turns {
-		if turn.BranchID == branch.ID {
-			return false
-		}
-	}
-	return true
+	delivered, err := s.store.ConversationBranchHasDeliveredTurn(ctx, conversationID, branch.ID)
+	return err == nil && !delivered
 }
 
 // PrewarmChat runs PreflightChat's capability probe in the background so a

@@ -2286,3 +2286,179 @@ WHERE member.conversation_id = sqlc.arg(conversation_id)
         AND loaded.promoted_to_turn_id IS NOT NULL
         AND loaded.batch_delivery_kind != ''
   );
+
+-- Chat startup reads. They ask for what a starting controller uses, so a long
+-- project conversation is not loaded whole. Visibility rules match the full
+-- snapshot queries above.
+
+-- Treat uncertain delivery as prior provider activity. Older builds recorded
+-- nonempty input before dispatch but could fail without recording a start.
+-- name: ConversationBranchHasDeliveredTurn :one
+SELECT EXISTS (
+    SELECT 1 FROM conversation_turns
+    WHERE conversation_id = sqlc.arg(conversation_id)
+      AND branch_id = sqlc.arg(branch_id)
+      AND (provider_turn_id <> '' OR started_at IS NOT NULL
+          OR state IN ('running', 'completed', 'recovered')
+          OR failure_code = 'delivery_uncertain'
+          OR (state <> 'queued' AND provider_input_text <> ''))
+);
+
+-- name: SelectRunningConversationTurns :many
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = sqlc.arg(conversation_id)
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
+SELECT conversation_turns.* FROM conversation_turns
+JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_turns.state = 'running'
+  AND conversation_turns.promoted_to_turn_id IS NULL
+  AND (path.max_sequence IS NULL OR EXISTS (
+      SELECT 1 FROM conversation_messages AS lineage_message
+      WHERE lineage_message.turn_id = conversation_turns.id
+        AND lineage_message.conversation_id = conversation_turns.conversation_id
+        AND lineage_message.sequence <= path.max_sequence
+      UNION ALL
+      SELECT 1 FROM conversation_activities AS lineage_activity
+      WHERE lineage_activity.turn_id = conversation_turns.id
+        AND lineage_activity.conversation_id = conversation_turns.conversation_id
+        AND lineage_activity.sequence <= path.max_sequence
+  ))
+ORDER BY conversation_turns.requested_at, conversation_turns.rowid;
+
+-- name: SelectConversationTurnsInScope :many
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = sqlc.arg(conversation_id)
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+), scope_branches(id) AS (
+    SELECT branch.id
+    FROM conversation_branches AS branch
+    WHERE branch.conversation_id = sqlc.arg(conversation_id)
+      AND branch.provider_scope_id = sqlc.arg(provider_scope_id)
+    UNION ALL
+    SELECT edit.id
+    FROM scope_branches AS parent
+    JOIN conversation_branches AS edit ON edit.parent_branch_id = parent.id
+    WHERE edit.conversation_id = sqlc.arg(conversation_id)
+      AND edit.provider_scope_id = ''
+      AND edit.replaced_turn_id IS NOT NULL
+)
+SELECT conversation_turns.* FROM scope_branches AS scoped
+CROSS JOIN conversation_turns ON conversation_turns.conversation_id = sqlc.arg(conversation_id)
+    AND conversation_turns.branch_id = scoped.id
+JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
+WHERE conversation_turns.promoted_to_turn_id IS NULL
+  AND (path.max_sequence IS NULL OR EXISTS (
+      SELECT 1 FROM conversation_messages AS lineage_message
+      WHERE lineage_message.turn_id = conversation_turns.id
+        AND lineage_message.conversation_id = conversation_turns.conversation_id
+        AND lineage_message.sequence <= path.max_sequence
+      UNION ALL
+      SELECT 1 FROM conversation_activities AS lineage_activity
+      WHERE lineage_activity.turn_id = conversation_turns.id
+        AND lineage_activity.conversation_id = conversation_turns.conversation_id
+        AND lineage_activity.sequence <= path.max_sequence
+  ))
+ORDER BY conversation_turns.requested_at, conversation_turns.rowid;
+
+-- name: SelectConversationMessagesInScope :many
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = sqlc.arg(conversation_id)
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+), scope_branches(id) AS (
+    SELECT branch.id
+    FROM conversation_branches AS branch
+    WHERE branch.conversation_id = sqlc.arg(conversation_id)
+      AND branch.provider_scope_id = sqlc.arg(provider_scope_id)
+    UNION ALL
+    SELECT edit.id
+    FROM scope_branches AS parent
+    JOIN conversation_branches AS edit ON edit.parent_branch_id = parent.id
+    WHERE edit.conversation_id = sqlc.arg(conversation_id)
+      AND edit.provider_scope_id = ''
+      AND edit.replaced_turn_id IS NOT NULL
+)
+SELECT conversation_messages.* FROM scope_branches AS scoped
+CROSS JOIN conversation_turns AS owner ON owner.conversation_id = sqlc.arg(conversation_id)
+    AND owner.branch_id = scoped.id
+CROSS JOIN conversation_messages ON conversation_messages.turn_id = owner.id
+JOIN active_path AS path ON path.branch_id = conversation_messages.branch_id
+WHERE conversation_messages.conversation_id = sqlc.arg(conversation_id)
+  AND (path.max_sequence IS NULL OR conversation_messages.sequence <= path.max_sequence)
+  AND owner.rolled_back_at IS NULL
+  AND (owner.promoted_to_turn_id IS NULL OR owner.batched_input <> 0)
+  AND owner.state <> 'cancelled'
+ORDER BY conversation_messages.sequence;
+
+-- name: SelectConversationActivitiesInScope :many
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = sqlc.arg(conversation_id)
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+), scope_branches(id) AS (
+    SELECT branch.id
+    FROM conversation_branches AS branch
+    WHERE branch.conversation_id = sqlc.arg(conversation_id)
+      AND branch.provider_scope_id = sqlc.arg(provider_scope_id)
+    UNION ALL
+    SELECT edit.id
+    FROM scope_branches AS parent
+    JOIN conversation_branches AS edit ON edit.parent_branch_id = parent.id
+    WHERE edit.conversation_id = sqlc.arg(conversation_id)
+      AND edit.provider_scope_id = ''
+      AND edit.replaced_turn_id IS NOT NULL
+)
+SELECT conversation_activities.* FROM scope_branches AS scoped
+CROSS JOIN conversation_turns AS owner ON owner.conversation_id = sqlc.arg(conversation_id)
+    AND owner.branch_id = scoped.id
+CROSS JOIN conversation_activities ON conversation_activities.turn_id = owner.id
+JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
+WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
+  AND (path.max_sequence IS NULL OR conversation_activities.sequence <= path.max_sequence)
+  -- An AO action outlives its turn: rolling back does not undo a spawn or a kill.
+  AND (conversation_activities.kind = 'ao_action' OR (owner.rolled_back_at IS NULL AND owner.state <> 'cancelled'))
+ORDER BY conversation_activities.sequence;
