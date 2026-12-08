@@ -3325,7 +3325,6 @@ func sessionView(r *http.Request, s domain.Session) SessionView {
 		Effort:             s.Metadata.Effort,
 		Permissions:        s.Metadata.Permissions,
 		RoleAgent:          s.Metadata.RoleAgent,
-		Effort:             s.Metadata.Effort,
 		ModelPending: s.Harness == domain.HarnessMemcode && s.Mode == domain.SessionModeTUI && s.Metadata.ImportSource == nil &&
 			s.Metadata.RuntimeLaunchID == "" && s.Metadata.Model == "" && !s.IsTerminated &&
 			s.Activity.State != domain.ActivityExited && s.ProvisionState != domain.SessionProvisionFailed,
