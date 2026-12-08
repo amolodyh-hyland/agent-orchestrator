@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
@@ -217,6 +217,53 @@ beforeEach(() => {
 });
 
 describe("ProjectSettingsForm", () => {
+	it.each(["single_repo", "scratch"])("persists rules and skills only on the selected %s project, including edit/remove/reopen", async (kind) => {
+		const project = { id: "synthetic-assets", name: "Synthetic assets", kind, path: kind === "scratch" ? "" : "/synthetic/repo", repo: "", config: { marker: "preserved", worker: { agent: "claude-code" }, orchestrator: { agent: "codex" } } as Record<string, unknown>, revision: 1 };
+		mockProject(project);
+		putMock.mockImplementation(async (_path, request) => {
+			expect(request.params.path.id).toBe(project.id);
+			project.config = JSON.parse(JSON.stringify(request.body.config));
+			project.revision++;
+			return { data: { project }, error: undefined };
+		});
+		renderSettings(project.id, undefined, "agents");
+		expect(await screen.findByText("Rules and skills")).toBeInTheDocument();
+		fireEvent.change(screen.getByRole("textbox", { name: "New source directory" }), { target: { value: "/synthetic/live/.claude" } });
+		fireEvent.click(screen.getByRole("button", { name: "Add source" }));
+		submitSettings();
+		await waitFor(() => expect(project.config.agentAssetSources).toEqual(["/synthetic/live/.claude"]));
+		cleanup();
+		renderSettings(project.id, undefined, "general");
+		const source = await screen.findByRole("textbox", { name: "Source directory 1" });
+		expect(source).toHaveValue("/synthetic/live/.claude");
+		fireEvent.change(source, { target: { value: "/synthetic/live/.agents" } });
+		fireEvent.blur(source);
+		submitSettings();
+		await waitFor(() => expect(project.config.agentAssetSources).toEqual(["/synthetic/live/.agents"]));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Remove source 1" })).toBeEnabled());
+		fireEvent.click(screen.getByRole("button", { name: "Remove source 1" }));
+		submitSettings();
+		await waitFor(() => expect(project.config.agentAssetSources).toEqual([]));
+		cleanup();
+		renderSettings(project.id, undefined, "agents");
+		expect(await screen.findByText("No extra sources for this project.")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("switch", { name: "Use global defaults" }));
+		submitSettings();
+		await waitFor(() => expect(project.config).not.toHaveProperty("agentAssetSources"));
+		expect(project.config.marker).toBe("preserved");
+		expect(putMock.mock.calls.every(([path]) => path === "/api/v1/projects/{id}")).toBe(true);
+	});
+
+	it("shows an asset-source save rejection beside the project rows", async () => {
+		mockProject({ id: "synthetic-assets", name: "Synthetic assets", path: "/synthetic/repo", config: {} });
+		putMock.mockResolvedValue({ error: { message: "agentAssetSources: path escapes the project" } });
+		renderSettings("synthetic-assets");
+		fireEvent.change(await screen.findByRole("textbox", { name: "New source directory" }), { target: { value: "../outside" } });
+		fireEvent.click(screen.getByRole("button", { name: "Add source" }));
+		submitSettings();
+		expect(await screen.findByText(/Unsaved changes.*path escapes the project/)).toBeInTheDocument();
+	});
+
 	it.each(["single_repo", "scratch"])("defaults and persists Todo placement for %s projects", async (kind) => {
 		const project = { id: "proj-1", name: "Project One", kind, path: "/repo/one", config: {
 			worker: { agent: "codex" }, orchestrator: { agent: "claude-code" },

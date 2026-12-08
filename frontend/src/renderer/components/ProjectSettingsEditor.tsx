@@ -98,7 +98,7 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 
 // Both persistence adapters render this page. Drafts, validation, autosave and
 // common controls live here so a UI change applies to local and Cloud projects.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, additionalSave }: {
+export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, additionalSave, onBrowseAssetSource }: {
 	initialValues: ProjectSettingsDraft;
 	section: SettingsSection;
 	capabilities: Capabilities;
@@ -125,6 +125,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	generalExtra?: ReactNode;
 	/** Pauses autosave and submit, e.g. while the owning host is offline. */
 	disabled?: boolean;
+	onBrowseAssetSource?: () => Promise<string | null>;
 }) {
 	const { t } = useTranslation();
 	const [draft, setDraft] = useState(initialValues);
@@ -158,7 +159,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		(failed.section === undefined || failed.section === section);
 	const inlineError = failedDraft ? error : undefined;
 	const settingRow = (id: string, fields: (keyof ProjectSettingsDraft)[], content: ReactNode) => {
-		const changed = fields.some((field) => draft[field] !== savedValues[field]);
+		const changed = fields.some((field) => JSON.stringify(draft[field]) !== JSON.stringify(savedValues[field]));
 		return <div data-testid={`setting-${id}`}>
 			{content}
 			{changed && inlineError && <p id={`setting-${id}-feedback`} className="px-(--settings-row-inset) pb-2 text-xs text-warning" aria-live="polite">
@@ -232,6 +233,9 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	}, [didSave]);
 	const patch = (values: Partial<ProjectSettingsDraft>) => setDraft((current) => ({ ...current, ...values }));
 	const warning = reviewerWarning?.(draft.reviewerHarness);
+	const assetSources = capabilities.agentAssetSources && <ProjectSettingsSection title={t("settings.agentAssetSources.projectTitle")}>
+		{settingRow("agentAssetSources", ["agentAssetSources"], <AgentAssetSourcesEditor project value={draft.agentAssetSources ?? null} disabled={disabled || mutation.isPending} onBrowse={onBrowseAssetSource} onChange={(agentAssetSources) => patch({ agentAssetSources })} />)}
+	</ProjectSettingsSection>;
 	return <ProjectSettingsFormView id="project-settings-form" className={`project-settings-form${capabilities.runtimeDefaults ? " cloud-project-settings-form" : ""}`} onSubmit={submit}>
 		<fieldset disabled={disabled || mutation.isPending} className="flex min-w-0 flex-col gap-(--size-settings-section-gap)">
 			{section === "general" ? <>
@@ -265,9 +269,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 						{settingRow("attribution", ["attributionCommitTrailer", "attributionPRFooter"], <ProjectAttributionToggles commitTrailer={draft.attributionCommitTrailer ?? true} prFooter={draft.attributionPRFooter ?? true} onChange={patch} />)}
 					</ProjectSettingsSection>}
 				</>}
-				{capabilities.agentAssetSources && <ProjectSettingsSection title={t("settings.agentAssetSources.title")}>
-					<AgentAssetSourcesEditor project value={draft.agentAssetSources ?? null} onChange={(agentAssetSources) => patch({ agentAssetSources })} />
-				</ProjectSettingsSection>}
+				{assetSources}
 				{generalExtra}
 			</> : <>
 				{visibleRoles.map((role) => {
@@ -317,6 +319,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 				})}
 				{capabilities.requiredAgents && (!draft.workerAgent || !draft.orchestratorAgent) && <p className="px-(--settings-row-inset) text-xs text-error" role="alert">{t("settings.project.agentsRequired")}</p>}
 				{warning && <p className="px-(--settings-row-inset) text-xs text-warning" role="status">{warning}</p>}
+				{assetSources}
 			</>}
 		</fieldset>
 		{error && !onSaveState && <p role="alert" className="px-(--settings-row-inset) text-xs text-error">{error}</p>}
