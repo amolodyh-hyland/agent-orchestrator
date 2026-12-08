@@ -484,6 +484,12 @@ type DeletedSessionAccountUsage struct {
 	EstimatedCostNanos int64
 }
 
+type DeviceAgentAccountIdentity struct {
+	AccountID string
+	Name      string
+	Color     sql.NullString
+}
+
 type FactoryFeedbackControl struct {
 	RunID    string
 	Revision int64

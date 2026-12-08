@@ -7773,6 +7773,71 @@ export interface components {
         ControllersMailboxMessagePath: {
             messageId: string;
         };
+        ControllersMoveImportTranscript: {
+            agentSessionId: string;
+            /** @description The folder the transcript was in on Orchestrator Cloud. For Claude Code its paths, and the sandbox's working directory, become this machine's. */
+            projectDir: string;
+            /**
+             * Format: base64
+             * @description The transcript's sidecar folder as a gzipped tar, base64-encoded.
+             */
+            sidecarGzip?: string;
+            /**
+             * Format: base64
+             * @description The transcript, gzipped and base64-encoded.
+             */
+            transcriptGzip: string;
+        };
+        ControllersMoveRefusal: {
+            code: string;
+            message: string;
+        };
+        ControllersMoveTargetView: {
+            name: string;
+            path: string;
+            projectId: string;
+            refusal?: components["schemas"]["ControllersMoveRefusal"];
+        };
+        ControllersMoveTargetsResponse: {
+            targets: components["schemas"]["ControllersMoveTargetView"][];
+        };
+        ControllersMoveTranscriptInfo: {
+            /**
+             * Format: int64
+             * @description The transcript and the subagent transcripts and saved tool output that move with it.
+             */
+            bytes: number;
+            /**
+             * @description The sidecar folder is over AO Cloud's limits, so the transcript moves without it.
+             * @enum {string}
+             */
+            sidecarUnavailable?: "too_large";
+            /** @description Subagent transcripts that move with the conversation. */
+            subagents?: number;
+            /**
+             * @description Why the conversation would not move: an agent AO Cloud cannot resume, no saved conversation, or over 64 MiB (or AO Cloud's 32 MiB upload limit once gzipped).
+             * @enum {string}
+             */
+            unavailable?: "unsupported" | "not_found" | "too_large";
+        };
+        ControllersMoveTranscriptResponse: {
+            agentSessionId: string;
+            /**
+             * Format: base64
+             * @description The transcript's sidecar folder (subagent transcripts, saved tool output) as a gzipped tar, base64-encoded, paths replaced the same way. Absent when there is none or it is over 64 MiB.
+             */
+            sidecarGzip?: string;
+            /**
+             * @description Why the conversation's sidecar folder stays on this computer, when it does.
+             * @enum {string}
+             */
+            sidecarOmitted?: "too_large" | "unreadable";
+            /**
+             * Format: base64
+             * @description The transcript, gzipped and base64-encoded, with this machine's working directory (and Claude Code's project folder) replaced by placeholders AO Cloud's worker fills in.
+             */
+            transcriptGzip: string;
+        };
         ControllersOuterMailboxResponse: {
             messages: components["schemas"]["DomainOuterMailboxMessage"][];
         };
@@ -9539,6 +9604,80 @@ export interface components {
             ready: boolean;
             running: boolean;
             supported: boolean;
+        };
+        MoveAbandonRequest: {
+            moveId: string;
+        };
+        MoveAbandonResponse: {
+            /** @description True when the move was in progress and is now over; false when it had already ended or another move is in progress. */
+            ended: boolean;
+        };
+        MoveChange: {
+            path: string;
+            /** @enum {string} */
+            status: "added" | "modified" | "deleted";
+            untracked?: boolean;
+        };
+        MoveCompleteRequest: {
+            moveId: string;
+            orgId: string;
+            sessionId: string;
+        };
+        MoveCompleteResponse: {
+            session: components["schemas"]["ControllersSessionView"];
+        };
+        MoveExportRequest: {
+            moveId: string;
+            sourceLabel?: string;
+        };
+        MoveExportResponse: {
+            changes: number;
+            handoffNote: string;
+            manifest: components["schemas"]["MoveManifest"];
+            submodules?: string[];
+        };
+        MoveImportRequest: {
+            handoffNote?: string;
+            manifest: components["schemas"]["MoveManifest"];
+            moveId: string;
+            projectId: string;
+            transcript?: components["schemas"]["ControllersMoveImportTranscript"];
+        };
+        MoveImportResponse: {
+            /** @description The conversation, or its subagent transcripts and saved tool output, came with the move but was not placed here. The source holds the only full copy, so keep it. */
+            conversationIncomplete?: boolean;
+            session: components["schemas"]["ControllersSessionView"];
+            warnings?: string[];
+        };
+        MoveManifest: {
+            autoInjectCI: boolean;
+            autoInjectReview: boolean;
+            autoReview: boolean;
+            branch: string;
+            displayName?: string;
+            effort?: string;
+            harness: string;
+            issueId?: string;
+            mode?: string;
+            model?: string;
+            permissions?: string;
+            pullRequests?: string[];
+            repoKey: string;
+            requestedOutput?: string;
+            sourceLabel: string;
+            sourceSessionId: string;
+            terminateOnPrMerge: boolean;
+            tip: string;
+            wip: boolean;
+        };
+        MovePreviewResponse: {
+            branch: string;
+            changes: components["schemas"]["MoveChange"][];
+            /** @description The repository's default branch: the project's configured one, else origin's. Absent when neither is known. */
+            defaultBranch?: string;
+            transcript: components["schemas"]["ControllersMoveTranscriptInfo"];
+            /** @description Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud. */
+            withheld?: string[];
         };
         MulticaDaemonStatus: {
             /** @enum {string} */
@@ -11899,6 +12038,11 @@ export interface components {
         };
         UpdateAccountHandoffRequest: {
             enabled: null | boolean;
+        };
+        UpdateAgentAccountRequest: {
+            /** @enum {null|string} */
+            color?: "" | "red" | "orange" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | null;
+            name?: null | string;
         };
         UpdateAgentAssetSourcesRequest: {
             agentAssetSources: null | string[];
