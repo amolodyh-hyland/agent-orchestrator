@@ -46,3 +46,24 @@ func TestClaudeAssetSourcesUseNativeAdditionalDirectories(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeAssetSourcesReachForkAndChildActivation(t *testing.T) {
+	agent := &fakeAgent{forkID: "child", capabilities: &acpsdk.AgentCapabilities{SessionCapabilities: acpsdk.SessionCapabilities{
+		Fork: &acpsdk.SessionForkCapabilities{}, Resume: &acpsdk.SessionResumeCapabilities{}, AdditionalDirectories: &acpsdk.SessionAdditionalDirectoriesCapabilities{},
+	}}}
+	driver := forkTestDriver(agent)
+	root, existing := t.TempDir(), t.TempDir()
+	env := map[string]string{}
+	agentassets.SetEnv(env, []string{root})
+	child, err := driver.ForkIntoHost(t.Context(), "owned:parent", "", ports.ChatStartConfig{WorkspacePath: t.TempDir(), Env: env, AdditionalDirectories: []string{existing}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = child.Close() }()
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	want := []string{existing, root}
+	if !reflect.DeepEqual(agent.forkParams.AdditionalDirectories, want) || !reflect.DeepEqual(agent.resumeParams.AdditionalDirectories, want) {
+		t.Fatalf("fork directories=%v activation=%v want=%v", agent.forkParams.AdditionalDirectories, agent.resumeParams.AdditionalDirectories, want)
+	}
+}

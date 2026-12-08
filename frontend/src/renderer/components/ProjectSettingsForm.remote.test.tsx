@@ -100,6 +100,21 @@ beforeEach(() => {
 	mocks.put.mockResolvedValue({ data: { project: {} } });
 });
 
+it("keeps rules and skills on the selected host and never offers the local folder chooser", async () => {
+	connect("box-a", "box-b");
+	const { rerenderHost } = renderForm("box-a", "agents");
+	const input = await screen.findByRole("textbox", { name: "New source directory" });
+	expect(screen.queryByRole("button", { name: "Choose folder" })).not.toBeInTheDocument();
+	fireEvent.change(input, { target: { value: "/synthetic/box-a/.agents" } });
+	fireEvent.click(screen.getByRole("button", { name: "Add source" }));
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.put).toHaveBeenCalledWith("box-a", "/api/v1/projects/{id}", expect.objectContaining({ params: { path: { id: "shared" } }, body: expect.objectContaining({ config: expect.objectContaining({ agentAssetSources: ["/synthetic/box-a/.agents"] }) }) })));
+	rerenderHost("box-b");
+	await waitFor(() => expect(screen.getByRole("switch", { name: "Use global defaults" })).toBeChecked());
+	expect(screen.queryByRole("textbox", { name: "Source directory 1" })).not.toBeInTheDocument();
+	expect(mocks.put.mock.calls.every(([host]) => host === "box-a")).toBe(true);
+});
+
 it("keeps same-ID projects and their paths on separate hosts", async () => {
 	connect("box-a", "box-b");
 	const { queryClient, rerenderHost } = renderForm("box-a");
