@@ -8,7 +8,7 @@ import { createProfileConfigReader } from "./multica-awareness-env";
 import { createMulticaDaemonService, type ExecFileLike } from "./multica-daemon-cli";
 import { healthPortForProfile, listRunningMulticaDaemons } from "./multica-daemon-guard";
 import { isMulticaHostingEnabled } from "./multica-daemon-hosted";
-import { constrainMulticaProfileEnvironment, scopedMulticaProfileDirectory, selectMulticaProfileRoot } from "./multica-profile-root";
+import { constrainMulticaDaemonEnvironment, constrainMulticaProfileEnvironment, scopedMulticaProfileDirectory, selectMulticaProfileRoot } from "./multica-profile-root";
 import { createLocalMulticaRuntimeResolver } from "./multica-runtime-provenance";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -53,6 +53,20 @@ describe.skipIf(process.getuid === undefined)("explicit Multica profile root", (
 		expect(await read("missing")).toBeNull();
 		const env = { AO_MULTICA_PROFILE: "legacy" };
 		expect(constrainMulticaProfileEnvironment(undefined, env, { profile: "legacy" })).toBe(env);
+	});
+
+	it("keeps an ordinary unscoped launch working when only the login shell exports Multica variables", async () => {
+		const f = await fixture();
+		const snapshot = { profile: undefined };
+		const merged = { PATH: "/usr/bin", AO_MULTICA_PROFILE: "from-shell-profile", MULTICA_TASK_CONFIG_ROOT: "/from/shell/profile" };
+		expect(constrainMulticaDaemonEnvironment(undefined, { PATH: "/usr/bin" }, merged, snapshot)).toBe(merged);
+		// The launch environment itself must still not introduce a profile after the snapshot.
+		expect(() => constrainMulticaDaemonEnvironment(undefined, { AO_MULTICA_PROFILE: "introduced" }, merged, snapshot)).toThrow("multica_profile_root_unavailable");
+		// A scoped root still constrains the whole merged environment, including shell overlays.
+		for (const overlay of [{ MULTICA_TASK_CONFIG_ROOT: "/private/other" }, { AO_MULTICA_PROFILE: "sibling" }, { AO_MULTICA_DAEMON: "on" }]) {
+			expect(() => constrainMulticaDaemonEnvironment(f.root, f.env, { ...f.env, ...overlay }, { profile: f.profile })).toThrow("multica_profile_root_unavailable");
+		}
+		expect(constrainMulticaDaemonEnvironment(f.root, f.env, { ...f.env, PATH: "/usr/bin" }, { profile: f.profile })).toEqual({ ...f.env, PATH: "/usr/bin" });
 	});
 
 	it("reads only the exact selected profile without consulting home, default or siblings", async () => {
@@ -179,7 +193,7 @@ describe.skipIf(process.getuid === undefined)("explicit Multica profile root", (
 		expect(source).toContain("createProfileConfigReader(() => os.homedir(), multicaProfileRoot)");
 		expect(source).toContain("runtimeProvenance: { profileRoot: multicaProfileRoot }");
 		expect(source).toContain("if (multicaProfileRoot) return cli;");
-		expect(source).toContain("constrainMulticaProfileEnvironment(multicaProfileRoot, buildDaemonEnv(");
+		expect(source).toContain("constrainMulticaDaemonEnvironment(multicaProfileRoot, process.env, buildDaemonEnv(");
 		expect(source).toContain("), multicaProfileSnapshot);");
 	});
 });

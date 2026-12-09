@@ -48,6 +48,19 @@ export function constrainMulticaProfileEnvironment(root: MulticaProfileRoot | un
 	return root.environment(env);
 }
 
+/**
+ * Final daemon environment. A scoped root constrains the whole merged environment,
+ * so a login-shell overlay cannot widen or redirect it. Without a root the launch
+ * contract never selected a profile, so a shell profile exporting AO_MULTICA_PROFILE
+ * or MULTICA_TASK_CONFIG_ROOT keeps its compatible pass-through; only the process
+ * environment itself is checked against the launch snapshot.
+ */
+export function constrainMulticaDaemonEnvironment(root: MulticaProfileRoot | undefined, processEnv: NodeJS.ProcessEnv, merged: NodeJS.ProcessEnv, snapshot: { profile: string | undefined }): NodeJS.ProcessEnv {
+	if (root) return root.environment(merged);
+	constrainMulticaProfileEnvironment(undefined, processEnv, snapshot);
+	return merged;
+}
+
 export async function readScopedMulticaProfile(root: MulticaProfileRoot, profile: string | null): Promise<string | null> {
 	if (profile !== root.profile) throw unavailable();
 	return readScopedMulticaState(root, "config.json");

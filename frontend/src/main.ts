@@ -334,7 +334,7 @@ import { getMulticaActionLog } from "./main/multica-action-log";
 import { createSyncAuditSink } from "./main/multica-sync-audit";
 import { createMulticaAwareness, type MulticaAwareness } from "./main/multica-awareness";
 import { createProfileConfigReader, createSafeStorageVault } from "./main/multica-awareness-env";
-import { constrainMulticaProfileEnvironment, scopedMulticaProfileDirectory, selectMulticaProfileRoot } from "./main/multica-profile-root";
+import { constrainMulticaDaemonEnvironment, scopedMulticaProfileDirectory, selectMulticaProfileRoot } from "./main/multica-profile-root";
 import { createMulticaCredentials } from "./main/multica-credentials";
 import { buildExecutorLine } from "./main/multica-executor-line";
 import { createMulticaWatchConfigStore } from "./main/multica-watch-config";
@@ -2309,9 +2309,9 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 	// Windows keeps its native environment semantics while overlaying values
 	// exported by the selected login-shell probe.
 	if (process.platform === "win32") {
-		return constrainMulticaProfileEnvironment(multicaProfileRoot, { ...process.env, ...(cachedShellEnv ?? {}), ...devExtras, ...telemetryOverrides(), ...ownerTag }, multicaProfileSnapshot);
+		return constrainMulticaDaemonEnvironment(multicaProfileRoot, process.env, { ...process.env, ...(cachedShellEnv ?? {}), ...devExtras, ...telemetryOverrides(), ...ownerTag }, multicaProfileSnapshot);
 	}
-	return constrainMulticaProfileEnvironment(multicaProfileRoot, buildDaemonEnv(
+	return constrainMulticaDaemonEnvironment(multicaProfileRoot, process.env, buildDaemonEnv(
 		process.env,
 		cachedShellEnv,
 		{ ...devExtras, ...telemetryOverrides(), ...ownerTag },
