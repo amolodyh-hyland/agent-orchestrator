@@ -36,6 +36,17 @@ beforeEach(() => {
 });
 
 describe("shared delegation confirmation", () => {
+	it.each(["not_found", "timeout", "unreachable", "bad_response", "unauthorized"] as const)("keeps uncertain delivery uncertain with retained %s", async code => {
+		const p = await preview();
+		setup.options.taskOrchestrator.process.mockResolvedValueOnce({ requestId: "request", state: "submission_unknown", failureCode: code } as DelegationRecord);
+		expect(await setup.flow.confirmFromRendererAction(p.id, p.hash)).toEqual({ ok: true, requestId: "request", state: "submission_unknown" });
+		expect(setup.options.confirm).toHaveBeenCalledOnce();
+	});
+	it.each(["policy_denied", "policy_unavailable", "policy_runtime_unknown", "policy_location_unsafe"] as const)("preserves the %s refusal after an attempted marker", async code => {
+		const p = await preview();
+		setup.options.taskOrchestrator.process.mockResolvedValueOnce({ requestId: "request", state: "submission_unknown", failureCode: code } as DelegationRecord);
+		expect(await setup.flow.confirmFromRendererAction(p.id, p.hash)).toEqual({ ok: false, code });
+	});
 	it.each(["task", "project"] as const)("dispatches from the %s orchestrator only after explicit confirmation", async (orchestrator) => {
 		const p = await preview({ ...draft, orchestrator });
 		expect(p).toMatchObject({ serverOrigin: binding.origin, profileName: "Reviewer", scope: "task_brief", policy: "policy_absent" });

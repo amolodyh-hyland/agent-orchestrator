@@ -126,7 +126,8 @@ export function createDelegationConfirmationFlow(options: Options) {
 				current(entry);
 				const coordinator = entry.preview.request.orchestrator === "task" ? options.taskOrchestrator : options.projectOrchestrator;
 				const result = await coordinator.process(record.requestId, () => isCurrent(entry));
-				if (result.failureCode) throw new Error(result.failureCode);
+				if (result.failureCode && (result.state !== "submission_unknown" ||
+					["policy_denied", "policy_unavailable", "policy_runtime_unknown", "policy_location_unsafe"].includes(result.failureCode))) throw new Error(result.failureCode);
 				return { ok: true, requestId: result.requestId, state: result.state };
 			} catch (error) { return safeFailure(error); }
 			finally { previews.delete(id); }

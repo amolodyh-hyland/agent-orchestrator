@@ -8,12 +8,14 @@ import { promisify } from "node:util";
 import { discoverMulticaProfiles } from "./multica-daemon-guard";
 import { probeMulticaHealth } from "./multica-health-probe";
 import type { DelegationRuntimeResolver } from "./multica-delegation-policy";
+import type { MulticaProfileRoot } from "./multica-profile-root";
 
 const exec = promisify(execFile);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Listener = { pid: number; uid: number; start: string; executable: string };
 type ProcessProbe = (file: string, args: string[], options: { timeout: number; maxBuffer: number; env: NodeJS.ProcessEnv }) => Promise<{ stdout: string | Buffer }>;
 export type RuntimeProvenanceOptions = {
+	profileRoot?: MulticaProfileRoot;
 	homeDirectory: string;
 	uid: number;
 	inspectListener: (port: number) => Promise<Listener | null>;
@@ -56,12 +58,11 @@ function object(value: unknown): Record<string, unknown> | null {
 export function createLocalMulticaRuntimeResolver(options: Partial<RuntimeProvenanceOptions> = {}): DelegationRuntimeResolver {
 	// Decisions 28/29 trust same-user principals and their profile records; these
 	// checks detect mismatched binaries, not a malicious user rewriting both.
-	const home = options.homeDirectory ?? os.homedir();
 	const uid = options.uid ?? process.getuid?.();
 	const inspect = options.inspectListener ?? ((port) => inspectMulticaListener(port));
 	const probe = options.probeHealth ?? probeMulticaHealth;
-	const root = path.join(home, ".multica");
-	async function read(file: string): Promise<string | null> {
+	const defaultRoot = options.profileRoot ? undefined : path.join(options.homeDirectory ?? os.homedir(), ".multica");
+	async function read(file: string, root: string): Promise<string | null> {
 		try {
 			const directory = path.dirname(file);
 			const canonicalRoot = await realpath(root);
@@ -88,9 +89,11 @@ export function createLocalMulticaRuntimeResolver(options: Partial<RuntimeProven
 			} finally { await handle.close(); }
 		} catch { return null; }
 	}
-	async function metadata(profile: string) {
+	async function metadata(profile: string, root: string) {
 		const directory = profile ? path.join(root, "profiles", profile) : root;
-		const values = await Promise.all([read(path.join(directory, "config.json")), read(path.join(directory, "daemon.port")), read(path.join(directory, "daemon.pid")), read(path.join(directory, "bundle-daemon.id")), read(path.join(directory, "daemon.id")), read(path.join(root, "daemon.id"))]);
+		const files = ["config.json", "daemon.port", "daemon.pid", "bundle-daemon.id", "daemon.id"].map(name => path.join(directory, name));
+		if (!options.profileRoot) files.push(path.join(root, "daemon.id"));
+		const values = await Promise.all(files.map(file => read(file, root)));
 		if (values[0] === null || values[1] === null || values[2] === null) return null;
 		const config = object(JSON.parse(values[0]));
 		const record = object(JSON.parse(values[1]));
@@ -147,11 +150,13 @@ export function createLocalMulticaRuntimeResolver(options: Partial<RuntimeProven
 	return async (binding, runtimeId) => {
 		if (uid === undefined || !UUID.test(runtimeId) || !UUID.test(binding.workspaceId) || origin(binding.origin) !== binding.origin) return "unknown";
 		try {
-			const profiles = ["", ...await discoverMulticaProfiles(path.join(root, "profiles"))];
+			await options.profileRoot?.validate();
+			const root = options.profileRoot?.directory ?? defaultRoot!;
+			const profiles = options.profileRoot ? [options.profileRoot.profile] : ["", ...await discoverMulticaProfiles(path.join(root, "profiles"))];
 			if (profiles.length > 32) return "unknown";
 			const verified = await Promise.all(profiles.map(async (profile) => {
 				try {
-					const config = await metadata(profile);
+					const config = await metadata(profile, root);
 					if (!config || config.serverOrigin !== binding.origin) return false;
 					const before = await inspect(config.port);
 					if (!before || before.pid !== config.pid || before.uid !== uid || !await binaryMatches(config, before)) return false;
@@ -163,7 +168,7 @@ export function createLocalMulticaRuntimeResolver(options: Partial<RuntimeProven
 					});
 					if (!owned) return false;
 					const after = await inspect(config.port);
-					const fresh = await metadata(profile);
+					const fresh = await metadata(profile, root);
 					return after !== null && JSON.stringify(before) === JSON.stringify(after) && config.fingerprint === fresh?.fingerprint && await binaryMatches(config, after);
 				} catch { return false; }
 			}));

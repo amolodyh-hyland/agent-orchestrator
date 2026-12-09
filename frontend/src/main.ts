@@ -334,6 +334,7 @@ import { getMulticaActionLog } from "./main/multica-action-log";
 import { createSyncAuditSink } from "./main/multica-sync-audit";
 import { createMulticaAwareness, type MulticaAwareness } from "./main/multica-awareness";
 import { createProfileConfigReader, createSafeStorageVault } from "./main/multica-awareness-env";
+import { constrainMulticaDaemonEnvironment, scopedMulticaProfileDirectory, selectMulticaProfileRoot } from "./main/multica-profile-root";
 import { createMulticaCredentials } from "./main/multica-credentials";
 import { buildExecutorLine } from "./main/multica-executor-line";
 import { createMulticaWatchConfigStore } from "./main/multica-watch-config";
@@ -432,6 +433,8 @@ const desktopLaunchWorkingDirectory = process.cwd();
 const processStartedAt = process.getCreationTime() ?? performance.timeOrigin;
 const launchTiming = createLaunchTiming(processStartedAt);
 const desktopDataDir = resolveDesktopDataDir(process.env, os.homedir(), desktopLaunchWorkingDirectory, app.isPackaged);
+const multicaProfileRoot = selectMulticaProfileRoot(process.env, app.isPackaged, isMulticaHostingEnabled);
+const multicaProfileSnapshot = { profile: process.env.AO_MULTICA_PROFILE };
 // Read before the daemon can create it: no database means this launch is the
 // first run on this data directory, which ao.launches.timed reports apart.
 const firstRunAtLaunch = !existsSync(path.join(desktopDataDir, "ao.db"));
@@ -1500,12 +1503,12 @@ async function createWindowInternal(): Promise<void> {
 	multicaStatusSyncIpc = registerMulticaStatusSyncIpc({ ipcMain, shellWebContents, engine: multicaStatusSync });
 	const multicaCredentials = createMulticaCredentials({
 		stateDir: browserProfileStateDir(), vault: createSafeStorageVault(safeStorage, process.platform),
-		readProfileConfig: createProfileConfigReader(() => os.homedir()),
+		readProfileConfig: createProfileConfigReader(() => os.homedir(), multicaProfileRoot),
 	});
 	factoryRunConfirmation = registerFactoryRunConfirmation({
 		ipcMain, shellWebContents, authority: delegationConfirmation.authority,
 		origin: () => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null,
-		fetch: (url, init) => net.fetch(url instanceof URL ? url.href : url, init),
+		fetch: globalThis.fetch,
 		confirm: async (detail) => {
 			if (!mainWindow || mainWindow.isDestroyed()) return false;
 			const result = await dialog.showMessageBox(mainWindow, { type: "question", title: "Confirm run evidence",
@@ -1525,6 +1528,7 @@ async function createWindowInternal(): Promise<void> {
 	multicaDelegation = registerDesktopDelegation({
 		ipcMain, shellWebContents, authority: delegationConfirmation.authority,
 		daemonFetch: globalThis.fetch,
+		runtimeProvenance: { profileRoot: multicaProfileRoot },
 		credentials: multicaCredentials,
 		readEnabled: () => readMulticaDelegationEnabled(browserProfileStateDir()),
 		writeEnabled: (enabled) => writeMulticaDelegationEnabled(browserProfileStateDir(), enabled),
@@ -1668,6 +1672,7 @@ async function createWindowInternal(): Promise<void> {
 			const bundledMulticaBinary = multicaBinaryOptions().bundledPath;
 			const guardOptions = {
 				homeDirectory,
+				profileRoot: multicaProfileRoot,
 				probeHealth: probeMulticaHealth,
 				readFile: async (file: string): Promise<string | null> => {
 					try {
@@ -1681,11 +1686,12 @@ async function createWindowInternal(): Promise<void> {
 			};
 			const cli = createMulticaDaemonService({
 				emit,
+				profileRoot: multicaProfileRoot,
 				findBinary: () => findMulticaBinary(multicaBinaryOptions()),
 				cliNotFoundMessage: app.isPackaged ? "The Multica CLI isn't bundled with this build and was not found on PATH" : undefined,
 				// The hosted daemon keeps the profile AO's daemon was started with; the CLI path follows the selected server.
 				profile: server.cliProfile,
-				logPath: () =>
+				logPath: () => multicaProfileRoot ? path.join(scopedMulticaProfileDirectory(multicaProfileRoot), "daemon.log") :
 					modeAware?.getMode() === "hosted"
 						? hostedMulticaLogPath(homeDirectory, process.env.AO_MULTICA_PROFILE)
 						: server.cliProfile
@@ -1699,6 +1705,7 @@ async function createWindowInternal(): Promise<void> {
 				isBundledBinary: (binaryPath: string) =>
 					!process.env.AO_MULTICA_CLI?.trim() && bundledMulticaBinary !== undefined && path.resolve(binaryPath) === bundledMulticaBinary,
 			});
+			if (multicaProfileRoot) return cli;
 			const multicaBaseUrl = () =>
 				daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null;
 			const hosted = createHostedMulticaDaemonControl({
@@ -2302,14 +2309,14 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 	// Windows keeps its native environment semantics while overlaying values
 	// exported by the selected login-shell probe.
 	if (process.platform === "win32") {
-		return { ...process.env, ...(cachedShellEnv ?? {}), ...devExtras, ...telemetryOverrides(), ...ownerTag };
+		return constrainMulticaDaemonEnvironment(multicaProfileRoot, process.env, { ...process.env, ...(cachedShellEnv ?? {}), ...devExtras, ...telemetryOverrides(), ...ownerTag }, multicaProfileSnapshot);
 	}
-	return buildDaemonEnv(
+	return constrainMulticaDaemonEnvironment(multicaProfileRoot, process.env, buildDaemonEnv(
 		process.env,
 		cachedShellEnv,
 		{ ...devExtras, ...telemetryOverrides(), ...ownerTag },
 		configuredLoginShell,
-	);
+	), multicaProfileSnapshot);
 }
 
 function processAlive(pid: number): boolean {

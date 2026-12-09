@@ -1,4 +1,6 @@
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import type { IpcMainInvokeEvent, WebContents } from "electron";
 import { describe, expect, it, vi } from "vitest";
 import { createMainProcessDelegationAuthority } from "./multica-delegation-authority";
@@ -28,6 +30,13 @@ function fixture() {
 }
 
 describe("native run evidence confirmation", () => {
+	it("wires native run confirmation to Node's daemon transport", () => {
+		const source = readFileSync(path.resolve(process.cwd(), "src/main.ts"), "utf8");
+		const start = source.indexOf("factoryRunConfirmation = registerFactoryRunConfirmation({");
+		expect(start).toBeGreaterThan(-1);
+		const registration = source.slice(start, source.indexOf("\n\touterNative =", start));
+		expect(registration).toContain("fetch: globalThis.fetch,");
+	});
 	it("requires the focused shell, native dialog and a single-use exact preview", async () => {
 		const f = fixture();
 		const p = await f.handlers.get(RUN_PREVIEW)!(f.event, "run", "evidence") as RunPreview;

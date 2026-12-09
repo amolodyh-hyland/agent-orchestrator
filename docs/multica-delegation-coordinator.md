@@ -74,10 +74,15 @@ correctly rejects that originless browser metadata with `ORIGIN_FORBIDDEN`.
 Using the native journal transport preserves the browser guard and all request
 and response MAC verification. Both journal reads and `evaluatePolicy` use this
 transport; neither uses safeStorage or Keychain.
+Native factory run confirmation uses the same Node transport for its private
+daemon route; browser fetch metadata remains rejected before any handler runs.
 
 If both journal and policy are unavailable, inspect the daemon transport before
 changing credentials. Restarting or allowing Keychain access cannot fix the
 Chromium metadata incompatibility in older builds.
+An uncertain admission retains only the normalized Public API failure code for
+status and recovery. It stays unknown and grants no replay or rejection authority;
+raw response text, bodies and remote request identifiers are not persisted.
 Without an `aoMulticaDelegation` rule, verified managed devices resolve `policy_absent` only for HTTP(S) origins at literal `localhost`, `127.0.0.1` or `[::1]` (optional valid port, no userinfo, path, query or fragment) with local runtimes; any managed rule remains authoritative, invalid sources fail closed, and the remote-settings cache can only narrow the result.
 Unmanaged machines with verified empty protected locations still resolve to
 `policy_absent`; a local setting or rollout flag cannot override a managed rule.
@@ -113,6 +118,15 @@ Same-user processes and their profile records are trusted principals under
 decisions 28 and 29 (including the accepted step-2 same-user host access).
 The path/hash checks detect mismatched binaries and stale records; they do not
 isolate AO from that user rewriting both the authorized record and executable.
+
+An unpackaged lab may select the existing `MULTICA_TASK_CONFIG_ROOT` directly
+with one named `AO_MULTICA_PROFILE`. Credentials, provenance, daemon discovery,
+logs and CLI operations then use only that protected, existing profile; invalid
+selection never falls back to home or sibling profiles. Packaged and AO-hosted
+daemon modes reject this override, including conflicting shell environment
+overlays. Selection grants no identity or consent and does not isolate browser,
+login-shell, provider-home or Keychain access. Without an explicit root, normal
+profile behavior is unchanged.
 
 Migration `0219_multica_confirmation_verification.sql` marks legacy records
 unverified by default. Only authenticated, proof-verified reservations set the
