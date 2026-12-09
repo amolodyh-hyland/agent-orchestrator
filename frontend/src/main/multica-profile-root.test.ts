@@ -8,6 +8,7 @@ import { createProfileConfigReader } from "./multica-awareness-env";
 import { createMulticaDaemonService, type ExecFileLike } from "./multica-daemon-cli";
 import { healthPortForProfile, listRunningMulticaDaemons } from "./multica-daemon-guard";
 import { isMulticaHostingEnabled } from "./multica-daemon-hosted";
+import { buildDaemonEnv } from "../shared/shell-env";
 import { constrainMulticaDaemonEnvironment, constrainMulticaProfileEnvironment, scopedMulticaProfileDirectory, selectMulticaProfileRoot } from "./multica-profile-root";
 import { createLocalMulticaRuntimeResolver } from "./multica-runtime-provenance";
 
@@ -58,8 +59,16 @@ describe.skipIf(process.getuid === undefined)("explicit Multica profile root", (
 	it("keeps an ordinary unscoped launch working when only the login shell exports Multica variables", async () => {
 		const f = await fixture();
 		const snapshot = { profile: undefined };
-		const merged = { PATH: "/usr/bin", AO_MULTICA_PROFILE: "from-shell-profile", MULTICA_TASK_CONFIG_ROOT: "/from/shell/profile" };
-		expect(constrainMulticaDaemonEnvironment(undefined, { PATH: "/usr/bin" }, merged, snapshot)).toBe(merged);
+		const processEnv = { PATH: "/usr/bin" };
+		const shellEnv = { PATH: "/usr/bin", AO_MULTICA_PROFILE: "from-shell-profile", MULTICA_TASK_CONFIG_ROOT: "/from/shell/profile" };
+		// Real POSIX merge (as daemonEnv builds it) and the Windows merge expression from main.ts.
+		for (const merged of [buildDaemonEnv(processEnv, shellEnv, { AO_PORT: "1" }), { ...processEnv, ...shellEnv, AO_PORT: "1" }]) {
+			const built = constrainMulticaDaemonEnvironment(undefined, processEnv, merged, snapshot);
+			expect(built).toBe(merged);
+			expect(built.AO_MULTICA_PROFILE).toBe("from-shell-profile");
+			expect(built.MULTICA_TASK_CONFIG_ROOT).toBe("/from/shell/profile");
+		}
+		const merged = buildDaemonEnv(processEnv, shellEnv, {});
 		// The launch environment itself must still not introduce a profile after the snapshot.
 		expect(() => constrainMulticaDaemonEnvironment(undefined, { AO_MULTICA_PROFILE: "introduced" }, merged, snapshot)).toThrow("multica_profile_root_unavailable");
 		// A scoped root still constrains the whole merged environment, including shell overlays.
