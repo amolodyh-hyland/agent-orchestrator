@@ -10,7 +10,7 @@ import { bootstrapDaemonWithRecovery, verifyDesktopDaemonHandshake } from "./mai
 import { startUpdateControl } from "./main/update-control";
 import { deferStaleCopyCleanup } from "./main/stale-app-copies";
 import { NativeDictationEngine, dictationHelperPath } from "./main/dictation-engine";
-import { requireProtectedCiphertext } from "./main/safe-storage-policy";
+import { protectedStorageBackend, requireProtectedCiphertext } from "./main/safe-storage-policy";
 import { registerDictationIpc } from "./main/dictation";
 import { registerOuterNative } from "./main/outer-native";
 import { registerFactoryRunConfirmation } from "./main/factory-run-confirmation";
@@ -476,7 +476,8 @@ const desktopDataDir = resolveDesktopDataDir(process.env, os.homedir(), desktopL
 // first run on this data directory, which ao.launches.timed reports apart.
 const firstRunAtLaunch = !existsSync(path.join(desktopDataDir, "ao.db"));
 // Only where the keychain keeps other local programs from the key (macOS).
-const browserVaultAvailable = () => vaultPlatformSupported(process.platform) && protectedStorageAvailable();
+const browserVaultAvailable = () => vaultPlatformSupported(process.platform) && safeStorage.isEncryptionAvailable()
+	&& protectedStorageBackend(process.platform, process.platform === "linux" ? safeStorage.getSelectedStorageBackend() : undefined);
 // Saved site passwords: the data key is wrapped by the OS keychain, and fills
 // happen in this process so the agent never sees a secret.
 const browserVaultStore = new VaultStore({
@@ -5955,6 +5956,7 @@ app.whenReady().then(async () => {
 		: { ...DEFAULT_UI_SETTINGS };
 	soundNotificationsEnabled = initialUiSettings.soundNotificationsEnabled;
 	terminalShellPreference = initialUiSettings.terminalShell;
+	cachedUiLocale = initialUiSettings.locale;
 	if (browserQuitRequested) return;
 	const startupAttachment = () => {
 		const pid = daemonProcess?.pid ?? daemonStatus.pid;
@@ -6135,15 +6137,6 @@ app.whenReady().then(async () => {
 			})
 			.catch((err) => console.error("AO: first launch ao link failed:", err));
 	}
-
-	const keybindingRunFile = runFilePath();
-	const settingsDir = keybindingRunFile ? path.dirname(keybindingRunFile) : null;
-	const [loadedKeybindings, initialUiSettings] = await Promise.all([
-		settingsDir ? readKeybindingOverrides(settingsDir) : Promise.resolve<KeybindingOverrides>({}),
-		settingsDir ? readUiSettings(settingsDir) : Promise.resolve({ ...DEFAULT_UI_SETTINGS }),
-	]);
-	keybindingOverrides = loadedKeybindings;
-	cachedUiLocale = initialUiSettings.locale;
 
 	registerRendererProtocol();
 	// A dev build's renderer is http://localhost, which Cloud file hosts refuse to frame; see dev-frame-ancestors.

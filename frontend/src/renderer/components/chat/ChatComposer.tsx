@@ -168,7 +168,7 @@ import {
 	type ChatDraftRetainedAttachment,
 	type DraftClearResult,
 } from "../../lib/chat-drafts";
-import { attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideImages, removeInlineAttachmentPath, removeInlineImagePath, withAttachmentReferences } from "./messageAttachments";
+import { attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, proseBesideImages, removeInlineAttachmentPath, withAttachmentReferences } from "./messageAttachments";
 import { AttachmentFileText, AttachmentStrip } from "./StagedAttachmentItems";
 import { CanvasCommentTile, ComposerAttachmentTile, ComposerPendingTile } from "./ComposerAttachmentTile";
 import { canvasCommentTile, formatCanvasCommentsWithMessage } from "../../lib/canvas-comments";
@@ -1129,7 +1129,6 @@ export const ChatComposer = memo(function ChatComposer({
 		[offersModelCommand],
 	);
 
-	const { t } = useTranslation();
 	const mentionCandidates = mentionSource?.candidates;
 	const mentionWorkspaceName = mentionSource?.workspaceName;
 	const mentionSelf = mentionSource?.selfUserId;
@@ -2541,14 +2540,14 @@ export const ChatComposer = memo(function ChatComposer({
 					return;
 				} else if (queueOnly && humanPriorityCapability.current) {
      await onSend(message, sendPayloads(nativePayloads), undefined, undefined, undefined,
-      fileReferences.length ? fileReferences : undefined, skillSelection, undefined, true);
+      fileReferences.length ? fileReferences : undefined, skillSelection, undefined, sendMentions, true);
     } else if (skillSelection) {
-					await onSend(message, nativePayloads.length ? nativePayloads : undefined, undefined, undefined, undefined, undefined, skillSelection);
+					await onSend(message, nativePayloads.length ? nativePayloads : undefined, undefined, undefined, undefined, undefined, skillSelection, undefined, sendMentions);
 				} else if (nativePayloads.length > 0 || heldPayloads.length > 0) {
-					if (sendMentions) await onSend(message, sendPayloads(nativePayloads), undefined, undefined, undefined, undefined, undefined, sendMentions);
+					if (sendMentions) await onSend(message, sendPayloads(nativePayloads), undefined, undefined, undefined, undefined, undefined, undefined, sendMentions);
 					else await onSend(message, sendPayloads(nativePayloads));
 				} else if (sendMentions) {
-					await onSend(message, undefined, undefined, undefined, undefined, undefined, undefined, sendMentions);
+					await onSend(message, undefined, undefined, undefined, undefined, undefined, undefined, undefined, sendMentions);
 				} else {
 					await onSend(message);
 				}
@@ -3263,23 +3262,6 @@ export const ChatComposer = memo(function ChatComposer({
 					<ComposerBand band={trayBand} />
 					{notice}
 				</div>
-				) : null}
-				{elicitation ? (
-					<div
-						className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", elicitationEnters && "queue-dock-enter")}
-						data-testid="elicitation-composer-dock"
-						data-dock-quiet={elicitationEnters ? undefined : ""}
-					>
-						{elicitation}
-					</div>
-				) : null}
-				{unsentStrip ? (
-					<div className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", unsentEnters && "queue-dock-enter")}>
-						{unsentStrip}
-					</div>
-				) : null}
-				<ComposerBand band={trayBand} />
-				{notice}
 				<AttachmentPathContext.Provider value={{ sessionId: assetSessionId ?? attachmentHost?.id ?? boundarySessionId, hostId: attachmentHost?.host, remoteHost: pathActionsRemote, onOpenFile }}>
 					{form}
 				</AttachmentPathContext.Provider>

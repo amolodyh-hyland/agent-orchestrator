@@ -16,10 +16,8 @@ import {
 	$isLineBreakNode,
 	$isRangeSelection,
 	$isTextNode,
-	$setSelection,
 	$createParagraphNode,
 	$createLineBreakNode,
-	$isLineBreakNode,
 	$createTextNode,
 	CLEAR_HISTORY_COMMAND,
 	COMMAND_PRIORITY_HIGH,
@@ -39,15 +37,12 @@ import {
 	TextNode,
 	HISTORY_MERGE_TAG,
 	KEY_DELETE_COMMAND,
-	KEY_ARROW_LEFT_COMMAND,
-	KEY_ARROW_RIGHT_COMMAND,
 	KEY_ARROW_UP_COMMAND,
 	KEY_ARROW_DOWN_COMMAND,
 	SELECTION_CHANGE_COMMAND,
 	CONTROLLED_TEXT_INSERTION_COMMAND,
 	BEFORE_INPUT_COMMAND,
 	DELETE_CHARACTER_COMMAND,
-	PASTE_COMMAND,
 	CUT_COMMAND,
 	CUT_TAG,
 	type BaseSelection,
@@ -199,8 +194,10 @@ const ComposerImages = createContext<ComposerImage[]>([]);
 
 /** An empty path is a reservation whose image is still being staged. */
 function ComposerImageChip({ path }: { path: string }) {
+	const { t } = useTranslation();
 	const images = useContext(ComposerImages);
-	const image = images.find((candidate) => candidate.path === path);
+	const index = images.findIndex((candidate) => candidate.path === path);
+	const image = images[index];
 	if (!path) {
 		return (
 			<span
@@ -1302,7 +1299,7 @@ function $replaceEditorText(text: string, attached: string[] = [], caret: "start
 		// the text the user typed.
 		for (const segment of splitAttachmentPaths(line, attached)) {
 			if (segment.path !== undefined) {
-				paragraph.append((isInlineImagePath(segment.path) ? "image" : "attachment", segment.path));
+				paragraph.append($createComposerTokenNode(isInlineImagePath(segment.path) ? "image" : "attachment", segment.path));
 				cursor += segment.path.length;
 				continue;
 			}
@@ -2092,16 +2089,6 @@ const EditorBridge = forwardRef<
 					});
 				}
 				return reservation;
-			},
-			insertText: (text) => {
-				editor.update(() => {
-					let selection = $getSelection();
-					if (!$isRangeSelection(selection)) {
-						$getRoot().selectEnd();
-						selection = $getSelection();
-					}
-					if ($isRangeSelection(selection)) selection.insertText(text);
-				}, { discrete: true });
 			},
 			reserveImages: () => {
 				let reservation: string | undefined;

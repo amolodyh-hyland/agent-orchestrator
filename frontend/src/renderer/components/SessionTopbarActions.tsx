@@ -19,6 +19,7 @@ import {
 	CLOUD_PROJECT_KIND,
 	isScratchpadWorkspace,
 	STANDALONE_WORKSPACE_ID,
+	toProjectKind,
 	type WorkspaceSession,
 	type WorkspaceSummary,
 } from "../types/workspace";
@@ -131,7 +132,7 @@ export function SessionTopbarActions({
 		>
 {session && !isOrchestrator && !hostId && !session.cloud ? <MulticaIssueLinkChip projectId={session.workspaceId} sessionId={session.id} /> : null}
 {factoryControlsEnabled && session && !hostId && !session.cloud && project?.kind !== CLOUD_PROJECT_KIND ? <FactoryRunDialog key={`run-${session.id}`} projectId={session.workspaceId} sessionId={session.id} /> : null}
-{factoryControlsEnabled && session && !hostId && !session.cloud && supportsLocalCues ? <MulticaDelegationDialog key={`delegate-${session.id}`} orchestrator={isOrchestrator ? "project" : "task"} projectId={session.workspaceId} taskId={isOrchestrator ? undefined : session.id} title={isOrchestrator ? undefined : session.title} /> : null}
+{factoryControlsEnabled && session && !hostId && !session.cloud && project && toProjectKind(project.kind) ? <MulticaDelegationDialog key={`delegate-${session.id}`} orchestrator={isOrchestrator ? "project" : "task"} projectId={session.workspaceId} taskId={isOrchestrator ? undefined : session.id} title={isOrchestrator ? undefined : session.title} /> : null}
 			{session ? <SessionOwnerTag session={session} /> : null}
 			{/* While the org runs on the free hour, the minutes it has left. */}
 			{session?.cloud && !hostId ? <FreeCloudChip session={session} /> : null}

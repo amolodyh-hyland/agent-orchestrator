@@ -729,13 +729,6 @@ if (typeof window !== "undefined") {
 			clearBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
 			takePendingSignIn: async () => null,
 		},
-		dictation: {
-			availability: async () => ({ available: false, error: "unsupported" }),
-			start: async () => ({ error: "unsupported" }),
-			stop: async () => undefined,
-			cancel: async () => undefined,
-			onEvent: () => () => undefined,
-		},
 		chatAttachment: {
 			path: vi.fn(async (input: { path: string }) => input.path),
 			chooseFolder: async () => null,

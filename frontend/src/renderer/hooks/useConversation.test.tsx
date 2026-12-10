@@ -1,5 +1,4 @@
-import userEvent from "@testing-library/user-event";
-import { lexicalEditorText, typeInLexicalEditor } from "../test/lexical";
+import { lexicalEditorText } from "../test/lexical";
 import { ChatComposer } from "../components/chat/ChatComposer";
 import { render, renderHook, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

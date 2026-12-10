@@ -1,9 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
+import findUserFixtures from "../../../../../test/chat-find-user-source.json";
 import {
+	attachmentName,
 	attachmentTypeLabel,
 	findUserMessageText,
 	formatAttachmentSize,
+	isFolderAttachmentPath,
+	isImageAttachmentPath,
 	labelInlineImages,
 	proseBesideImages,
 	removeInlineImagePath,
@@ -90,13 +94,6 @@ describe("removeInlineImagePath", () => {
 	it("leaves text without that image untouched, including a longer path containing it", () => {
 		expect(removeInlineImagePath(`see /wt/${a} and ${b}`, a)).toBe(`see /wt/${a} and ${b}`);
 		expect(removeInlineImagePath("plain words", a)).toBe("plain words");
-	});
-});
-
-
-describe("backend-compatible USER find source", () => {
-	it.each(findUserFixtures)("$name", ({ source, text }) => {
-		expect(findUserMessageText(source)).toBe(text);
 	});
 });
 

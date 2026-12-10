@@ -1266,12 +1266,15 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				activateBranchError={commands.activateBranchError}
 				skills={sideCreationEnabled ? [...(["btw"].map((name) => ({ name, displayName: name, description: "Open a new side chat", source: "AO" }))), ...skills.filter((skill) => skill.name !== "btw")] : skills}
 				skillsLoading={skillsLoading}
+				skillCatalog={skillCatalog}
+				onResolveSkills={resolveSkills}
 				filePaths={paths}
 				filePathsTruncated={truncated}
 				filePathsLoading={filePathsLoading}
 				composerReferences={composerReferences}
 				localEchos={localEchos}
 				onStageAttachments={sessionIsActive(session) || commands.resumingAgent ? stageAttachments : undefined}
+				onChooseFolder={aoBridge.chatAttachment.chooseFolder}
 				onUpdateAttachmentLeases={updateAttachmentLeases}
 				nativeImages={can(renderSnapshot, "images")}
 				// Gated on what the daemon advertises, so the control is never drawn for a

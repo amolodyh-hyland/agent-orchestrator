@@ -97,7 +97,10 @@ function setup(mode: "linux" | "win32" | boolean = "linux") {
 	const planDaemonSpawnIsolation = vi.fn(async (): Promise<unknown> => ({ kind: "unchanged", reason: "disabled" }));
 	const applyDaemonOomScoreAdj = vi.fn(() => 300);
 	const openSync = vi.fn(() => 73);
-	const fetch = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: true, status: 202 }));
+	let updateRestart = false;
+	let quitEventHeld = Promise.resolve();
+	const quitTelemetry = { begin: vi.fn(), finish: vi.fn((_result: string) => quitEventHeld) };
+	const shutdownDaemonForDesktopQuit = vi.fn(async () => undefined);
 	const context = vm.createContext({
 		lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj,
 		console, Date, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path, AbortSignal, fetch, requestDesktopShutdown,
@@ -128,8 +131,8 @@ function setup(mode: "linux" | "win32" | boolean = "linux") {
 		disposeBrowserStreamLink: vi.fn(), trayLifecycle: { dispose: vi.fn() }, launchTiming: { mark: vi.fn() },
 		browserQuitCleanupPromise: null, disposeAllBrowserViewHosts: () => quitCleanup.promise,
 		remoteRegistry: { closeAll: async () => undefined }, cloudAgentProxy: { close: async () => undefined },
-		telemetryPolicyController: null, flushDaemonUsage: async () => undefined, isUpdateRestartRequested: () => false,
-		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, shutdownDaemonForDesktopQuit: () => quitCleanup.promise,
+		telemetryPolicyController: null, flushDaemonUsage: async () => undefined, isUpdateRestartRequested: () => updateRestart,
+		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, shutdownDaemonForDesktopQuit, quitTelemetry,
 		mainWindow: null, writeWindowState: vi.fn(), captureWindowState: vi.fn(),
 		BaseWindow: { getAllWindows: () => [] }, hideWindowsForQuit: vi.fn(),
 		systemSessionEnding: false, sideLaunchState: undefined,
@@ -138,7 +141,14 @@ function setup(mode: "linux" | "win32" | boolean = "linux") {
 	vm.runInContext(`${controller}\nfunction setDaemonStatus(status) { daemonStatus = status; }`, context);
 	if (realDesktopShutdown) vm.runInContext(desktopShutdownController, context);
 	return {
-		read, unlink, spawn, children, replace, lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj, openSync, inspect, direct, probe, readProcessStartMs, kill, stage, shellEnv, supervisorDisposed, establishSupervisorLink, daemonEnv, env, fetch,
+		read, unlink, spawn, children, replace, lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj, openSync, inspect, direct, probe, readProcessStartMs, kill, stage, shellEnv, supervisorDisposed, establishSupervisorLink, daemonEnv, env, fetch, app, quitTelemetry, shutdownDaemonForDesktopQuit,
+		enableQuitCleanup() {
+			vm.runInContext('browserCleanupComplete = false; daemonStatus = { state: "ready", port: 3001 };', context);
+		},
+		setUpdateRestart(value: boolean) { updateRestart = value; },
+		markPreserveAgentsOnQuit: () => vm.runInContext("preserveAgentsOnQuit = true", context),
+		markSystemSessionEnding: () => vm.runInContext("systemSessionEnding = true", context),
+		holdQuitEvent(promise: Promise<void>) { quitEventHeld = promise; },
 		setReadyDaemon: () => vm.runInContext('setDaemonStatus({ state: "ready", pid: 42, port: 3001 })', context),
 		acceptUpdateShutdown: () => vm.runInContext("acceptUpdateShutdown()", context),
 		cancelUpdateShutdown: () => vm.runInContext("updateShutdownRequested = false", context),

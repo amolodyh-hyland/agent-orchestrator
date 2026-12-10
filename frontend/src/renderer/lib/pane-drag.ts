@@ -107,7 +107,6 @@ const SETTLE_MS = 300;
 let settleTimer: number | null = null;
 
 type ActiveDrag = {
-	target: PaneDropTarget;
 	key: string;
 	pointerId: number;
 	source: HTMLElement;

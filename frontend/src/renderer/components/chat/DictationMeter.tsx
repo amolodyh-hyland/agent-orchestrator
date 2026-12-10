@@ -12,7 +12,7 @@ import {
  * middle: tallest in the centre, with a gentle standing wave across them.
  * Drawn straight to the bars each frame, outside React.
  */
-export function DictationMeter({ listening, requestId }: { listening: boolean; requestId?: string }) {
+export function DictationMeter({ listening }: { listening: boolean }) {
 	const row = useRef<HTMLSpanElement>(null);
 
 	useEffect(() => {

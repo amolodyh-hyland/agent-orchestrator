@@ -1475,6 +1475,8 @@ export function steerAnnotations(content: SteerContent = []): ChatAnnotationSumm
 	});
 }
 
+const WORKER_REPORT_OPEN = "<ao-worker-reports>";
+const WORKER_REPORT_CLOSE = "</ao-worker-reports>";
 const BOT_CONTEXT_OPEN = "<ao-bot-context>";
 const BOT_CONTEXT_CLOSE = "</ao-bot-context>";
 

@@ -34,7 +34,8 @@ import { AgentAvatar } from "./AgentAvatar";
 import { SplitCloseFocusedContext, SplitHiddenTabKeysContext } from "./split-pane-context";
 import { agentLabel } from "../lib/agent-options";
 import { useCloudAgentSwitch } from "../hooks/useCloudAgentSwitch";
-import { SessionTabAgentMenuContext, SessionTabMenuButton, TabSplitMenuContext, type SessionTabAgentMenu, type TabMenuSpec, type TabSplitActions } from "./TabContextMenu";
+import { SessionTabAgentItems, SessionTabAgentMenuContext, TabSplitMenuContext, type SessionTabAgentMenu, type TabMenuSpec, type TabSplitActions } from "./TabContextMenu";
+import type { SessionTabActions } from "./topbar-tabs/TopbarTab";
 import { useSplitPanesEnabled } from "../lib/split-panes";
 import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { useSessionSplitGroups, useSplitPanesStore } from "../stores/split-panes-store";
@@ -2847,11 +2848,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// The session tab always shows its ⋮ menu after the title, where the other
 	// tabs show their close button. While an interface switch is requested or
 	// running, the switch's status (cancel on hover) takes the ⋮'s place.
-	const sessionTabActions = !session
-		? null
-		: interfaceUi.switchPending
-			? interfaceUi.switchControl
-			: <SessionTabMenuButton key={uiSessionId} />;
+	const sessionTabActions: SessionTabActions = !session ? null : interfaceUi.switchPending
+		? { menuItems: null, inlineStatus: interfaceUi.switchControl }
+		: { menuItems: <SessionTabAgentItems key={uiSessionId} /> };
 	const sessionHeaderActions = (
 		<div
 			className="session-topbar-session-chrome workspace-topbar-actions flex shrink-0 items-center"

@@ -47,7 +47,7 @@ import {
 	getChatDraftBoundary,
 } from "../../lib/chat-draft-boundary";
 import { aoBridge } from "../../lib/bridge";
-import type { DictationUpdate } from "../../../shared/dictation";
+import type { DictationMessage } from "../../../shared/dictation";
 import { TooltipProvider } from "../ui/tooltip";
 import { DropdownMenuItem } from "../ui/dropdown-menu";
 import codexInput from "../../../../../backend/internal/adapters/chatdriver/codexappserver/testdata/user_input.json";
@@ -8329,10 +8329,10 @@ describe("ChatWorkspace message actions", () => {
 
 describe("ChatWorkspace dictation tab visibility", () => {
 	it.each(["reviewer", "shell"])("releases the microphone when switching to %s", async (tab) => {
-		let emit: (event: DictationUpdate) => void = () => undefined;
+		let emit: (event: DictationMessage) => void = () => undefined;
 		const spies = [
 			vi.spyOn(aoBridge.dictation, "availability").mockResolvedValue({ available: true }),
-			vi.spyOn(aoBridge.dictation, "start").mockResolvedValue({}),
+			vi.spyOn(aoBridge.dictation, "start").mockResolvedValue(true),
 			vi.spyOn(aoBridge.dictation, "cancel").mockResolvedValue(undefined),
 			vi.spyOn(aoBridge.dictation, "onEvent").mockImplementation((listener) => { emit = listener; return () => undefined; }),
 		];
@@ -8344,14 +8344,14 @@ describe("ChatWorkspace dictation tab visibility", () => {
 			const mic = screen.getByRole("button", { name: "Dictate on this device" });
 			await waitFor(() => expect(mic).toBeEnabled());
 			fireEvent.click(mic);
-			const id = vi.mocked(aoBridge.dictation.start).mock.calls.at(-1)![0];
-			act(() => emit({ id, type: "recording" }));
+			const run = vi.mocked(aoBridge.dictation.start).mock.calls.at(-1)![0];
+			act(() => emit({ run, type: "listening" }));
 			view.rerender(<ChatWorkspace {...common}
 				reviewerChatSelected={tab === "reviewer"}
 				shellTarget={tab === "shell" ? { kind: "shell", handleId: "shell-1", sessionId: chatSession.id, generation: "1", title: "Shell" } : undefined}
 			/>);
-			await waitFor(() => expect(aoBridge.dictation.cancel).toHaveBeenCalledWith(id));
-			act(() => emit({ id, type: "result", text: "discard this speech" }));
+			await waitFor(() => expect(aoBridge.dictation.cancel).toHaveBeenCalled());
+			act(() => emit({ run, type: "end", text: "discard this speech" }));
 			expect(editor).toHaveTextContent("keep this draft");
 			expect(screen.getByTestId("chat-conversation-panel")).toHaveAttribute("hidden");
 			view.unmount();
