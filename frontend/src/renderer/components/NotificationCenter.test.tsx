@@ -203,8 +203,10 @@ function swipeRight(element: HTMLElement) {
 	for (const deltaX of [-20, -40, -60]) element.dispatchEvent(new WheelEvent("wheel", { deltaX, deltaMode: WheelEvent.DOM_DELTA_PIXEL }));
 }
 
-async function clickOpen() {
-	const trigger = screen.getByRole("button", { name: /unread notifications/ });
+// The bell is named by its unseen count; after a panel has been opened the unseen
+// watermark clears and it reads just "Notifications" (pass that name to reopen).
+async function clickOpen(name: string | RegExp = /unread notifications/) {
+	const trigger = screen.getByRole("button", { name });
 	await userEvent.click(trigger);
 	await screen.findByRole("dialog", { name: "Notifications" });
 	return trigger;
@@ -655,7 +657,7 @@ describe("NotificationCenter", () => {
 		await waitFor(() => expect(button).toHaveFocus());
 	});
 
-	it("does not acknowledge later unread pages exposed by a read-state refresh", async () => {
+	it("does not read any page on open, including later unread pages exposed by a read-state refresh", async () => {
 		const rows = Array.from({ length: 250 }, (_, index) => ({
 			...allNotifications[1], id: `page-row-${index}`, title: `Page row ${index}`,
 		}));
@@ -684,9 +686,11 @@ describe("NotificationCenter", () => {
 		await act(async () => { view.rerender(panel()); });
 		expect(screen.getByText("Page row 99")).toBeInTheDocument();
 		expect(screen.queryByText("Page row 100")).not.toBeInTheDocument();
-		expect(acknowledged.size).toBe(100);
-		expect(markAllMock).toHaveBeenCalledTimes(1);
-		expect(screen.getByRole("button", { name: "150 unread notifications" })).toBeInTheDocument();
+		// Fork behaviour: opening clears the bell's unseen count but never reads rows,
+		// so neither the displayed page nor the refreshed unread pages are acknowledged.
+		expect(acknowledged.size).toBe(0);
+		expect(markAllMock).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "Notifications" })).toBeInTheDocument();
 	});
 
 	it("keeps later unread pages highlighted when they load after open", async () => {
@@ -1443,7 +1447,7 @@ describe("NotificationCenter aside reply rows", () => {
 		await userEvent.click(screen.getByText("Dana Kim mentioned you"));
 		expect(peekOpenAside("csess-guest")?.asideId).toBe("aside-2");
 		expect(peekMentionFocus()).toMatchObject({ sequence: 57, asideId: "aside-2" });
-		await clickOpen();
+		await clickOpen("Notifications");
 		await userEvent.click(screen.getByText("Chen Li mentioned you"));
 		expect(peekOpenAside("csess-guest")?.asideId).toBe("aside-1");
 		expect(peekMentionFocus()).toMatchObject({ sequence: 42, asideId: "aside-1" });

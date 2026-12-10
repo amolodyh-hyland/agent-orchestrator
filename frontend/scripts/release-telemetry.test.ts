@@ -15,7 +15,7 @@ function fixture() {
 	mkdirSync(join(root, "bin"));
 	writeFileSync(join(root, "frontend/package.json"), JSON.stringify({ version: "1.2.3-rc.1" }));
 	writeFileSync(join(root, "backend/go.mod"), "module example.com/test\ngo 1.27.4\n");
-	for (const file of ["build-daemon.mjs", "go-version.mjs", "verify-release-telemetry.mjs"]) {
+	for (const file of ["build-daemon.mjs", "go-build-env.mjs", "go-version.mjs", "verify-release-telemetry.mjs"]) {
 		copyFileSync(resolve("scripts", file), join(root, "frontend/scripts", file));
 	}
 	const go = join(root, "bin/go");
@@ -23,6 +23,8 @@ function fixture() {
 const fs = require("node:fs"), path = require("node:path");
 const args = process.argv.slice(2);
 if (args[0] === "version") { console.log("go version go1.27.4 darwin/arm64"); process.exit(0); }
+// The macOS build asks go env CGO_ENABLED (managed-policy ACL verification needs cgo).
+if (args[0] === "env") { console.log("1"); process.exit(0); }
 fs.appendFileSync(process.env.BUILD_LOG, JSON.stringify(args) + "\\n");
 const out = args[args.indexOf("-o") + 1]; fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, args.join(" "));
 `, { mode: 0o755 });

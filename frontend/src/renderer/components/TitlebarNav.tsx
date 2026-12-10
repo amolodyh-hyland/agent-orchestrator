@@ -113,9 +113,10 @@ export function TitlebarNav({
   const topClass = isMac ? "top-0" : "top-0.75";
   const heightClass = isMac ? "h-traffic-light-clearance" : "h-toolbar";
 
-  // With the sidebar open the brand sits where the history arrows would be;
-  // collapsed, the arrows take its place immediately.
-  const arrowsVisible = !showBrand;
+  // On macOS the brand sits where the history arrows would be while the sidebar
+  // is open; collapsed, the arrows take its place immediately. Linux has no
+  // traffic-light reserve to trade for, so its arrows stay beside the brand.
+  const arrowsVisible = !showBrand || !isMac;
 
   // The brand sits in this fixed row, not inside the sidebar, so it does not
   // shrink when a small window caps the sidebar narrower than the label. Cap it
