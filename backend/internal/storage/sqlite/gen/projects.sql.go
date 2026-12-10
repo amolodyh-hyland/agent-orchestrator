@@ -106,8 +106,46 @@ func (q *Queries) GetProject(ctx context.Context, id domain.ProjectID) (Project,
 	return i, err
 }
 
+const insertProjectIfAbsent = `-- name: InsertProjectIfAbsent :execrows
+INSERT INTO projects (id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, metadata_revision, instructions_json)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (id) DO NOTHING
+`
+
+type InsertProjectIfAbsentParams struct {
+	ID               domain.ProjectID
+	Path             string
+	RepoOriginURL    string
+	DisplayName      string
+	RegisteredAt     time.Time
+	ArchivedAt       sql.NullTime
+	Config           sql.NullString
+	Kind             string
+	MetadataRevision int64
+	InstructionsJson string
+}
+
+func (q *Queries) InsertProjectIfAbsent(ctx context.Context, arg InsertProjectIfAbsentParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertProjectIfAbsent,
+		arg.ID,
+		arg.Path,
+		arg.RepoOriginURL,
+		arg.DisplayName,
+		arg.RegisteredAt,
+		arg.ArchivedAt,
+		arg.Config,
+		arg.Kind,
+		arg.MetadataRevision,
+		arg.InstructionsJson,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const listArchivedProjects = `-- name: ListArchivedProjects :many
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, metadata_revision, instructions_json
 FROM projects WHERE archived_at IS NOT NULL ORDER BY id
 `
 
@@ -131,6 +169,8 @@ func (q *Queries) ListArchivedProjects(ctx context.Context) ([]Project, error) {
 			&i.ArchivedAt,
 			&i.Config,
 			&i.Kind,
+			&i.MetadataRevision,
+			&i.InstructionsJson,
 		); err != nil {
 			return nil, err
 		}

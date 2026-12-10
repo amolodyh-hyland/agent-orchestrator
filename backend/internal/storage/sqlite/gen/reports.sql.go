@@ -114,7 +114,9 @@ const assignPendingReportsToBatch = `-- name: AssignPendingReportsToBatch :exec
 UPDATE reports
 SET delivery_batch_id = ?1
 WHERE project_id = ?2 AND target_session_id = ?3
-  AND delivery_state = 'pending' AND delivery_batch_id = ''
+  AND delivery_state = 'pending'
+  AND NOT EXISTS (SELECT 1 FROM report_delivery_resolutions x WHERE x.batch_id = reports.delivery_batch_id)
+  AND delivery_batch_id = ''
 `
 
 type AssignPendingReportsToBatchParams struct {
@@ -199,7 +201,8 @@ UPDATE reports
 SET delivery_state = 'claimed', claim_token = ?1,
     claimed_at = ?2, delivery_attempts = delivery_attempts + 1,
     last_error = ''
-WHERE id = ?3 AND delivery_state = 'pending' AND available_at <= ?2
+WHERE id = ?3 AND delivery_state = 'pending'
+  AND NOT EXISTS (SELECT 1 FROM report_delivery_resolutions x WHERE x.batch_id = reports.delivery_batch_id) AND available_at <= ?2
 RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id
 `
 
@@ -631,7 +634,8 @@ func (q *Queries) ListPendingReportSchedule(ctx context.Context, limit int64) ([
 
 const listPendingReports = `-- name: ListPendingReports :many
 SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id FROM reports
-WHERE delivery_state = 'pending' AND available_at <= ?
+WHERE delivery_state = 'pending'
+  AND NOT EXISTS (SELECT 1 FROM report_delivery_resolutions x WHERE x.batch_id = reports.delivery_batch_id) AND available_at <= ?
 ORDER BY created_at, id
 LIMIT ?
 `
@@ -687,6 +691,7 @@ func (q *Queries) ListPendingReports(ctx context.Context, arg ListPendingReports
 const listPendingReportsByProjectSchedule = `-- name: ListPendingReportsByProjectSchedule :many
 SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id FROM reports
 WHERE project_id = ? AND target_session_id = ? AND delivery_state = 'pending'
+  AND NOT EXISTS (SELECT 1 FROM report_delivery_resolutions x WHERE x.batch_id = reports.delivery_batch_id)
 ORDER BY available_at, created_at, id
 LIMIT ?
 `

@@ -3073,6 +3073,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/multica/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restart the hosted Multica daemon */
+        post: operations["restartMulticaDaemon"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/multica/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start the hosted Multica daemon */
+        post: operations["startMulticaDaemon"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/multica/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the hosted Multica daemon status */
+        get: operations["getMulticaStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/multica/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop the hosted Multica daemon */
+        post: operations["stopMulticaDaemon"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/notifications": {
         parameters: {
             query?: never;
@@ -5938,6 +6006,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/mailbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the owned coordinator mailbox without waking it */
+        get: operations["readCoordinatorMailbox"];
+        put?: never;
+        /** Append an inert coordinator message under owned scope */
+        post: operations["appendCoordinatorMailbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/mailbox/{messageId}/receipt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledge an inert record without delivery or execution */
+        post: operations["receiptCoordinatorMailbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/media": {
         parameters: {
             query?: never;
@@ -7089,6 +7192,23 @@ export interface paths {
         head?: never;
         /** Choose whether a usage-limited Chat session moves to another account and retries its prompt */
         patch: operations["updateAccountHandoff"];
+        trace?: never;
+    };
+    "/api/v1/settings/agent-asset-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Set native agent asset source directories for new launches */
+        patch: operations["updateAgentAssetSources"];
         trace?: never;
     };
     "/api/v1/settings/bots-experience": {
@@ -10192,6 +10312,8 @@ export interface components {
             outputType: "none" | "pr" | "artifact" | "pr_artifact";
             ownerName?: string;
             parentSessionId?: string;
+            /** @enum {string} */
+            permissions?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             /** Format: date-time */
             pinnedAt?: null | string;
             /** Format: int64 */
@@ -11094,6 +11216,24 @@ export interface components {
             name: string;
             /** @description Absolute path of the directory on the daemon host. */
             path: string;
+        };
+        FactoryRun: {
+            /** Format: date-time */
+            createdAt: string;
+            delegationId?: string;
+            designDigest: string;
+            id: string;
+            policyDecision: string;
+            projectId: string;
+            repositories: components["schemas"]["RunRepoBinding"][];
+            requiredChecks: string[];
+            sessionId: string;
+            source: components["schemas"]["RunSource"];
+            /** @enum {string} */
+            stage: "design" | "implementation" | "review" | "handoff";
+            taskId: string;
+            /** Format: int64 */
+            version: number;
         };
         FinishAgentMCPSignInRequest: {
             address: string;
@@ -12946,6 +13086,220 @@ export interface components {
             ok: boolean;
             sessionId: string;
         };
+        RunArtifact: {
+            digest: string;
+            path: string;
+            /** @enum {string} */
+            root: "worktree" | "artifacts";
+        };
+        RunAttention: {
+            /** Format: date-time */
+            acknowledgedAt?: null | string;
+            condition: string;
+            /** Format: date-time */
+            firstAt: string;
+            key: string;
+            /** Format: date-time */
+            lastAt: string;
+        };
+        RunAttentionAck: {
+            key: string;
+        };
+        RunCheckReceipt: {
+            environment: string;
+            exitCode: number;
+            name: string;
+            output: components["schemas"]["RunArtifact"];
+            sha: string;
+            verifiedBy: string;
+        };
+        RunCompletion: {
+            attempt: number;
+            checks: components["schemas"]["RunCheckReceipt"][];
+            facts: components["schemas"]["RunRepoFacts"];
+            inputs: components["schemas"]["RunArtifact"][];
+            outputs: components["schemas"]["RunArtifact"][];
+            repoName: string;
+            reportId: string;
+        };
+        RunDetail: {
+            blockers: string[];
+            evidence: components["schemas"]["RunEvidence"][];
+            feedback: components["schemas"]["RunFeedbackReceipt"][];
+            feedbackPaused: boolean;
+            /** Format: int64 */
+            feedbackRevision: number;
+            nextAction: string;
+            observed: components["schemas"]["RunRepoFacts"][];
+            run: components["schemas"]["FactoryRun"];
+        };
+        RunEvidence: {
+            actor: string;
+            blockers: string[];
+            completion?: components["schemas"]["RunCompletion"];
+            confirmationDigest?: string;
+            confirmed: boolean;
+            decision: string;
+            id: string;
+            /** @enum {string} */
+            kind: "created" | "completion" | "review" | "advance" | "hold" | "specialist_result";
+            observed: components["schemas"]["RunRepoFacts"][];
+            /** Format: date-time */
+            recordedAt: string;
+            review?: components["schemas"]["RunReviewReceipt"];
+            runId: string;
+            specialistResult?: components["schemas"]["RunResultReceipt"];
+            stage: string;
+            /** Format: int64 */
+            version: number;
+        };
+        RunEvidencePage: {
+            evidence: components["schemas"]["RunEvidence"][];
+            /** Format: int64 */
+            nextAfterVersion: number;
+        };
+        RunFeedbackBinding: {
+            /** Format: int64 */
+            controlRevision: number;
+            conversationId: string;
+            epoch: string;
+            /** Format: date-time */
+            expiresAt: string;
+            id: string;
+            payload: string;
+            repoName: string;
+            reviewEvidenceId: string;
+            round: number;
+            runId: string;
+            /** Format: int64 */
+            runVersion: number;
+            sessionId: string;
+            settings: components["schemas"]["DomainConversationSettings"];
+            sha: string;
+            source: components["schemas"]["RunRepoFacts"][];
+            targetDigest: string;
+        };
+        RunFeedbackReceipt: {
+            /** Format: date-time */
+            acceptedAt?: string;
+            active: boolean;
+            /** Format: date-time */
+            attemptedAt?: string;
+            binding: components["schemas"]["RunFeedbackBinding"];
+            holdReason?: string;
+            providerConversationId?: string;
+            providerTurnId?: string;
+            state: string;
+            /** Format: date-time */
+            submittedAt?: string;
+            turnId?: string;
+        };
+        RunFinding: {
+            description?: string;
+            id: string;
+            /** @enum {string} */
+            severity: "P0" | "P1" | "P2" | "P3" | "P4";
+        };
+        RunMonitorConfig: {
+            buildSeconds: number;
+            heavy: boolean;
+            nextOwner: string;
+            silenceSeconds: number;
+            /** Format: date-time */
+            stageDeadline?: null | string;
+        };
+        RunMonitoring: {
+            attention?: components["schemas"]["RunAttention"];
+            config: components["schemas"]["RunMonitorConfig"];
+            /** Format: date-time */
+            deadline: string;
+            delegationId?: string;
+            freshness: string;
+            /** Format: date-time */
+            lastActivityAt: string;
+            /** Format: date-time */
+            observedAt: string;
+            ownership: string;
+            participants: components["schemas"]["RunParticipantSnapshot"][];
+            projectId: string;
+            reports: components["schemas"]["RunReportObservation"][];
+            runId: string;
+            sessionId?: string;
+            stage: string;
+            /** Format: int64 */
+            stageVersion: number;
+            state: string;
+            taskId: string;
+        };
+        RunMonitoringList: {
+            nextCursor?: string;
+            runs: components["schemas"]["RunMonitoring"][];
+        };
+        RunParticipantSnapshot: {
+            autoInjectCI: boolean;
+            autoInjectReview: boolean;
+            autoReview: boolean;
+            /** Format: date-time */
+            capturedAt: string;
+            feedbackPolicies: string[];
+            reportRoute: string;
+            sessionId: string;
+        };
+        RunRepoBinding: {
+            baseSha: string;
+            branch: string;
+            repoName: string;
+            repoPath: string;
+            worktreePath: string;
+        };
+        RunRepoFacts: {
+            baseSha: string;
+            branch: string;
+            changedFiles: string[];
+            fingerprint: string;
+            headSha: string;
+            repoPath: string;
+            staged: string[];
+            unstaged: string[];
+            untracked: string[];
+            worktreePath: string;
+        };
+        RunReportObservation: {
+            deliveryState: string;
+            id: string;
+            nativeReceipt: string;
+            /** Format: date-time */
+            recordedAt: string;
+        };
+        RunResultReceipt: {
+            importConsent: components["schemas"]["ResultConsent"];
+            readConsent: components["schemas"]["ResultConsent"];
+            requestId: string;
+            result: components["schemas"]["SpecialistResult"];
+            serverOrigin: string;
+            untrusted: boolean;
+        };
+        RunReviewReceipt: {
+            afterFingerprint: string;
+            artifact: components["schemas"]["RunArtifact"];
+            beforeFingerprint: string;
+            findings: components["schemas"]["RunFinding"][];
+            independent: boolean;
+            readOnly: boolean;
+            repoName: string;
+            reviewRunId?: string;
+            reviewerId: string;
+            round: number;
+            sha: string;
+            /** @enum {string} */
+            verdict: "approved" | "changes_requested";
+        };
+        RunSource: {
+            issueId?: string;
+            revision?: string;
+            server?: string;
+            workspaceId?: string;
+        };
         SaveMediaArtifactRequest: {
             /** @description Name for the file. Characters a file system refuses are replaced. */
             title: string;
@@ -13677,6 +14031,7 @@ export interface components {
         SettingsResponse: {
             /** @description A Chat turn refused for a usage limit moves its session to another signed-in account of the same agent with room, and the prompt is retried there once (Settings, Agent accounts). */
             accountHandoff: boolean;
+            agentAssetSources: string[];
             /** @description The app shows bots: creating them, their chats and their sessions. Off by default. The bot API and CLI work either way, and bots are kept while it is off. */
             botsExperience: boolean;
             /** @description Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab. */
@@ -25816,6 +26171,203 @@ export interface operations {
             };
         };
     };
+    restartMulticaDaemon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MulticaStatusResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startMulticaDaemon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MulticaStatusResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getMulticaStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MulticaStatusResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    stopMulticaDaemon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MulticaStatusResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     listNotifications: {
         parameters: {
             query?: {
@@ -37015,6 +37567,169 @@ export interface operations {
             };
         };
     };
+    readCoordinatorMailbox: {
+        parameters: {
+            query?: {
+                projectId?: string;
+                after?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersOuterMailboxResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    appendCoordinatorMailbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainOuterMailboxSpec"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DomainOuterMailboxMessage"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    receiptCoordinatorMailbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ControllersMailboxMessagePath"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DomainOuterMailboxMessage"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     publishSessionMedia: {
         parameters: {
             query?: never;
@@ -41967,6 +42682,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateAccountHandoffRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateAgentAssetSources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAgentAssetSourcesRequest"];
             };
         };
         responses: {
