@@ -65,6 +65,8 @@ export function registerPaneDropTarget(target: PaneDropTarget): () => void {
 	return () => {
 		const index = dropTargets.indexOf(target);
 		if (index !== -1) dropTargets.splice(index, 1);
+		// A drag whose last possible target went away has nowhere to land.
+		if (active && !canDragKey(active.key)) finish(active, false);
 	};
 }
 

@@ -1531,8 +1531,7 @@ it("keeps a delivery's canvas comment ids, so a recovered send still marks them 
 });
 
  it("retains deliberate Queue intent in the frozen delivery", () => {
-  const storage = localStorage;
-  storage.clear();
+  const storage = new MemoryStorage();
   const result = prepareChatComposerDelivery("priority-queue-intent", {kind:"send", queueOnly:true, composerText:"later", requestText:"later", attachments:[], clientMessageId:"queue-intent"}, storage);
   expect(result.ok).toBe(true);
   if (result.ok) expect(result.mutation.queueOnly).toBe(true);
