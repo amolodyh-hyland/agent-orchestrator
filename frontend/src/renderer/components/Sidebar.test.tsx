@@ -187,9 +187,9 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 			useSyncExternalStore(subscribeRoute, routeVersion);
 			return { ...mockParams };
 		},
-		useRouterState: ({ select }: { select: (state: { location: { pathname: string } }) => unknown }) => {
+		useRouterState: ({ select }: { select: (state: { location: { pathname: string; search?: { observation?: true } } }) => unknown }) => {
 			useSyncExternalStore(subscribeRoute, routeVersion);
-			return select({ location: { pathname: mockLocation.pathname } });
+			return select({ location: { pathname: mockLocation.pathname, search: mockLocation.search } });
 		},
 	};
 });
@@ -695,6 +695,7 @@ describe("Sidebar", () => {
 		fireEvent.mouseEnter(row);
 		if (route === "cockpit") mockLocation.pathname = "/cockpit";
 		else { mockLocation.pathname = "/projects/proj-1"; mockLocation.search = { observation: true }; }
+		act(() => notifyRouteChange());
 		view.rerender(tree({ ...stopped }));
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
 		expect(postMock).not.toHaveBeenCalled();

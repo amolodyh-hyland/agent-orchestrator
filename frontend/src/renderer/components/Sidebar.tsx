@@ -3279,6 +3279,11 @@ const SessionRow = memo(function SessionRow({
 	});
 	const canPrefetchChat = !observationOnly && session.mode === "chat" && !session.cloud && !active && !isDragging;
 	const canPrefetch = canPrefetchChat && !session.hostId;
+	// Pending callbacks must see the current route even when queued by an older render.
+	const canPrefetchRef = useRef(canPrefetch);
+	canPrefetchRef.current = canPrefetch;
+	const canPrefetchChatRef = useRef(canPrefetchChat);
+	canPrefetchChatRef.current = canPrefetchChat;
 	useEffect(() => () => clearTimeout(hoverTimerRef.current), [canPrefetch]);
 	const resumeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	useEffect(() => () => clearTimeout(resumeTimerRef.current), [canPrefetch]);
@@ -3296,7 +3301,7 @@ const SessionRow = memo(function SessionRow({
 		if (!active) warmSessionArtifactPreviews(session, queryClient, session.hostId, { speculative: true });
 	};
 	const prefetchConversation = () => {
-		if (!canPrefetchChat || isListDraggingRef?.current || (!session.hostId && !hasTrustedApiBaseUrl())) return;
+		if (!canPrefetchChatRef.current || isListDraggingRef?.current || (!session.hostId && !hasTrustedApiBaseUrl())) return;
 		const cached = queryClient.getQueryState(conversationQueryKey(session.id, session.hostId));
 		if (cached?.data !== undefined) {
 			if (session.hostId) refreshRemoteConversationOnce(queryClient, session.id, session.hostId);
@@ -3315,7 +3320,7 @@ const SessionRow = memo(function SessionRow({
 	// A stopped agent takes seconds to come back. Start it while the pointer rests
 	// on the row so the chat is ready when it opens; opening joins this request.
 	const warmUpAgent = () => {
-		if (!canPrefetch || isListDraggingRef?.current || session.needsResume || !hasTrustedApiBaseUrl() || !canResumeAgent(session)) return;
+		if (!canPrefetchRef.current || isListDraggingRef?.current || session.needsResume || !hasTrustedApiBaseUrl() || !canResumeAgent(session)) return;
 		void resumeAgentOnOpen(session.id)
 			.catch(() => {})
 			.finally(() => {
