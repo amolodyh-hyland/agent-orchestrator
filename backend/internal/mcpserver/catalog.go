@@ -14,7 +14,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 const (
@@ -187,8 +186,10 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 	if err := s.daemon.DoJSON(ctx, http.MethodGet, "sessions/"+url.PathEscape(caller)+"/conversation?limit=1", nil, &conversation); err != nil {
 		return fmt.Errorf("could not read this session's permission mode: %w", err)
 	}
-	// Codex's default is full access, and the mode picker shows it as such.
-	if mode := conversation.Settings.ApprovalMode; string(domain.PortablePermissionMode(domain.AgentHarness(conversation.Harness), domain.PermissionMode(mode))) != fullAccessMode {
+	// approvalMode is the mode the session's last turn really ran with, so only
+	// an explicitly granted full-access mode passes. No harness's default mode
+	// is treated as full access: Codex's default defers to Codex's own config.
+	if mode := conversation.Settings.ApprovalMode; mode != fullAccessMode {
 		if mode == "" {
 			mode = "not set"
 		}
