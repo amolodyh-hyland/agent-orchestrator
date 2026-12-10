@@ -17,6 +17,10 @@ import { chatFixtureEmpty } from "../../lib/chat-fixture";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot } from "../../types/conversation";
 import { renderChat as render } from "../../test/render-chat";
 
+vi.mock("../topbar-tabs/TopbarToolbar", () => ({
+	TopbarToolbar: ({ actions, subTabs }: { actions?: import("react").ReactNode; subTabs?: import("react").ReactNode }) => <div data-testid="session-topbar-toolbar">{subTabs}{actions}</div>,
+}));
+
 const turnId = "turn-subagents";
 const at = (seconds: number) => new Date(Date.UTC(2026, 9, 24, 10, 0, seconds)).toISOString();
 

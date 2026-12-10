@@ -21,6 +21,10 @@ import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import type { DictationMessage } from "../../../shared/dictation";
 
+vi.mock("../topbar-tabs/TopbarToolbar", () => ({
+	TopbarToolbar: ({ actions, subTabs }: { actions?: import("react").ReactNode; subTabs?: import("react").ReactNode }) => <div data-testid="session-topbar-toolbar">{subTabs}{actions}</div>,
+}));
+
 const CLI_ADVICE = "Not logged in · Please run /login";
 
 /** turn-1 was refused for its login. With `didWork` it also ran commands and changed files first. */

@@ -199,7 +199,7 @@ describe("sending mentions", () => {
 		renderSurface();
 		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
 		await act(async () => {
-			await lastProps().onSend("@Priya Shah can you look?", undefined, "client-1", undefined, undefined, undefined,
+			await lastProps().onSend("@Priya Shah can you look?", undefined, "client-1", undefined, undefined, undefined, undefined,
 				[{ kind: "person", id: "u-priya", name: "Priya Shah" }, { kind: "team", id: "t-platform", name: "Platform" }]);
 		});
 		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledWith("org-1", session.id, expect.objectContaining({
@@ -221,7 +221,7 @@ describe("sending mentions", () => {
 		}));
 		renderSurface();
 		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
-		await expect(lastProps().onSend("@Cara hi", undefined, "client-3", undefined, undefined, undefined, [{ kind: "person", id: "u-cara", name: "Cara" }]))
+		await expect(lastProps().onSend("@Cara hi", undefined, "client-3", undefined, undefined, undefined, undefined, [{ kind: "person", id: "u-cara", name: "Cara" }]))
 			.rejects.toMatchObject({ message: "Someone you mentioned can't open this session. Nothing was sent.", code: "validation_error" });
 	});
 
@@ -229,7 +229,7 @@ describe("sending mentions", () => {
 		cloudMocks.sendSessionMessage.mockRejectedValue(new CloudCpError("rate limited", { status: 429, code: "rate_limited", retryAfterMs: 30_000 }));
 		renderSurface();
 		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
-		await expect(lastProps().onSend("@Priya hi", undefined, "client-5", undefined, undefined, undefined, [{ kind: "person", id: "u-priya", name: "Priya Shah" }]))
+		await expect(lastProps().onSend("@Priya hi", undefined, "client-5", undefined, undefined, undefined, undefined, [{ kind: "person", id: "u-priya", name: "Priya Shah" }]))
 			.rejects.toMatchObject({ message: "Too many mentions in this session for now. Try again in 30 s, or send it without mentions. Nothing was sent.", code: "validation_error" });
 		// A send without mentions is never limited for them: its error stays as it was.
 		await expect(lastProps().onSend("plain", undefined, "client-6")).rejects.toMatchObject({ status: 429, code: "rate_limited" });
@@ -241,7 +241,7 @@ describe("sending mentions", () => {
 		}));
 		renderSurface();
 		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
-		await expect(lastProps().onSend("@Everyone hi", undefined, "client-4", undefined, undefined, undefined, [{ kind: "team", id: "t-all", name: "Everyone" }]))
+		await expect(lastProps().onSend("@Everyone hi", undefined, "client-4", undefined, undefined, undefined, undefined, [{ kind: "team", id: "t-all", name: "Everyone" }]))
 			.rejects.toMatchObject({ message: "Your mentions reach more than 100 people. Mention fewer people or a smaller team. Nothing was sent.", code: "validation_error" });
 	});
 });

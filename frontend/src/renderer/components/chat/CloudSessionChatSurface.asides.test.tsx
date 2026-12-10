@@ -323,7 +323,7 @@ describe("opening an aside", () => {
 		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
 		expect(screen.queryByTestId("aside-pane")).toBeNull();
 		await act(async () => {
-			await lastProps().onSend(ROOT_TEXT, undefined, "client-1", undefined, undefined, undefined, [
+			await lastProps().onSend(ROOT_TEXT, undefined, "client-1", undefined, undefined, undefined, undefined, [
 				{ kind: "person", id: "u-priya", name: "Priya Shah" },
 				{ kind: "team", id: "t-platform", name: "Platform" },
 			]);

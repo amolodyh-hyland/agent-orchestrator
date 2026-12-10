@@ -75,7 +75,7 @@ describe("the @ menu", () => {
 		await userEvent.keyboard("{Enter}");
 		await waitFor(() => expect(onSend).toHaveBeenCalled());
 		expect(onSend.mock.calls[0]![0]).toBe("Ask @Chen Wein");
-		expect(onSend.mock.calls[0]![7] ?? []).toEqual([]);
+		expect(onSend.mock.calls[0]![8] ?? []).toEqual([]);
 	});
 
 	it("offers files but no people or teams while editing a queued message, whose edit carries no mentions", async () => {
@@ -200,7 +200,7 @@ describe("mention chips", () => {
 		const call = onSend.mock.calls[0]!;
 		// The agent reads the text; the person travels beside it.
 		expect(call[0]).toBe("@Chen Wei can you look?");
-		expect(call[7]).toEqual([{ kind: "person", id: "u-chen", name: "Chen Wei" }]);
+		expect(call[8]).toEqual([{ kind: "person", id: "u-chen", name: "Chen Wei" }]);
 	});
 
 	it.each(["{Enter}", "{Tab}"])("inserts the highlighted person's chip with %s", async (key) => {
@@ -220,7 +220,7 @@ describe("mention chips", () => {
 		await userEvent.keyboard("{Enter}");
 		await waitFor(() => expect(onSend).toHaveBeenCalled());
 		expect(onSend.mock.calls[0]![0]).toBe("@Platform heads up");
-		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "team", id: "t-platform", name: "Platform" }]);
+		expect(onSend.mock.calls[0]![8]).toEqual([{ kind: "team", id: "t-platform", name: "Platform" }]);
 	});
 
 	it("sends a message without chips as before, with no tokens", async () => {
@@ -318,7 +318,7 @@ describe("mention chips that share a name", () => {
 		act(() => second.field.focus());
 		await userEvent.keyboard("{Enter}");
 		await waitFor(() => expect(second.onSend).toHaveBeenCalled());
-		expect(second.onSend.mock.calls[0]![7]).toEqual([
+		expect(second.onSend.mock.calls[0]![8]).toEqual([
 			{ kind: "person", id: "u-alex-1", name: "Alex Kim" },
 			{ kind: "person", id: "u-alex-2", name: "Alex Kim" },
 		]);
@@ -355,7 +355,7 @@ describe("mention chips that share a name", () => {
 		act(() => field.focus());
 		await userEvent.keyboard("{Enter}");
 		await waitFor(() => expect(onSend).toHaveBeenCalled());
-		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "person", id: "u-chen", name: "Chen Wei" }]);
+		expect(onSend.mock.calls[0]![8]).toEqual([{ kind: "person", id: "u-chen", name: "Chen Wei" }]);
 	});
 });
 

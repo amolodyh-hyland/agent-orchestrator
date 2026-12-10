@@ -11,6 +11,10 @@ import type { ConversationSnapshot } from "../../types/conversation";
 import { toSnapshot } from "./CloudSessionChatSurface";
 import { MentionTintContext } from "./MentionChip";
 
+vi.mock("../topbar-tabs/TopbarToolbar", () => ({
+	TopbarToolbar: ({ actions, subTabs }: { actions?: import("react").ReactNode; subTabs?: import("react").ReactNode }) => <div data-testid="session-topbar-toolbar">{subTabs}{actions}</div>,
+}));
+
 const session = {
 	id: "session-1",
 	workspaceId: "project-1",
