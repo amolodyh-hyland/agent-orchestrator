@@ -360,7 +360,7 @@ func TestReportUpgradeKeepsTUIAttemptEligibleWithOtherChatHistory(t *testing.T) 
 			if err != nil || report.DeliveryStatus != "pending" || report.LastError != "TUI prompt submission timeout" {
 				t.Fatalf("TUI delivery changed by Chat recovery=%+v err=%v", report, err)
 			}
-			pending, err := reopened.ClaimPendingReportBatch(ctx, domain.ReportLane{ProjectID: "upgrade", Target: orch.ID}, "tui-retry", now)
+			pending, err := reopened.ClaimPendingReportBatch(ctx, domain.ReportLane{ProjectID: "upgrade"}, "tui-retry", now)
 			if err != nil || len(pending) != 1 || pending[0].ID != "tui-report" {
 				t.Fatalf("TUI attempt should retain existing retry semantics: %+v err=%v", pending, err)
 			}

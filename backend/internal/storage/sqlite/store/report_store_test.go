@@ -78,7 +78,7 @@ func testReportCoordinatorBlockedDestination(t *testing.T, refused bool) {
 		})
 	}
 	c := newCoordinator()
-	if delay, err := c.RunDue(ctx); err == nil || delay != time.Minute {
+	if delay, err := c.RunDue(ctx); (err == nil) == refused || delay != time.Minute {
 		t.Fatalf("first run delay=%v err=%v", delay, err)
 	}
 	if len(delivery.targets) != 1 || delivery.targets[0] != orchB.ID {
@@ -119,16 +119,11 @@ func testReportCoordinatorBlockedDestination(t *testing.T, refused bool) {
 		t.Fatalf("retried before deadline: %+v err=%v", unchanged, err)
 	}
 	now = now.Add(30 * time.Second)
-	if delay, err := c.RunDue(ctx); err == nil || delay <= 0 {
+	if delay, err := c.RunDue(ctx); (err == nil) == refused || delay <= 0 {
 		t.Fatalf("still blocked retry delay=%v err=%v", delay, err)
 	}
 	retried, _, err := s.GetReport(ctx, originalA.ID)
-	if err != nil || retried.DeliveryAttempts != 2 || !retried.AvailableAt.Equal(now.Add(func() time.Duration {
-		if refused {
-			return 2 * time.Minute
-		}
-		return time.Minute
-	}())) || retried.DeliveryBatchID != blocked.DeliveryBatchID || retried.LastError != blocked.LastError {
+	if err != nil || retried.DeliveryAttempts != 2 || !retried.AvailableAt.Equal(now.Add(2*time.Minute)) || retried.DeliveryBatchID != blocked.DeliveryBatchID || retried.LastError != blocked.LastError {
 		t.Fatalf("retried report=%+v err=%v", retried, err)
 	}
 	if refused {

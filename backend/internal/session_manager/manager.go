@@ -3472,27 +3472,24 @@ func validateSpawnEffort(harness domain.AgentHarness, effort string) error {
 	if strings.TrimSpace(effort) == "" {
 		return nil
 	}
-	switch harness {
-	case domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessCommandCode, domain.HarnessHermes, domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessOpenInterpreter:
-		return nil
-	case domain.HarnessCopilot:
+	if harness == domain.HarnessCopilot {
 		if containsString(copilotagent.EffortLevels, effort) {
 			return nil
 		}
 		return errors.Errorf("%w %q for harness %q (supported: %s)", ports.ErrUnsupportedEffort, effort, harness, strings.Join(copilotagent.EffortLevels, ", "))
-	default:
-		return errors.Errorf("%w: harness %q cannot apply an effort override (supported harnesses: claude-code, codex, command-code, hermes, copilot)", ports.ErrUnsupportedEffort, harness)
 	}
+	return CheckEffortOffline(harness, effort)
 }
 
 func appliedSpawnEffort(harness domain.AgentHarness, effort string) string {
-	switch harness {
-	case domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessCommandCode, domain.HarnessHermes, domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessOpenInterpreter:
-		return effort
-	case domain.HarnessCopilot:
+	if harness == domain.HarnessCopilot {
 		if containsString(copilotagent.EffortLevels, effort) {
 			return effort
 		}
+		return ""
+	}
+	if harnessTakesEffort(harness) {
+		return effort
 	}
 	return ""
 }

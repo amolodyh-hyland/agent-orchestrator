@@ -292,10 +292,15 @@ func withSearchIndexPools(dataDir, dsn string, writeDB, readDB *sql.DB) (*Store,
 
 func checkRestoreFence(dataDir string) error {
 	fence := filepath.Join(dataDir, "RESTORE_IN_PROGRESS")
-	if _, err := os.Lstat(fence); !errors.Is(err, os.ErrNotExist) {
+	_, err := os.Lstat(fence)
+	switch {
+	case err == nil:
 		return errors.Errorf("database restore requires recovery: inspect %s and retry the recorded rollback", fence)
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	default:
+		return errors.Errorf("check restore fence: %w", err)
 	}
-	return nil
 }
 
 // OpenReadOnly opens an existing SQLite database under dataDir without creating
