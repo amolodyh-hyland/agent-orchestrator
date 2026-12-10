@@ -502,6 +502,10 @@ func verifyCheckpointTranscript(ctx context.Context, input io.Reader, request po
 		byPrompt[turn.promptID] = i
 	}
 	var unresolvedSubmissions []string
+	unresolved := func() error {
+		slices.Sort(unresolvedSubmissions)
+		return checkpointUnsettled(fmt.Sprintf("native submission attachment not flushed; unresolved submission IDs: %q", slices.Compact(unresolvedSubmissions)))
+	}
 	for _, observation := range evidence.Events {
 		if observation.Generation == "" {
 			return ports.NativeCheckpointBoundary{}, checkpointUnsettled("unowned native observation")
@@ -533,17 +537,25 @@ func verifyCheckpointTranscript(ctx context.Context, input io.Reader, request po
 			// checked below like any other and must still complete.
 			continue
 		} else if !found {
+			if len(unresolvedSubmissions) > 0 {
+				return ports.NativeCheckpointBoundary{}, unresolved()
+			}
 			return ports.NativeCheckpointBoundary{}, checkpointUnsettled("observed native prompt not flushed")
 		} else if observation.Text != "" && !domain.NativeCheckpointTextMatches(observation.Text, turns[index].assistant) {
+			if len(unresolvedSubmissions) > 0 {
+				return ports.NativeCheckpointBoundary{}, unresolved()
+			}
 			return ports.NativeCheckpointBoundary{}, checkpointUnsettled("Stop answer does not match its native prompt")
 		}
 		if !turns[index].complete {
+			if len(unresolvedSubmissions) > 0 {
+				return ports.NativeCheckpointBoundary{}, unresolved()
+			}
 			return ports.NativeCheckpointBoundary{}, checkpointUnsettled("observed native turn not completed")
 		}
 	}
 	if len(unresolvedSubmissions) > 0 {
-		slices.Sort(unresolvedSubmissions)
-		return ports.NativeCheckpointBoundary{}, checkpointUnsettled(fmt.Sprintf("native submission attachment not flushed; unresolved submission IDs: %q", slices.Compact(unresolvedSubmissions)))
+		return ports.NativeCheckpointBoundary{}, unresolved()
 	}
 	latest := turns[len(turns)-1]
 	if !latest.complete {

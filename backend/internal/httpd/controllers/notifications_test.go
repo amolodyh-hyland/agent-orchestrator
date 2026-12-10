@@ -392,7 +392,7 @@ func TestNotificationReadStreamFrame(t *testing.T) {
 		}
 		frame.WriteString(line)
 	}
-	if !strings.Contains(frame.String(), "event: notification_read\ndata: {}\n\n") {
+	if !strings.Contains(frame.String(), "event: notification_read_changed\ndata: {}\n\n") {
 		t.Fatalf("frame = %q", frame.String())
 	}
 }

@@ -67,7 +67,7 @@ func (s *Service) Skills(ctx context.Context, id domain.SessionID) ([]ports.Chat
 	if err != nil {
 		return nil, err
 	}
-	if catalog.Status == "unsupported_provider" {
+	if catalog.Status == "unsupported_provider" && len(catalog.Skills) == 0 {
 		return nil, ErrSkillsUnsupported
 	}
 	if catalog.Status == "controller_not_ready" {
