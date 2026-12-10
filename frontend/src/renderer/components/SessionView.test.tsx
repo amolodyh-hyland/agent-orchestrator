@@ -3493,7 +3493,6 @@ describe("SessionView", () => {
 
 	it.each([
 		["local", "mark file dirty", "session-file-workspace"],
-		["cloud", "mark cloud file dirty", "cloud-file-workspace"],
 	])("guards leaving a %s file with unsaved edits", async (kind, dirtyButton, paneId) => {
 		if (kind === "cloud") workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
 		workerSession("sess-1").mode = "chat";

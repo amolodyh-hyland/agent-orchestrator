@@ -81,6 +81,7 @@ function setup(mode: "linux" | "win32" | boolean = "linux") {
 	const app = Object.assign(new EventEmitter(), { isPackaged: false, getAppPath: () => "/owned/lab", quit: vi.fn() });
 	const fetch = vi.fn(async (_url: string, _init: RequestInit): Promise<Response> => new Response(null, { status: 204 }));
 	const quitCleanup = deferred<void>();
+	let browserCleanupGate: Promise<void> = Promise.resolve();
 	const replace = vi.fn(async () => undefined);
 	const inspect = vi.fn(async (_launch?: unknown, _probe?: DaemonProber): Promise<unknown> => null);
 	const direct = vi.fn(async (_deps?: { expectedPort: number; probe: DaemonProber; identityError: (probe: DaemonProbe) => string | null }): Promise<unknown> => null);
@@ -129,7 +130,7 @@ function setup(mode: "linux" | "win32" | boolean = "linux") {
 		planDaemonAutoRestart, daemonExitWasUngraceful, disposeBrowserRuntimeLink: vi.fn(), captureSideChatState: async () => undefined,
 		desktopQuit: { handleBeforeQuit: () => false }, exitFeedbackGate: { intercept: () => false }, chatDraftRisks: [], browserCleanupComplete: true,
 		disposeBrowserStreamLink: vi.fn(), trayLifecycle: { dispose: vi.fn() }, launchTiming: { mark: vi.fn() },
-		browserQuitCleanupPromise: null, disposeAllBrowserViewHosts: () => quitCleanup.promise,
+		browserQuitCleanupPromise: null, disposeAllBrowserViewHosts: () => browserCleanupGate,
 		remoteRegistry: { closeAll: async () => undefined }, cloudAgentProxy: { close: async () => undefined },
 		telemetryPolicyController: null, flushDaemonUsage: async () => undefined, isUpdateRestartRequested: () => updateRestart,
 		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, shutdownDaemonForDesktopQuit, quitTelemetry,
@@ -153,6 +154,7 @@ function setup(mode: "linux" | "win32" | boolean = "linux") {
 		acceptUpdateShutdown: () => vm.runInContext("acceptUpdateShutdown()", context),
 		cancelUpdateShutdown: () => vm.runInContext("updateShutdownRequested = false", context),
 		deferQuit: () => {
+			browserCleanupGate = quitCleanup.promise;
 			vm.runInContext("browserCleanupComplete = false", context);
 			app.emit("before-quit", { preventDefault: vi.fn() });
 			expect(vm.runInContext("agentQuitCleanupPromise !== null && browserQuitRequested", context)).toBe(true);
@@ -329,8 +331,9 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		}
 		h.quit();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(h.fetch).toHaveBeenCalledOnce();
-		const [url, init] = h.fetch.mock.calls[0]!;
+		const shutdowns = h.fetch.mock.calls.filter(([requested]) => requested.endsWith("/shutdown"));
+		expect(shutdowns).toHaveLength(1);
+		const [url, init] = shutdowns[0]!;
 		expect(url).toBe("http://127.0.0.1:3001/shutdown");
 		expect(init?.method).toBe("POST");
 		expect(JSON.parse(init?.body as string)).toEqual({ stopAgents, appRunId: "test-app" });

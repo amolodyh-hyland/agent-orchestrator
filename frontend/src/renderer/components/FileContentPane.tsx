@@ -337,11 +337,11 @@ export function FileContentPane({
 	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 	const saveEditing = useCallback(async () => {
 		const detail = query.data;
-		const expectedFileFingerprint = draftFingerprint || detail?.fileFingerprint;
+		const stored = getFileDraft(draftSessionKey, path);
+		const expectedFileFingerprint = stored?.baseFingerprint ?? (draftFingerprint || detail?.fileFingerprint);
 		if (source.kind === "snapshot" || source.kind === "local" || !path || !expectedFileFingerprint || saving) return;
 		// The save is of this revision and text, against the fingerprint the draft started from; a
 		// restored draft whose file changed meanwhile therefore reports the usual conflict.
-		const stored = getFileDraft(draftSessionKey, path);
 		const savedText = draft;
 		// `response` is what the server read back after writing. Newer edits may build on its
 		// fingerprint only when it holds exactly the text sent; if an external tool wrote in
@@ -432,7 +432,7 @@ export function FileContentPane({
 		}
 	}, [commitSha, draft, draftFingerprint, draftSessionKey, initialMode, path, query, queryClient, saving, scope, sessionId, source, hostId, t]);
 	useEffect(() => {
-		if (!active || !editing) return;
+		if (!active || !editing || !paneFocused) return;
 		const onSaveShortcut = (event: KeyboardEvent) => {
 			if (
 				event.key.toLowerCase() !== "s"
