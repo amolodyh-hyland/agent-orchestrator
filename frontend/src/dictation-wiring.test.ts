@@ -28,7 +28,7 @@ describe("dictation wiring: one protocol for the chat composer and the annotatio
 
 	it("builds the chat hook on the shared controller, not a protocol of its own", () => {
 		const hook = read("renderer/hooks/useDictation.ts");
-		expect(hook).toContain("createDictationController(bridge");
+		expect(hook).toContain("createDictationController(observed");
 		expect(hook).toContain("keepOnError: false");
 		expect(hook).not.toMatch(/crypto\.randomUUID|DICTATION_CHANNEL/);
 	});
