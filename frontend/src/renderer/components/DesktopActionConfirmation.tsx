@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
+import { cn } from "@/lib/utils";
 import {
 	desktopConfirmations,
 	desktopConfirmationPreview,
@@ -12,8 +13,11 @@ import {
 	Dialog,
 	DialogContent,
 	DialogDescription,
-	DialogFooter,
 	DialogTitle,
+	settingsDialogBodyClass,
+	settingsDialogContentClass,
+	settingsDialogFooterClass,
+	settingsDialogHeaderClass,
 } from "./ui/dialog";
 
 // Existing forms can finish asynchronous preparation before requesting this
@@ -33,21 +37,29 @@ export function DesktopActionConfirmation() {
 				if (!open) entry.finish();
 			}}
 		>
-			<DialogContent className="z-overlay max-h-[80vh] overflow-y-auto">
-				<DialogTitle>{t("outer.desktopConfirmTitle")}</DialogTitle>
-				<DialogDescription>
-					{t("outer.desktopConfirmDescription")}
-				</DialogDescription>
-				<pre className="whitespace-pre-wrap break-all text-xs">
-					{desktopConfirmationPreview(
-						entry.request,
-						t("outer.privateValue")
-					)}
-				</pre>
-				<DialogFooter>
+			<DialogContent
+				data-dialog-layout="confirm"
+				showCloseButton={false}
+				className={cn(settingsDialogContentClass, "z-overlay max-h-[80vh] w-[min(440px,calc(100vw-24px))] overflow-y-auto")}
+			>
+				<div data-slot="dialog-header" className={cn(settingsDialogHeaderClass, "border-b-0 p-5")}>
+					<DialogTitle className="settings-dialog-title text-base">{t("outer.desktopConfirmTitle")}</DialogTitle>
+					<DialogDescription className="text-control leading-5 text-settings-muted">
+						{t("outer.desktopConfirmDescription")}
+					</DialogDescription>
+				</div>
+				<div data-slot="dialog-body" className={cn(settingsDialogBodyClass, "px-5 pt-0 pb-3")}>
+					<pre className="whitespace-pre-wrap break-all text-xs">
+						{desktopConfirmationPreview(
+							entry.request,
+							t("outer.privateValue")
+						)}
+					</pre>
+				</div>
+				<div data-slot="dialog-footer" className={cn(settingsDialogFooterClass, "gap-2 border-t-0 p-4 pt-1")}>
 					<Button
 						type="button"
-						variant="outline"
+						variant="secondary"
 						onClick={() => entry.finish()}
 					>
 						{t("confirm.cancel")}
@@ -68,7 +80,7 @@ export function DesktopActionConfirmation() {
 					>
 						{t("outer.desktopConfirm")}
 					</OuterNativeButton>
-				</DialogFooter>
+				</div>
 			</DialogContent>
 		</Dialog>
 	);

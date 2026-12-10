@@ -89,7 +89,7 @@ export function SessionTabsView({ sessionId, projectId, cloudOrgId, View }: Sess
 						style={layout ? { position: "absolute", ...layout.leaves.get(key) } : { height: "100%" }}>
 						{group ? <div className="flex h-toolbar shrink-0 items-center justify-between border-b-2 px-2 text-xs text-passive" style={{ borderColor: key === focused ? "var(--color-primary)" : "transparent", paddingRight: index === keys.length - 1 ? "max(8px, var(--topbar-trailing-width, 8px))" : undefined }}>
 							<span className="truncate">{tab.sessionId}</span>
-							<button type="button" className="inline-flex size-6 items-center justify-center hover:bg-interactive-hover" aria-label={t("splitPane.closePane", { name: tab.sessionId })} onClick={() => void close(key)}><X aria-hidden="true" className="size-3.5" /></button>
+							<button type="button" className="inline-flex size-6 items-center justify-center hover:bg-interactive-hover" aria-label={t("splitPane.closePane", { name: tab.sessionId })} onClick={() => void close(key)}><X aria-hidden="true" className="size-icon-sm" /></button>
 						</div> : null}
 						<div className="min-h-0 flex-1"><SessionTopbarProvider><View {...tab} cloudOrgId={cloudOrgId} /></SessionTopbarProvider></div>
 					</section>

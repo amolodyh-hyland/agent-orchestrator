@@ -81,7 +81,7 @@ export function ComposerSuggestMenu({
 				disabled={item.disabled}
 				onClick={() => { if (!item.disabled) onPick(item.value); }}
 				className={cn(
-					"flex h-8 w-full items-center gap-2 rounded-sm px-2 disabled:cursor-not-allowed disabled:opacity-60 text-left text-xs text-muted-foreground outline-none !transition-none",
+					"flex h-8 w-full items-center gap-2 rounded-sm px-2 disabled: disabled:opacity-60 text-left text-xs text-muted-foreground outline-none !transition-none",
 					active
 						? "bg-interactive-active text-foreground"
 						: "bg-transparent hover:bg-interactive-hover hover:text-foreground",

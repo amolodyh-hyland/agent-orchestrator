@@ -366,7 +366,7 @@ function URLRequest({
 					{opening ? (
 						<Loader2
 							aria-hidden="true"
-							className="size-3.5 animate-spin"
+							className="size-icon-sm animate-spin"
 						/>
 					) : (
 						<ExternalLink aria-hidden="true" className="size-icon-sm" />

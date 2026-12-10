@@ -72,7 +72,7 @@ export const DictationControls = forwardRef<DictationControlHandle, {
 						onClick={() => { if (controlsVisible(control.current)) void (phase === "recording" ? dictation.stop() : dictation.start()); }}
 						className={cn("size-7 shrink-0 rounded-full p-0 text-muted-foreground hover:bg-interactive-active! hover:text-foreground", active && "text-destructive")}
 					>
-						{phase === "starting" || phase === "finishing" ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : phase === "recording" ? <DictationMeter listening /> : <Mic aria-hidden="true" className="size-3.5" />}
+						{phase === "starting" || phase === "finishing" ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" /> : phase === "recording" ? <DictationMeter listening /> : <Mic aria-hidden="true" className="size-icon-sm" />}
 					</Button>
 				</span>
 			</TooltipTrigger>
@@ -81,7 +81,7 @@ export const DictationControls = forwardRef<DictationControlHandle, {
 		{active ? <Tooltip>
 			<TooltipTrigger asChild>
 				<Button type="button" variant="ghost" size="icon-sm" aria-label={t("chat.dictation.cancel")} onMouseDown={(event) => event.preventDefault()} onClick={dictation.cancel} className="size-7 shrink-0 rounded-full p-0 text-muted-foreground">
-					<X aria-hidden="true" className="size-3.5" />
+					<X aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</TooltipTrigger>
 			<TooltipContent side="bottom">{t("chat.dictation.cancel")}</TooltipContent>

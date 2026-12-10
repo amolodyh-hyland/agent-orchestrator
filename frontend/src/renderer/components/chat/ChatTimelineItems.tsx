@@ -4411,9 +4411,9 @@ function PermissionFallbackRow({ activity }: { activity: ConversationActivity })
 	const rejected = detail?.rejected ?? [];
 	return (
 		<div className="flex items-start gap-2.5 rounded-md border border-border bg-surface/60 px-3 py-2">
-			<ShieldX aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+			<ShieldX aria-hidden="true" className="mt-0.5 size-icon-sm shrink-0 text-muted-foreground" />
 			<div className="flex min-w-0 flex-col gap-0.5">
-				<span className="text-[11px] text-foreground">
+				<span className="text-caption text-foreground">
 					{detail?.manualApprovalsRequired ? (
 						<strong className="font-medium">Manual approvals required — no work started</strong>
 					) : (
@@ -4430,7 +4430,7 @@ function PermissionFallbackRow({ activity }: { activity: ConversationActivity })
 					)}
 				</span>
 				{rejected.map((rejection) => (
-					<span className="text-[10.5px] leading-snug text-muted-foreground break-words" key={rejection.mode}>
+					<span className="text-caption leading-snug text-muted-foreground break-words" key={rejection.mode}>
 						<span className="font-medium">{rejection.mode}</span>: {rejection.reason}
 					</span>
 				))}

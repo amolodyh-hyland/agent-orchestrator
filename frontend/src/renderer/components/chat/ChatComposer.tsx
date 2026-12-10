@@ -3414,13 +3414,13 @@ export const ChatComposer = memo(function ChatComposer({
 										<AttachmentPathMenu key={file.id} path={path ?? ""} folder>
 											<li className="flex items-center gap-1.5 rounded-md bg-interactive-hover py-0.5 pl-0.5 pr-1">
 												<div className="flex size-6 items-center justify-center rounded-sm bg-surface">
-													<Folder aria-hidden="true" className="size-3.5 text-muted-foreground" />
+													<Folder aria-hidden="true" className="size-icon-sm text-muted-foreground" />
 												</div>
 												<span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" title={file.name}>
 													<AttachmentFileText name={file.name} bytes={"bytes" in file ? file.bytes : undefined} nameClassName="max-w-[120px]" />
 												</span>
 												{remoteHost && file.machineName ? (
-													<span className="max-w-[120px] truncate text-[10px] text-passive" title={file.machineName}>
+													<span className="max-w-[120px] truncate text-caption text-passive" title={file.machineName}>
 														{t("chat.composer.folderOnMachine", { machine: file.machineName })}
 													</span>
 												) : null}
@@ -3435,7 +3435,7 @@ export const ChatComposer = memo(function ChatComposer({
 													disabled={removeDisabled}
 													aria-label={`Remove ${file.name}`}
 												>
-													<X aria-hidden="true" className="size-3" />
+													<X aria-hidden="true" className="size-icon-xs" />
 												</Button>
 											</li>
 										</AttachmentPathMenu>
@@ -3618,9 +3618,9 @@ export const ChatComposer = memo(function ChatComposer({
 									className="size-7 shrink-0 rounded-full p-0 text-muted-foreground hover:bg-interactive-active! hover:text-foreground"
 								>
 									{markdownPreview ? (
-										<Pencil aria-hidden="true" className="size-3.5" />
+										<Pencil aria-hidden="true" className="size-icon-sm" />
 									) : (
-										<Eye aria-hidden="true" className="size-3.5" />
+										<Eye aria-hidden="true" className="size-icon-sm" />
 									)}
 								</Button>
 							</TooltipTrigger>

@@ -44,7 +44,7 @@ export function MulticaSidebarRailButton({ className, tabIndex }: { className: s
 					type="button"
 				>
 					<NavRowHighlight active={active} />
-					<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-base">
+					<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
 						<ArrowLeftRight aria-hidden="true" />
 					</span>
 				</button>

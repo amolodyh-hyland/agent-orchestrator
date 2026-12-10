@@ -1948,7 +1948,7 @@ function ImportSourcePicker({
 		</Pressable>
 	);
 	const localSources: Array<{ source: ProjectSource; icon: ReactNode; label: string; description: string }> = [
-		...(!hostId ? [{ source: "context" as const, icon: <MessageSquarePlus className="size-5" aria-hidden="true" strokeWidth={1.8} />, label: t("projectContext.create"), description: t("projectContext.createDescription") }] : []),
+		...(!hostId ? [{ source: "context" as const, icon: <MessageSquarePlus className="size-icon-lg" aria-hidden="true" strokeWidth={1.8} />, label: t("projectContext.create"), description: t("projectContext.createDescription") }] : []),
 		{
 			source: "clone",
 			icon: <GitFork className="size-icon-display" aria-hidden="true" />,

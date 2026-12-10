@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactGroup } from "../../lib/artifacts";
 import { TooltipProvider } from "../ui/tooltip";
 import { lexicalEditorText, typeInLexicalEditor } from "../../test/lexical";
+import { aoBridge } from "../../lib/bridge";
 import { ChatComposer } from "./ChatComposer";
 
 const mocks = vi.hoisted(() => ({ groups: [] as ArtifactGroup[] }));
@@ -25,15 +26,19 @@ beforeEach(() => {
 		cloud: false,
 		rows: [{ path: "out/notes.md", name: "notes.md", kind: "markdown", updatedAt: new Date().toISOString(), sessionId: "s9", sessionTitle: "Docs", projectId: "p1", rawUrl: "http://127.0.0.1:1/raw/notes.md" }],
 	}];
+	// Dictation is available on the desktop; without this the unsupported notice is a second status region.
+	vi.spyOn(aoBridge.dictation, "availability").mockResolvedValue({ available: true });
 	vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("# hello", { headers: { "content-type": "text/markdown" } }));
 });
 
 afterEach(() => vi.restoreAllMocks());
 
 describe("ChatComposer artifact picker", () => {
-	it("keeps the plain attach button without the picker", () => {
+	it("keeps the plain attach menu without the picker", async () => {
 		render(<ChatComposer onSend={vi.fn()} onStageAttachments={vi.fn()} />, { wrapper: TooltipProvider });
-		expect(screen.getByRole("button", { name: "Attach a file" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Add attachment" }));
+		expect(await screen.findByRole("menuitem", { name: "Attach file" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: /Artifacts/ })).not.toBeInTheDocument();
 	});
 
 	it("attaches a picked artifact as a file with the message", async () => {
