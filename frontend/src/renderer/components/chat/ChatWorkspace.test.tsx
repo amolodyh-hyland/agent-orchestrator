@@ -3122,9 +3122,13 @@ describe("ChatWorkspace timeline", () => {
 		const reveal = vi.spyOn(row, "scrollIntoView");
 		vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 900, 600, 300));
 		vi.spyOn(screen.getByRole("log", { name: "Conversation" }), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 500));
-		vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { callback(0); return 0; });
-		fireEvent.click(screen.getByRole("button", { name: selected }));
-		expect(reveal).toHaveBeenCalled();
+		// Restored below: a synchronous rAF left behind makes the virtualizer's scroll
+		// reconciliation recurse in whichever test runs next.
+		const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { callback(0); return 0; });
+		try {
+			fireEvent.click(screen.getByRole("button", { name: selected }));
+			expect(reveal).toHaveBeenCalled();
+		} finally { raf.mockRestore(); }
 	});
 
 	it.each(["Win32", "Linux x86_64", "MacIntel"])("adds selected chat text with the platform shortcut on %s", (platform) => {
