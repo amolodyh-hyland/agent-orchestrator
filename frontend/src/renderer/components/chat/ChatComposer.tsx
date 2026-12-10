@@ -2172,6 +2172,12 @@ export const ChatComposer = memo(function ChatComposer({
 		[markMentionPick, markSlashPick, modelMenuUsable, onCompact, openModelMenu, skills, suggestionsFor],
 	);
 
+	// Older surfaces and their tests see exactly the arguments that carry something.
+	const sendTrimmed = (...args: Parameters<typeof onSend>) => {
+		let end = args.length;
+		while (end > 1 && args[end - 1] === undefined) end--;
+		return onSend(...(args.slice(0, end) as Parameters<typeof onSend>));
+	};
 	function submit(event?: FormEvent, forceSteer?: boolean, queueOnly?: boolean, input?: SendInput): Promise<void> {
 		event?.preventDefault();
 		if (nativeSession) return Promise.resolve();
@@ -2534,22 +2540,22 @@ export const ChatComposer = memo(function ChatComposer({
 				} else if (savingQueuedEdit) {
 					const retained = visibleRetainedAttachments.flatMap((item) => item.contentIndex === undefined ? [] : [item.contentIndex]);
 					// A queued message keeps the people its chips name.
-					await onSend(message, nativePayloads.length ? nativePayloads : undefined, undefined, retained, undefined, fileReferences.length ? fileReferences : undefined,
+					await sendTrimmed(message, nativePayloads.length ? nativePayloads : undefined, undefined, retained, undefined, fileReferences.length ? fileReferences : undefined,
 						skillSelection ?? (queuedSelectionCleared.current ? null : undefined), undefined, sendMentions);
 					// The parent leaves this editor only after proving durable cleanup.
 					return;
 				} else if (queueOnly && humanPriorityCapability.current) {
-     await onSend(message, sendPayloads(nativePayloads), undefined, undefined, undefined,
+     await sendTrimmed(message, sendPayloads(nativePayloads), undefined, undefined, undefined,
       fileReferences.length ? fileReferences : undefined, skillSelection, undefined, sendMentions, true);
     } else if (skillSelection) {
-					await onSend(message, nativePayloads.length ? nativePayloads : undefined, undefined, undefined, undefined, undefined, skillSelection, undefined, sendMentions);
+					await sendTrimmed(message, nativePayloads.length ? nativePayloads : undefined, undefined, undefined, undefined, undefined, skillSelection, undefined, sendMentions);
 				} else if (nativePayloads.length > 0 || heldPayloads.length > 0) {
-					if (sendMentions) await onSend(message, sendPayloads(nativePayloads), undefined, undefined, undefined, undefined, undefined, undefined, sendMentions);
-					else await onSend(message, sendPayloads(nativePayloads));
+					if (sendMentions) await sendTrimmed(message, sendPayloads(nativePayloads), undefined, undefined, undefined, undefined, undefined, undefined, sendMentions);
+					else await sendTrimmed(message, sendPayloads(nativePayloads));
 				} else if (sendMentions) {
-					await onSend(message, undefined, undefined, undefined, undefined, undefined, undefined, undefined, sendMentions);
+					await sendTrimmed(message, undefined, undefined, undefined, undefined, undefined, undefined, undefined, sendMentions);
 				} else {
-					await onSend(message);
+					await sendTrimmed(message);
 				}
 				submitAccepted.current = true;
 				confirmCanvasComments(sentCanvasIds);

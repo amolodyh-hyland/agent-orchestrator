@@ -168,11 +168,11 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	useRouterState: ({
 		select,
 	}: {
-		select: (state: { location: { search: unknown; pathname: string }; matches: { pathname: string }[] }) => unknown;
+		select: (state: { location: { search: unknown; pathname: string }; matches: { pathname: string; params: Record<string, string | undefined> }[] }) => unknown;
 	}) =>
 		select({
 			location: { search: shellMocks.state.routeSearch ?? {}, pathname: shellMocks.state.matchRouteTarget ?? "" },
-			matches: [{ pathname: shellMocks.state.matchRouteTarget ?? "" }],
+			matches: [{ pathname: shellMocks.state.matchRouteTarget ?? "", params: {} }],
 		}),
 }));
 

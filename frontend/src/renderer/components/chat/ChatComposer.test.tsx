@@ -174,7 +174,7 @@ describe("send key preference", () => {
   await typeInComposer(field, "handle my prompt");
   expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
   await userEvent.click(screen.getByRole("button", { name: "Queue message" }));
-  await waitFor(() => expect(onSend).toHaveBeenCalledWith("handle my prompt", undefined, undefined, undefined, undefined, undefined, undefined, undefined, true));
+  await waitFor(() => expect(onSend).toHaveBeenCalledWith("handle my prompt", undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, true));
  });
  it("sends a busy orchestrator prompt with default priority intent", async () => {
   const { onSend, field } = renderComposer({ willQueue: true, prioritizeHumanInput: true, supportsHumanPriority: true });
@@ -206,7 +206,7 @@ describe("send key preference", () => {
   await userEvent.click(screen.getByRole("button",{name:/^Retry/}));
   await waitFor(()=>expect(onSend).toHaveBeenCalledTimes(1));
   expect(onSend.mock.calls[0][0]).toBe("queued receipt");expect(onSend.mock.calls[0][2]).toBe("h2-receipt");
-  expect(onSend.mock.calls[0][8]).toBe(supported ? true : undefined);
+  expect(onSend.mock.calls[0][9]).toBe(supported ? true : undefined);
  });
 
 	it("inserts a newline on Enter in the Cmd/Ctrl+Enter mode", async () => {
@@ -1917,7 +1917,7 @@ describe("queued message edit", () => {
 		);
 		await waitFor(() => expect(screen.getByLabelText("Message the agent")).toHaveTextContent("hi"));
 		await userEvent.keyboard("{Enter}");
-			await waitFor(() => expect(onSend).toHaveBeenCalledWith("hi", undefined, undefined, [], undefined, undefined));
+			await waitFor(() => expect(onSend).toHaveBeenCalledWith("hi", undefined, undefined, []));
 	});
 });
 
@@ -2994,7 +2994,7 @@ describe("slash commands", () => {
 				/>,
 			);
 			fireEvent.submit(screen.getByLabelText("Message the agent").closest("form")!);
-			await waitFor(() => expect(onSend).toHaveBeenCalledWith("/model", undefined, undefined, [], undefined, undefined));
+			await waitFor(() => expect(onSend).toHaveBeenCalledWith("/model", undefined, undefined, []));
 			expect(opened).not.toHaveBeenCalled();
 		});
 
@@ -3009,7 +3009,7 @@ describe("slash commands", () => {
 			await userEvent.keyboard(`{${key}}`);
 			await new Promise((resolve) => setTimeout(resolve, 20));
 			expect(opened).not.toHaveBeenCalled();
-			if (key === "Enter") await waitFor(() => expect(onSend).toHaveBeenCalledWith("/model", undefined, undefined, [], undefined, undefined));
+			if (key === "Enter") await waitFor(() => expect(onSend).toHaveBeenCalledWith("/model", undefined, undefined, []));
 			else expect(composerWireText(field)).toBe("/model");
 		});
 
@@ -3379,9 +3379,9 @@ describe("attachments", () => {
 			expect(node).not.toBeNull();
 			return node as HTMLElement;
 		});
-		expect(chip).toHaveTextContent("a.png");
+		expect(chip).toHaveTextContent("Image 1");
 		expect(chip).toHaveAttribute("title", ".ao/attachments/attachment-a.png");
-		expect(field.textContent).toBe("compare a.png ");
+		expect(field.textContent).toBe("compare Image 1 ");
 
 		await userEvent.click(screen.getByLabelText("Remove a.png"));
 		await waitFor(() => expect(field.querySelector('[data-composer-token="image"]')).toBeNull());
@@ -4376,7 +4376,7 @@ it("saves /compact as literal queued text without running the command", async ()
 	const onCompact = vi.fn();
 	render(<ChatComposer onSend={onSend} onCompact={onCompact} editingQueuedTurnId="queued-command" draftSeed={{ id: "queued-command", text: "/compact" }} />);
 	await userEvent.click(screen.getByRole("button", { name: "Send message" }));
-	await waitFor(() => expect(onSend).toHaveBeenCalledWith("/compact", undefined, undefined, [], undefined, undefined));
+	await waitFor(() => expect(onSend).toHaveBeenCalledWith("/compact", undefined, undefined, []));
 	expect(onCompact).not.toHaveBeenCalled();
 });
 

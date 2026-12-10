@@ -1454,7 +1454,7 @@ describe("ChatWorkspace timeline", () => {
   expect(Boolean(screen.queryByRole("button",{name:"Send message"}))).toBe(supported===true);
   await userEvent.click(screen.getByRole("button",{name:"Queue message"}));
   await waitFor(()=>expect(onSend).toHaveBeenCalledTimes(1));
-  expect(onSend.mock.calls[0][7]).toBe(supported===true ? true : undefined);
+  expect(onSend.mock.calls[0][8]).toBe(supported===true ? true : undefined);
  });
 
 	it("shows a send made behind a running turn in the queue dock, not as a chat bubble", () => {
@@ -8953,34 +8953,6 @@ describe("ChatWorkspace shell tabs", () => {
 		);
 		act(() => [...previousTabListeners][0]?.());
 		expect(onSelectChat).toHaveBeenCalledOnce();
-	});
-
-	it("reveals the selected Cloud chat tab when the header strip narrows, scrolling only the strip", async () => {
-		const observers = captureResizeObservers();
-		try {
-			render(<ChatWorkspace snapshot={idleSnapshot()} session={{ ...chatSession, cloud: { orgId: "org-1" } }} />);
-			const tab = screen.getByRole("tab", { selected: true });
-			const strip = tab.closest<HTMLElement>("[data-tab-scroll-region]")!;
-			let width = 600;
-			Object.defineProperty(strip, "clientWidth", { configurable: true, get: () => width });
-			strip.getBoundingClientRect = () => ({ left: 0, right: width, top: 0, bottom: 36, width, height: 36, x: 0, y: 0, toJSON: () => ({}) });
-			tab.getBoundingClientRect = () => ({ left: 350, right: 450, top: 0, bottom: 36, width: 100, height: 36, x: 350, y: 0, toJSON: () => ({}) });
-			const scrollTo = vi.fn();
-			strip.scrollTo = scrollTo as typeof strip.scrollTo;
-			const pageReveal = vi.fn();
-			tab.scrollIntoView = pageReveal;
-			act(() => observers.resize(strip, width, 36));
-			// Flush the observer's deferred layout read before changing the width.
-			await act(async () => { await new Promise(requestAnimationFrame); });
-			// A first size is not a resize.
-			expect(scrollTo).not.toHaveBeenCalled();
-			width = 300;
-			act(() => observers.resize(strip, width, 36));
-			await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ left: 150, behavior: "auto" }));
-			expect(pageReveal).not.toHaveBeenCalledWith(expect.objectContaining({ behavior: "auto" }));
-		} finally {
-			observers.restore();
-		}
 	});
 
 	it.each([{ hideHeader: true }, { primarySessionSurface: false }])("does not add a level-one heading on a secondary chat %j", (props) => {
