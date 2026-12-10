@@ -584,7 +584,9 @@ describe("GlobalSettingsForm", () => {
 		const toggle = await screen.findByRole("switch", { name: "Experimental: software factory controls" });
 
 		await user.click(toggle);
-		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the software factory controls preference.");
+		// Other sections can show their own alerts (the Approvals list has no daemon here),
+		// so pick this one by its text and check it is announced as an alert.
+		expect(await screen.findByText("Could not save the software factory controls preference.")).toHaveAttribute("role", "alert");
 		expect(toggle).not.toBeChecked();
 	});
 
