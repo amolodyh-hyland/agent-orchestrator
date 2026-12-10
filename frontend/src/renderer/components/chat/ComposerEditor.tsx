@@ -79,6 +79,7 @@ import { AgentAvatar } from "../AgentAvatar";
 import { AppLink } from "../AppLink";
 import { InlineLinkFavicon, MARKDOWN_LINK_CLASS, useChatBrowserOpen } from "./ChatMarkdown";
 import { MentionChip } from "./MentionChip";
+import { useUiStore } from "../../stores/ui-store";
 import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink } from "./PullRequestLink";
 import { composerFileIcon } from "./composerFileIcon";
 import {
@@ -89,6 +90,7 @@ import {
 	mayContainComposerUrl,
 	precedesComposerUrlInvalidly,
 	splitComposerLinks,
+	type ComposerLinkSegment,
 } from "./composerLinks";
 import { findActiveTrigger, skillCommandName, type ComposerReference, type TriggerKind } from "./composerSuggest";
 import { listBackspace, listEnter, listIndent, type LinePrefixEdit } from "./composerLists";
@@ -239,6 +241,18 @@ function ComposerAttachmentChip({ path }: { path: string }) {
 	return <AttachmentPathChip path={path} composer folder={attachments.find((item) => item.path === path)?.folder} />;
 }
 
+
+/**
+ * Splits text into plain text and link segments. Pull request URLs always become
+ * link chips (their state chip is specialised). Any other URL becomes a link chip
+ * too unless the reader chose compact URL display, in which case it stays text so
+ * the compact address chip (title or host, same raw text on send and copy) draws it.
+ */
+function composerLinkSegments(text: string, codeRanges?: ReadonlyArray<readonly [number, number]>): ComposerLinkSegment[] {
+	const segments = splitComposerLinks(text, codeRanges);
+	if (useUiStore.getState().chatUrlDisplay !== "compact") return segments;
+	return segments.map((segment) => segment.href && !parsePullRequestLink(segment.href) ? { text: segment.text, start: segment.start, end: segment.end } : segment);
+}
 
 /**
  * A pasted or typed web link drawn the same way a sent user message draws it:
@@ -619,6 +633,11 @@ function $formatComposerPresentation(workspacePaths: readonly string[] = []): vo
 	if (source.length > 100_000) { $formatComposerMarkdown(); return; }
 	const code = composerCodeRegions(source);
 	const addresses = findChatAddresses(source, workspacePaths).filter((match) => !code.some((range) => match.start < range.end && match.end > range.start)).slice(0, 64);
+	// Web links become compact address chips only in compact URL display; otherwise
+	// (and for pull requests always) the link chip draws them. Chips that already
+	// exist are kept by range, so switching display never rewrites a draft.
+	const compactUrls = useUiStore.getState().chatUrlDisplay === "compact";
+	const createsChip = (match: (typeof addresses)[number]) => match.kind !== "url" || (compactUrls && !parsePullRequestLink(match.target));
 	const leaves = $composerLeaves();
 	for (const node of leaves) if ($isTextNode(node) && node.getStyle() === COMPOSER_ADDRESS_STYLE) node.setStyle("");
 	if (!addresses.length && !leaves.some((node) => node instanceof ComposerTokenNode && node.__kind.startsWith("address-"))) { $formatComposerMarkdown(); return; }
@@ -647,7 +666,7 @@ function $formatComposerPresentation(workspacePaths: readonly string[] = []): vo
 			if (!match) continue;
 			const active = $isRangeSelection(selection) && offsets?.some((value) => value !== undefined && value >= match.start && value <= match.end) && document.activeElement?.getAttribute("role") === "combobox";
 			if (active) part.setStyle(COMPOSER_ADDRESS_STYLE);
-			else part.replace(new ComposerTokenNode(match.kind === "url" ? "address-url" : "address-path", match.target, match.target, match.target));
+			else if (createsChip(match)) part.replace(new ComposerTokenNode(match.kind === "url" ? "address-url" : "address-path", match.target, match.target, match.target));
 		}
 	}
 	if ($isRangeSelection(selection) && offsets?.[0] !== undefined && offsets[1] !== undefined) {
@@ -1317,7 +1336,7 @@ function $replaceEditorText(text: string, attached: string[] = [], caret: "start
 					if (to <= partStart || from >= partEnd) continue;
 					partCodeRanges.push([Math.max(from - partStart, 0), Math.min(to - partStart, part.length)]);
 				}
-				for (const linkSegment of splitComposerLinks(part, partCodeRanges)) {
+				for (const linkSegment of composerLinkSegments(part, partCodeRanges)) {
 					paragraph.append(
 						linkSegment.href
 							? $createComposerTokenNode("link", linkSegment.href)
@@ -1695,7 +1714,7 @@ const EditorBridge = forwardRef<
 		const beforeInLine = $textBeforeInLine(node);
 		const codeRanges = $codeRangesForNode(node);
 
-		const segments = splitComposerLinks(text, codeRanges);
+		const segments = composerLinkSegments(text, codeRanges);
 		if (selectionInNode !== undefined && selectionInNode[0] !== selectionInNode[1]) {
 			const hasEligibleUrl = segments.some(
 				(segment) =>
@@ -1770,7 +1789,7 @@ const EditorBridge = forwardRef<
 		const normalized = raw.replace(/\r\n?/g, "\n");
 		let hasLink = false;
 		const nodes: LexicalNode[] = [];
-		for (const segment of splitComposerLinks(normalized)) {
+		for (const segment of composerLinkSegments(normalized)) {
 			const invalidLead = segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine);
 			if (segment.href && !invalidLead) {
 				nodes.push($createComposerTokenNode("link", segment.href));
@@ -1889,7 +1908,7 @@ const EditorBridge = forwardRef<
 					const inThisNode = $selectionRangeInTextNode(selection, node);
 					if (inThisNode !== undefined && inThisNode[0] !== inThisNode[1]) continue;
 					const caretInThisNode = inThisNode?.[0];
-					const hasDetachedUrl = splitComposerLinks(text, codeRanges).some(
+					const hasDetachedUrl = composerLinkSegments(text, codeRanges).some(
 						(segment) =>
 							segment.href &&
 							!(segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine)) &&
