@@ -15,12 +15,13 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"sync"
 	"sync/atomic"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // frame is the union of every shape that crosses the wire.
@@ -317,7 +318,7 @@ func (c *conn) write(v any) error {
 func (c *conn) writeWithAdmission(ctx context.Context, v any, acquire func(context.Context) (func(), error)) error {
 	b, err := json.Marshal(v)
 	if err != nil {
-		return fmt.Errorf("encode frame: %w", err)
+		return errors.Errorf("encode frame: %w", err)
 	}
 	b = append(b, '\n')
 
@@ -334,7 +335,7 @@ func (c *conn) writeWithAdmission(ctx context.Context, v any, acquire func(conte
 		defer release()
 	}
 	if _, err := c.w.Write(b); err != nil {
-		return fmt.Errorf("write frame: %w", err)
+		return errors.Errorf("write frame: %w", err)
 	}
 	return nil
 }
@@ -352,7 +353,7 @@ func (c *conn) requestWithAdmission(ctx context.Context, method string, params, 
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return fmt.Errorf("%s: %w", method, ErrConnClosed)
+		return errors.Errorf("%s: %w", method, ErrConnClosed)
 	}
 	c.pending[id] = ch
 	c.mu.Unlock()
@@ -365,7 +366,7 @@ func (c *conn) requestWithAdmission(ctx context.Context, method string, params, 
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
-		return fmt.Errorf("%s: %w", method, err)
+		return errors.Errorf("%s: %w", method, err)
 	}
 
 	select {
@@ -373,18 +374,18 @@ func (c *conn) requestWithAdmission(ctx context.Context, method string, params, 
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
-		return fmt.Errorf("%s: %w", method, ctx.Err())
+		return errors.Errorf("%s: %w", method, ctx.Err())
 
 	case f, ok := <-ch:
 		if !ok {
-			return fmt.Errorf("%s: %w", method, ErrConnClosed)
+			return errors.Errorf("%s: %w", method, ErrConnClosed)
 		}
 		if f.Error != nil {
-			return fmt.Errorf("%s: %w", method, f.Error)
+			return errors.Errorf("%s: %w", method, f.Error)
 		}
 		if out != nil && len(f.Result) > 0 {
 			if err := json.Unmarshal(f.Result, out); err != nil {
-				return fmt.Errorf("%s: decode result: %w", method, err)
+				return errors.Errorf("%s: decode result: %w", method, err)
 			}
 		}
 		return nil

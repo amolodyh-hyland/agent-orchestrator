@@ -1,9 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DictationAvailability, DictationBridge, DictationError } from "../../shared/dictation";
+import type { DictationAvailability, DictationErrorCode } from "../../shared/dictation";
+import { createDictationController, type DictationController, type DictationPhase } from "../../shared/dictation-controller";
+import type { DictationTransport } from "../../shared/dictation-ipc";
 import { aoBridge } from "../lib/bridge";
 
-type Phase = "idle" | "starting" | "recording" | "stopping" | "finishing";
+/** What the composer shows: the controller's "listening" is "recording" here. */
+type Phase = "idle" | "starting" | "recording" | "finishing";
 
+const PHASES: Record<DictationPhase, Phase> = { idle: "idle", starting: "starting", listening: "recording", finishing: "finishing" };
+
+/** The composer whose dictation is running; starting another in this window ends it first. */
+let owner: { end(keep: boolean): void } | null = null;
+
+/**
+ * Dictation for one composer, on the shared controller and transport (the same
+ * ones the browser annotation composer uses). The composer sees streaming text
+ * (`onPartialTranscript`), the final wording (`onTranscript`), and the end of
+ * the run (`onTranscriptEnd`, true when the words are kept).
+ */
 export function useDictation({ disabled, scope, locale, onTranscript, onPartialTranscript, onTranscriptEnd, bridge = aoBridge.dictation }: {
 	disabled: boolean;
 	scope: string | undefined;
@@ -11,15 +25,12 @@ export function useDictation({ disabled, scope, locale, onTranscript, onPartialT
 	onTranscript: (text: string) => void;
 	onPartialTranscript?: (text: string) => void;
 	onTranscriptEnd?: (keep: boolean) => void;
-	bridge?: DictationBridge;
+	bridge?: DictationTransport;
 }) {
 	const [availability, setAvailability] = useState<DictationAvailability>({ available: false, error: "unavailable" });
 	const [availabilityChecked, setAvailabilityChecked] = useState(false);
 	const [phase, setPhase] = useState<Phase>("idle");
-	const [error, setError] = useState<DictationError>();
-	const current = useRef<{ id: string; phase: Phase; scope: string | undefined; locale: string } | undefined>(undefined);
-	const context = useRef({ scope, locale });
-	context.current = { scope, locale };
+	const [error, setError] = useState<DictationErrorCode>();
 	const insert = useRef(onTranscript);
 	insert.current = onTranscript;
 	const partial = useRef(onPartialTranscript);
@@ -28,23 +39,46 @@ export function useDictation({ disabled, scope, locale, onTranscript, onPartialT
 	finish.current = onTranscriptEnd;
 	const blocked = useRef(disabled);
 	blocked.current = disabled;
-	const end = useCallback((keep: boolean) => {
-		const recording = current.current;
-		current.current = undefined;
-		setPhase("idle");
-		if (recording) finish.current?.(keep);
-		if (recording) void bridge?.cancel(recording.id).catch(() => undefined);
-	}, [bridge]);
-	const cancel = useCallback(() => end(false), [end]);
-	const detach = useCallback(() => end(true), [end]);
+	const lastText = useRef("");
+	const controller = useRef<DictationController | undefined>(undefined);
+	const self = useRef<{ end(keep: boolean): void }>({ end: (keep) => controller.current?.end(keep) });
 
+	const ensure = useCallback((): DictationController | undefined => {
+		if (!bridge) return undefined;
+		controller.current ??= createDictationController(bridge, {
+			onPhase: (next) => setPhase(PHASES[next]),
+			onText: (text) => {
+				lastText.current = text;
+				if (!blocked.current) partial.current?.(text);
+			},
+			onEnd: (keep, outcome) => {
+				const text = lastText.current;
+				lastText.current = "";
+				if (owner === self.current) owner = null;
+				if (outcome === "result") {
+					const kept = !blocked.current;
+					if (kept && text) insert.current(text);
+					finish.current?.(kept);
+				} else finish.current?.(keep);
+			},
+			onError: (_message, code) => setError(code ?? "failed"),
+			// A failed run removes its words, as a cancelled one does.
+			keepOnError: false,
+		});
+		return controller.current;
+	}, [bridge]);
+
+	const cancel = useCallback(() => controller.current?.halt(false), []);
+	const detach = useCallback(() => controller.current?.halt(true), []);
+
+	// A new bridge, language or scope ends a run in progress: its words no longer belong here.
 	useEffect(() => {
 		let disposed = false;
 		setAvailability({ available: false, error: "unavailable" });
 		setAvailabilityChecked(false);
 		setError(undefined);
 		const refresh = (event?: Event) => {
-			if (current.current || event?.target instanceof Node) return;
+			if ((controller.current && controller.current.phase !== "idle") || event?.target instanceof Node) return;
 			void (bridge?.availability(locale) ?? Promise.resolve({ available: false, error: "unsupported" } as const))
 				.then((result) => {
 					if (disposed) return;
@@ -66,68 +100,36 @@ export function useDictation({ disabled, scope, locale, onTranscript, onPartialT
 	useEffect(() => {
 		const hidden = () => { if (document.hidden) cancel(); };
 		document.addEventListener("visibilitychange", hidden);
-		const unsubscribe = bridge?.onEvent((event) => {
-			if (current.current?.id !== event.id) return;
-			if (current.current.scope !== context.current.scope || current.current.locale !== context.current.locale) { cancel(); return; }
-			if (event.type === "recording") {
-				if (current.current.phase === "starting") {
-					current.current.phase = "recording";
-					setPhase("recording");
-				}
-				return;
-			}
-			if (event.type === "capture-stopped") {
-				current.current.phase = "finishing";
-				setPhase("finishing");
-				return;
-			}
-			if (event.type === "levels") return;
-			if (event.type === "text") {
-				if (!blocked.current) partial.current?.(event.text);
-				return;
-			}
-			current.current = undefined;
-			setPhase("idle");
-			if (event.type === "error") setError(event.error);
-			if (event.type === "result" && !blocked.current && event.text) insert.current(event.text);
-			finish.current?.(event.type === "result" && !blocked.current);
-		});
-		return () => { document.removeEventListener("visibilitychange", hidden); unsubscribe?.(); cancel(); };
-	}, [bridge, cancel]);
+		return () => { document.removeEventListener("visibilitychange", hidden); cancel(); };
+	}, [cancel]);
 
 	const start = useCallback(async () => {
-		if (blocked.current || current.current || !availability.available || !bridge) return;
-		const id = crypto.randomUUID();
-		current.current = { id, phase: "starting", scope, locale };
-		setPhase("starting");
+		const running = controller.current;
+		if (blocked.current || (running && running.phase !== "idle") || !availability.available) return;
+		const next = ensure();
+		if (!next) return;
+		owner?.end(true);
+		owner = self.current;
+		lastText.current = "";
 		setError(undefined);
-		try {
-			const result = await bridge.start(id, locale);
-			if (current.current?.id !== id) return;
-			if (result.error) {
-				current.current = undefined;
-				setPhase("idle");
-				setError(result.error);
-			}
-		} catch {
-			if (current.current?.id !== id) return;
-			cancel();
-			setError("failed");
-		}
-	}, [availability, bridge, cancel, locale, scope]);
+		next.start(locale);
+	}, [availability, ensure, locale]);
 
 	const stop = useCallback(async () => {
-		const recording = current.current;
-		if (!recording || recording.phase !== "recording") return;
-		recording.phase = "stopping";
-		setPhase("stopping");
-		try { await bridge?.stop(recording.id); }
-		catch {
-			if (current.current !== recording) return;
-			cancel();
-			setError("failed");
-		}
-	}, [bridge, cancel]);
+		if (controller.current?.phase === "listening") controller.current.stop();
+	}, []);
 
-	return { availability, availabilityChecked, phase, active: phase !== "idle", error, start, stop, cancel, detach, requestId: current.current?.id, isActive: () => current.current !== undefined };
+	return {
+		availability,
+		availabilityChecked,
+		phase,
+		active: phase !== "idle",
+		error,
+		start,
+		stop,
+		cancel,
+		detach,
+		requestId: undefined as string | undefined,
+		isActive: () => controller.current !== undefined && controller.current.phase !== "idle",
+	};
 }

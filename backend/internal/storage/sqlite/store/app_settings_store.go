@@ -3,10 +3,10 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -36,6 +36,11 @@ type AppSettings struct {
 	CommitAttribution bool
 	// SkillSharing gives every agent the user's skills it does not load itself.
 	SkillSharing bool
+	// Canvas is the design canvas (Developer mode): new chat sessions get the
+	// canvas tools.
+	Canvas bool
+	// BotsExperience shows the bot UI in the app. Off by default.
+	BotsExperience bool
 	// SessionRetentionDays is how long an archived session is kept before the
 	// daemon deletes it; 0 keeps it.
 	SessionRetentionDays int
@@ -47,7 +52,7 @@ type AppSettings struct {
 func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 	row, err := s.qr.GetAppSettings(ctx)
 	if err != nil {
-		return AppSettings{}, fmt.Errorf("read app settings: %w", err)
+		return AppSettings{}, errors.Errorf("read app settings: %w", err)
 	}
 	defaults := make(map[string]domain.HarnessDefault)
 	var sources []string
@@ -55,7 +60,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		return AppSettings{}, fmt.Errorf("read agent asset sources: %w", err)
 	}
 	if err := json.Unmarshal([]byte(row.HarnessDefaults), &defaults); err != nil {
-		return AppSettings{}, fmt.Errorf("read harness defaults: %w", err)
+		return AppSettings{}, errors.Errorf("read harness defaults: %w", err)
 	}
 	return AppSettings{
 		AgentAssetSources: sources,
@@ -67,6 +72,8 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		ComputerUse:          row.ComputerUse,
 		CommitAttribution:    row.CommitAttribution,
 		SkillSharing:         row.SkillSharing,
+		Canvas:               row.Canvas,
+		BotsExperience:       row.BotsExperience,
 		SessionRetentionDays: int(row.SessionRetentionDays),
 		AccountHandoff:       row.AccountHandoff,
 		UpdatedAt:            row.UpdatedAt,
@@ -93,7 +100,7 @@ func (s *Store) SetAgentAssetSources(ctx context.Context, sources []string, now 
 // SetDefaultSessionMode persists the default interface for new sessions.
 func (s *Store) SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode, now time.Time) error {
 	if !mode.Valid() {
-		return fmt.Errorf("invalid session mode %q", mode)
+		return errors.Errorf("invalid session mode %q", mode)
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -101,7 +108,7 @@ func (s *Store) SetDefaultSessionMode(ctx context.Context, mode domain.SessionMo
 		DefaultSessionMode: mode,
 		UpdatedAt:          now,
 	}); err != nil {
-		return fmt.Errorf("set session mode: %w", err)
+		return errors.Errorf("set session mode: %w", err)
 	}
 	return nil
 }
@@ -114,7 +121,7 @@ func (s *Store) SetVersionRefresh(ctx context.Context, enabled bool, now time.Ti
 		VersionRefresh: enabled,
 		UpdatedAt:      now,
 	}); err != nil {
-		return fmt.Errorf("set version refresh: %w", err)
+		return errors.Errorf("set version refresh: %w", err)
 	}
 	return nil
 }
@@ -127,7 +134,7 @@ func (s *Store) SetComputerUse(ctx context.Context, enabled bool, now time.Time)
 		ComputerUse: enabled,
 		UpdatedAt:   now,
 	}); err != nil {
-		return fmt.Errorf("set computer use: %w", err)
+		return errors.Errorf("set computer use: %w", err)
 	}
 	return nil
 }
@@ -140,7 +147,7 @@ func (s *Store) SetCommitAttribution(ctx context.Context, enabled bool, now time
 		CommitAttribution: enabled,
 		UpdatedAt:         now,
 	}); err != nil {
-		return fmt.Errorf("set commit attribution: %w", err)
+		return errors.Errorf("set commit attribution: %w", err)
 	}
 	return nil
 }
@@ -153,7 +160,30 @@ func (s *Store) SetSkillSharing(ctx context.Context, enabled bool, now time.Time
 		SkillSharing: enabled,
 		UpdatedAt:    now,
 	}); err != nil {
-		return fmt.Errorf("set skill sharing: %w", err)
+		return errors.Errorf("set skill sharing: %w", err)
+	}
+	return nil
+}
+
+// SetCanvas persists whether new chat sessions get the design canvas.
+func (s *Store) SetCanvas(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetCanvas(ctx, gen.SetCanvasParams{Canvas: enabled, UpdatedAt: now}); err != nil {
+		return errors.Errorf("set canvas: %w", err)
+	}
+	return nil
+}
+
+// SetBotsExperience persists whether the app shows the bot UI.
+func (s *Store) SetBotsExperience(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetBotsExperience(ctx, gen.SetBotsExperienceParams{
+		BotsExperience: enabled,
+		UpdatedAt:      now,
+	}); err != nil {
+		return errors.Errorf("set bots experience: %w", err)
 	}
 	return nil
 }
@@ -166,7 +196,7 @@ func (s *Store) SetSessionRetentionDays(ctx context.Context, days int, now time.
 		SessionRetentionDays: int64(days),
 		UpdatedAt:            now,
 	}); err != nil {
-		return fmt.Errorf("set session retention: %w", err)
+		return errors.Errorf("set session retention: %w", err)
 	}
 	return nil
 }
@@ -179,7 +209,7 @@ func (s *Store) SetAccountHandoff(ctx context.Context, enabled bool, now time.Ti
 		AccountHandoff: enabled,
 		UpdatedAt:      now,
 	}); err != nil {
-		return fmt.Errorf("set account handoff: %w", err)
+		return errors.Errorf("set account handoff: %w", err)
 	}
 	return nil
 }

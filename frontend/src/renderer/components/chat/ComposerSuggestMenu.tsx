@@ -13,10 +13,11 @@
  */
 
 import { useEffect, useRef } from "react";
-import { CornerDownLeft, Loader2 } from "@/components/app-icons";
+import { CornerDownLeft, GitPullRequest, Loader2 } from "@/components/app-icons";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
+import { AgentAvatar } from "../AgentAvatar";
 import { PersonAvatar, TeamTile } from "../teams/TeamVisuals";
 import { Pressable } from "../ui/pressable";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
@@ -92,7 +93,15 @@ export function ComposerSuggestMenu({
 							? <PersonAvatar name={item.mention.name} size="xs" />
 							: <TeamTile name={item.mention.name} size="xs" />}
 					</span>
-				) : kind === "file" ? <WorkspaceEntryIcon kind="file" name={item.label} /> : null}
+				) : item.reference ? (
+					item.reference.kind === "session"
+						? <AgentAvatar className="size-icon-sm! shrink-0" decorative provider={item.reference.provider} />
+						: <GitPullRequest aria-hidden="true" className="size-icon-sm shrink-0" />
+				) : kind === "file" ? (
+					item.value.endsWith("/")
+						? <WorkspaceEntryIcon kind="dir" name={item.label.slice(0, -1)} />
+						: <WorkspaceEntryIcon kind="file" name={item.label} />
+				) : null}
 				{/* Name first, then its description or folder on the same line,
 				    so a row stays one line tall. In the `/` menu the name is
 				    what the eye scans for, so it reads bright and its
@@ -119,16 +128,16 @@ export function ComposerSuggestMenu({
 						</span>
 					) : null}
 				</span>
-				{item.skill?.trustState ? <span className="shrink-0 text-micro text-muted-foreground">{t(item.skill.trustState === "approved" ? "library.approved" : item.skill.trustState === "native_unverified" ? "library.nativeUnverified" : item.skill.trustState === "revoked" ? "library.revoked" : "library.unapproved")}</span> : null}
-				{item.disabled ? <span className="shrink-0 text-micro text-muted-foreground">{t("library.unavailable", { reason: item.skill?.reasonCode || item.skill?.status })}</span> : null}
-				{item.skill?.entryId && item.token ? <span className="shrink-0 text-micro text-muted-foreground">{item.token}</span> : null}
-				{badge ? <span className="shrink-0 text-micro text-muted-foreground">{badge}</span> : null}
+				{item.skill?.trustState ? <span className="shrink-0 text-caption text-muted-foreground">{t(item.skill.trustState === "approved" ? "library.approved" : item.skill.trustState === "native_unverified" ? "library.nativeUnverified" : item.skill.trustState === "revoked" ? "library.revoked" : "library.unapproved")}</span> : null}
+				{item.disabled ? <span className="shrink-0 text-caption text-muted-foreground">{t("library.unavailable", { reason: item.skill?.reasonCode || item.skill?.status })}</span> : null}
+				{item.skill?.entryId && item.token ? <span className="shrink-0 text-caption text-muted-foreground">{item.token}</span> : null}
+				{badge ? <span className="shrink-0 text-caption text-muted-foreground">{badge}</span> : null}
 				{active && !item.disabled ? (
 					<span
 						aria-label="Press Tab or Enter to insert"
 						className="flex shrink-0 items-center text-muted-foreground"
 					>
-						<CornerDownLeft aria-hidden="true" className="size-3" />
+						<CornerDownLeft aria-hidden="true" className="size-icon-xs" />
 					</span>
 				) : null}
 			</Pressable>
@@ -188,7 +197,7 @@ export function ComposerSuggestMenu({
 						items.length > 0 && "mt-1 border-t border-border",
 					)}
 				>
-					<Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin" />
+					<Loader2 aria-hidden="true" className="size-icon-xs shrink-0 animate-spin" />
 					{loadingNote}
 				</p>
 			) : null}
@@ -197,7 +206,7 @@ export function ComposerSuggestMenu({
 				// Said out loud rather than letting a capped list read as the whole
 				// worktree: a file that is missing because of the cap looks identical to
 				// one that does not exist.
-				<p className="mt-1 border-t border-border px-2 pt-1.5 pb-0.5 text-micro text-muted-foreground">
+				<p className="mt-1 border-t border-border px-2 pt-1.5 pb-0.5 text-caption text-muted-foreground">
 					Showing part of a large worktree — type more to narrow it.
 				</p>
 			) : null}

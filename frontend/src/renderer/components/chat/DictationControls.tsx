@@ -56,7 +56,7 @@ export const DictationControls = forwardRef<DictationControlHandle, {
 		return () => { observer.disconnect(); window.removeEventListener("resize", check); };
 	}, [dictation.active, dictation.cancel]);
 	const { phase, availability, active } = dictation;
-	const label = t(phase === "recording" ? "chat.dictation.stop" : phase === "starting" ? "chat.dictation.starting" : (phase === "stopping" || phase === "finishing") ? "chat.dictation.stopping" : "chat.dictation.start");
+	const label = t(phase === "recording" ? "chat.dictation.stop" : phase === "starting" ? "chat.dictation.starting" : phase === "finishing" ? "chat.dictation.stopping" : "chat.dictation.start");
 	const unavailable = dictation.availabilityChecked && !availability.available ? t(`chat.dictation.error.${availability.error}`) : undefined;
 	const recovery = dictation.error ?? (dictation.availabilityChecked && !availability.available ? availability.error : undefined);
 	return <>
@@ -67,12 +67,12 @@ export const DictationControls = forwardRef<DictationControlHandle, {
 					<Button type="button" variant="ghost" size="icon-sm"
 						data-shortcut-target="dictate"
 						aria-label={label} aria-pressed={active}
-						disabled={disabled || !availability.available || phase === "starting" || phase === "stopping" || phase === "finishing"}
+						disabled={disabled || !availability.available || phase === "starting" || phase === "finishing"}
 						onMouseDown={(event) => event.preventDefault()}
 						onClick={() => { if (controlsVisible(control.current)) void (phase === "recording" ? dictation.stop() : dictation.start()); }}
 						className={cn("size-7 shrink-0 rounded-full p-0 text-muted-foreground hover:bg-interactive-active! hover:text-foreground", active && "text-destructive")}
 					>
-						{phase === "starting" || phase === "stopping" || phase === "finishing" ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : phase === "recording" ? <DictationMeter listening requestId={dictation.requestId} /> : <Mic aria-hidden="true" className="size-3.5" />}
+						{phase === "starting" || phase === "finishing" ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : phase === "recording" ? <DictationMeter listening /> : <Mic aria-hidden="true" className="size-3.5" />}
 					</Button>
 				</span>
 			</TooltipTrigger>
@@ -86,6 +86,6 @@ export const DictationControls = forwardRef<DictationControlHandle, {
 			</TooltipTrigger>
 			<TooltipContent side="bottom">{t("chat.dictation.cancel")}</TooltipContent>
 		</Tooltip> : null}
-		{active ? <span role="status" className="truncate text-xs text-muted-foreground">{t(phase === "recording" || phase === "stopping" ? "chat.dictation.recording" : phase === "starting" ? "chat.dictation.starting" : "chat.dictation.stopping")}</span> : null}
+		{active ? <span role="status" className="truncate text-xs text-muted-foreground">{t(phase === "recording" ? "chat.dictation.recording" : phase === "starting" ? "chat.dictation.starting" : "chat.dictation.stopping")}</span> : null}
 	</>;
 });

@@ -1,11 +1,12 @@
 package domain
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const reportDeliveryPrefix = `<ao-report-delivery id="`
@@ -143,6 +144,18 @@ type ReportRecord struct {
 	DeliveryBatchID    string
 	DeliveryStatus     string
 	ResolutionNote     string
+	TargetSessionID    SessionID
+}
+
+// ReportLane is the queue a report waits in.
+type ReportLane struct {
+	ProjectID ProjectID
+	Target    SessionID
+}
+
+// Lane returns the report's queue.
+func (r ReportRecord) Lane() ReportLane {
+	return ReportLane{ProjectID: r.ProjectID, Target: r.TargetSessionID}
 }
 
 // ErrInvalidReport reports an invalid report or delivery transition input.

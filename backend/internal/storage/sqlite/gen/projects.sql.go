@@ -106,42 +106,43 @@ func (q *Queries) GetProject(ctx context.Context, id domain.ProjectID) (Project,
 	return i, err
 }
 
-const insertProjectIfAbsent = `-- name: InsertProjectIfAbsent :execrows
-INSERT INTO projects (id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, metadata_revision, instructions_json)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (id) DO NOTHING
+const listArchivedProjects = `-- name: ListArchivedProjects :many
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind
+FROM projects WHERE archived_at IS NOT NULL ORDER BY id
 `
 
-type InsertProjectIfAbsentParams struct {
-	ID               domain.ProjectID
-	Path             string
-	RepoOriginURL    string
-	DisplayName      string
-	RegisteredAt     time.Time
-	ArchivedAt       sql.NullTime
-	Config           sql.NullString
-	Kind             string
-	MetadataRevision int64
-	InstructionsJson string
-}
-
-func (q *Queries) InsertProjectIfAbsent(ctx context.Context, arg InsertProjectIfAbsentParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, insertProjectIfAbsent,
-		arg.ID,
-		arg.Path,
-		arg.RepoOriginURL,
-		arg.DisplayName,
-		arg.RegisteredAt,
-		arg.ArchivedAt,
-		arg.Config,
-		arg.Kind,
-		arg.MetadataRevision,
-		arg.InstructionsJson,
-	)
+// Archived projects keep their session prefix: their old branches and
+// worktrees were named after it, so a new project must not reuse it.
+func (q *Queries) ListArchivedProjects(ctx context.Context) ([]Project, error) {
+	rows, err := q.db.QueryContext(ctx, listArchivedProjects)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected()
+	defer rows.Close()
+	items := []Project{}
+	for rows.Next() {
+		var i Project
+		if err := rows.Scan(
+			&i.ID,
+			&i.Path,
+			&i.RepoOriginURL,
+			&i.DisplayName,
+			&i.RegisteredAt,
+			&i.ArchivedAt,
+			&i.Config,
+			&i.Kind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listProjects = `-- name: ListProjects :many

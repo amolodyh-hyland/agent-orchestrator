@@ -3,11 +3,12 @@ package notification
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"log/slog"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -141,7 +142,7 @@ func (m *Manager) MarkRead(ctx context.Context, id string) (Notification, bool, 
 	if !ok {
 		return Notification{}, false, apierr.NotFound("NOTIFICATION_NOT_FOUND", "Unknown unread notification")
 	}
-	m.publishRead(ctx)
+	m.publishReadChanged(ctx)
 	return notificationFromRecord(row), true, nil
 }
 
@@ -152,23 +153,24 @@ func (m *Manager) MarkAllRead(ctx context.Context, ids []string) (int64, error) 
 	}
 	m.barrier.Lock()
 	defer m.barrier.Unlock()
-	var count int64
+	var updated int64
 	var err error
 	if len(ids) == 0 {
-		count, err = m.store.MarkAllNotificationsRead(ctx)
+		updated, err = m.store.MarkAllNotificationsRead(ctx)
 	} else {
-		count, err = m.store.MarkNotificationsRead(ctx, ids)
+		updated, err = m.store.MarkNotificationsRead(ctx, ids)
 	}
-	if err == nil && count > 0 {
-		m.publishRead(ctx)
+	// Selected-ID writes can commit a prefix before returning an error.
+	if updated > 0 {
+		m.publishReadChanged(ctx)
 	}
-	return count, err
+	return updated, err
 }
 
-func (m *Manager) publishRead(ctx context.Context) {
+func (m *Manager) publishReadChanged(ctx context.Context) {
 	if m.publisher != nil {
 		if err := m.publisher.Publish(ctx, domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
-			m.logger.Warn("publish notification read", "error", err)
+			m.logger.WarnContext(ctx, "notification read event publish failed", "error", err)
 		}
 	}
 }
@@ -296,7 +298,7 @@ func (m *Manager) ClearThrough(ctx context.Context, boundary domain.Notification
 	defer m.barrier.Unlock()
 	count, err := m.store.ClearNotificationsThrough(ctx, boundary)
 	if err == nil && count > 0 {
-		m.publishRead(ctx)
+		m.publishReadChanged(ctx)
 	}
 	return count, err
 }

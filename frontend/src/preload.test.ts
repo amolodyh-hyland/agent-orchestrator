@@ -35,6 +35,7 @@ vi.mock("electron", () => ({
 	ipcRenderer: {
 		invoke: (...args: unknown[]) => Promise.resolve(electronMocks.invoke(...args)),
 		off: electronMocks.off,
+		removeListener: electronMocks.off,
 		on: electronMocks.on,
 		send: electronMocks.send,
 	},
@@ -51,11 +52,11 @@ const sessionDeepLinkBufferListener = electronMocks.listeners.get(OPEN_SESSION_D
 const openSettingsBufferListener = electronMocks.listeners.get(OPEN_SETTINGS_SHORTCUT_CHANNEL);
 const telemetryPolicyBroadcastListener = electronMocks.listeners.get("telemetry:policyChanged");
 const rendererQueuePurgeRequestListener = electronMocks.listeners.get("telemetry:clearRendererQueues");
+const initialExposedBridge = electronMocks.exposeInMainWorld.mock.calls.find(([key]) => key === "ao")?.[1] as AoBridge | undefined;
 
 function exposedBridge(): AoBridge {
-	const call = electronMocks.exposeInMainWorld.mock.calls.find(([key]) => key === "ao");
-	if (!call) throw new Error("preload bridge was not exposed");
-	return call[1] as AoBridge;
+	if (!initialExposedBridge) throw new Error("preload bridge was not exposed");
+	return initialExposedBridge;
 }
 
 beforeEach(() => {
@@ -450,6 +451,15 @@ describe("preload uiSettings bridge", () => {
 	});
 });
 
+describe("preload system load bridge", () => {
+	it("reads this computer's load over IPC", async () => {
+		const reading = { memory: { usedPct: 86, source: "pressure" }, onBattery: true, readAt: 1 };
+		electronMocks.invoke.mockResolvedValueOnce(reading);
+		await expect(exposedBridge().systemLoad.read()).resolves.toEqual(reading);
+		expect(electronMocks.invoke).toHaveBeenNthCalledWith(1, "systemLoad:read");
+	});
+});
+
 describe("preload browser profile bridge", () => {
 	it("sends revisioned bounds and forwards applied acknowledgements", () => {
 		const bridge = exposedBridge();
@@ -686,25 +696,28 @@ describe("project context link bridge", () => {
 	});
 });
 
-it("bridges dictation commands and scopes event listener disposal", async () => {
-	const { DICTATION_CHANNEL, DICTATION_EVENT_CHANNEL } = await import("./shared/dictation");
+it("bridges dictation over the shared transport and scopes event listener disposal", async () => {
 	const bridge = exposedBridge().dictation;
 	electronMocks.invoke.mockResolvedValue({ available: true });
 	await bridge.availability("fr");
-	expect(electronMocks.invoke).toHaveBeenLastCalledWith(DICTATION_CHANNEL, "availability", undefined, "fr");
-	await bridge.start("recording-id", "fr");
-	expect(electronMocks.invoke).toHaveBeenLastCalledWith(DICTATION_CHANNEL, "start", "recording-id", "fr");
-	await bridge.stop("recording-id");
-	expect(electronMocks.invoke).toHaveBeenLastCalledWith(DICTATION_CHANNEL, "stop", "recording-id");
-	await bridge.cancel("recording-id");
-	expect(electronMocks.invoke).toHaveBeenLastCalledWith(DICTATION_CHANNEL, "cancel", "recording-id");
+	expect(electronMocks.invoke).toHaveBeenLastCalledWith("dictation:availability", "fr");
+	electronMocks.invoke.mockResolvedValue(true);
+	await expect(bridge.start(7, "fr")).resolves.toBe(true);
+	expect(electronMocks.invoke).toHaveBeenLastCalledWith("dictation:start", 7, "fr");
+	electronMocks.invoke.mockResolvedValue(false);
+	await expect(bridge.start(8)).resolves.toBe(false);
+	expect(electronMocks.invoke).toHaveBeenLastCalledWith("dictation:start", 8, undefined);
+	await bridge.stop();
+	expect(electronMocks.invoke).toHaveBeenLastCalledWith("dictation:stop");
+	await bridge.cancel();
+	expect(electronMocks.invoke).toHaveBeenLastCalledWith("dictation:cancel");
 	const listener = vi.fn();
 	const dispose = bridge.onEvent(listener);
-	const eventHandler = electronMocks.listeners.get(DICTATION_EVENT_CHANNEL)!;
-	eventHandler({}, { id: "recording-id", type: "result", text: "draft" });
-	expect(listener).toHaveBeenCalledExactlyOnceWith({ id: "recording-id", type: "result", text: "draft" });
+	const eventHandler = electronMocks.listeners.get("dictation:event")!;
+	eventHandler({}, { run: 7, type: "end", text: "draft" });
+	expect(listener).toHaveBeenCalledExactlyOnceWith({ run: 7, type: "end", text: "draft" });
 	dispose();
-	expect(electronMocks.off).toHaveBeenCalledWith(DICTATION_EVENT_CHANNEL, eventHandler);
+	expect(electronMocks.off).toHaveBeenCalledWith("dictation:event", eventHandler);
 });
 
 it("forwards attachment reveal and absolute-path resolution over IPC", async () => {

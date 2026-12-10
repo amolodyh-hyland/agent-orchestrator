@@ -21,7 +21,7 @@ const functions = new Set([
 	"acceptUpdateShutdown",
 	"startDaemon", "startDaemonInner", "killDaemon", "readRunFileState", "cancelDaemonAutoRestart",
 	"scheduleDaemonAutoRestart", "daemonAutoRestartMarkerMatches", "stopDaemon", "reportDaemonRestartFailure", "startDaemonForRestart", "restartDaemon",
-	"refreshDaemonStatus", "handleBrowserRuntimeRejection",
+	"refreshDaemonStatus", "handleBrowserRuntimeRejection", "flushDaemonUsage", "retireSideChatsOnQuit", "shouldPreserveAgentsOnQuit",
 ]);
 const controllerSource = source.statements.filter((node) => {
 	if (ts.isFunctionDeclaration(node)) return functions.has(node.name?.text ?? "");
@@ -78,8 +78,8 @@ function setup(mode: "linux" | "win32" | boolean = "linux") {
 		return child;
 	});
 	const ipc = new Map<string, () => Promise<unknown> | unknown>();
-	const app = new EventEmitter();
-	Object.assign(app, { isPackaged: false, getAppPath: () => "/owned/lab", quit: vi.fn() });
+	const app = Object.assign(new EventEmitter(), { isPackaged: false, getAppPath: () => "/owned/lab", quit: vi.fn() });
+	const fetch = vi.fn(async (_url: string, _init: RequestInit): Promise<Response> => new Response(null, { status: 204 }));
 	const quitCleanup = deferred<void>();
 	const replace = vi.fn(async () => undefined);
 	const inspect = vi.fn(async (_launch?: unknown, _probe?: DaemonProber): Promise<unknown> => null);
@@ -130,6 +130,9 @@ function setup(mode: "linux" | "win32" | boolean = "linux") {
 		remoteRegistry: { closeAll: async () => undefined }, cloudAgentProxy: { close: async () => undefined },
 		telemetryPolicyController: null, flushDaemonUsage: async () => undefined, isUpdateRestartRequested: () => false,
 		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, shutdownDaemonForDesktopQuit: () => quitCleanup.promise,
+		mainWindow: null, writeWindowState: vi.fn(), captureWindowState: vi.fn(),
+		BaseWindow: { getAllWindows: () => [] }, hideWindowsForQuit: vi.fn(),
+		systemSessionEnding: false, sideLaunchState: undefined,
 		preserveAgentsOnQuit: false, desktopAgentShutdownAccepted: false,
 	});
 	vm.runInContext(`${controller}\nfunction setDaemonStatus(status) { daemonStatus = status; }`, context);
@@ -161,6 +164,33 @@ function setup(mode: "linux" | "win32" | boolean = "linux") {
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
+describe("main.ts quit telemetry wiring", () => {
+	it("records a plain quit as other, and holds the daemon stop for the quit event", async () => {
+		const h = setup();
+		const event = deferred<void>();
+		h.holdQuitEvent(event.promise);
+		h.quit();
+		expect(h.quitTelemetry.begin).toHaveBeenCalledWith("other");
+		expect(h.quitTelemetry.finish).toHaveBeenCalledWith("quit");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
+		event.resolve();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
+	});
+
+	it("names an update restart and never holds it for the quit event", async () => {
+		const h = setup();
+		h.setUpdateRestart(true);
+		h.holdQuitEvent(new Promise<void>(() => {}));
+		h.quit();
+		expect(h.quitTelemetry.begin.mock.calls[0]).toEqual(["update_restart"]);
+		expect(h.quitTelemetry.finish).toHaveBeenCalledWith("quit");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
+	});
+});
+
 describe("main.ts daemon HTTP probe", () => {
 	it("records a stalled request only when its deadline aborts", async () => {
 		const onTimeout = vi.fn();
@@ -181,6 +211,97 @@ describe("main.ts daemon HTTP probe", () => {
 		await expect(probe(3001, "healthz", onTimeout)).resolves.toBeNull();
 		await vi.advanceTimersByTimeAsync(2_000);
 		expect(onTimeout).not.toHaveBeenCalled();
+	});
+});
+
+describe("main.ts desktop quit daemon cleanup", () => {
+	it("holds shutdown for the quit event and runs both daemon requests in parallel", async () => {
+		const h = setup();
+		h.enableQuitCleanup();
+		const event = deferred<void>();
+		h.holdQuitEvent(event.promise);
+		const retired = deferred<Response>();
+		const flushed = deferred<Response>();
+		h.fetch.mockImplementation((url) => {
+			if (url.endsWith("/side-chats/launch/retire")) return retired.promise;
+			if (url.endsWith("/telemetry/usage-flush")) return flushed.promise;
+			throw new Error(`Unexpected quit request: ${url}`);
+		});
+
+		h.quit();
+		h.quit();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
+		expect(h.fetch.mock.calls.map(([url]) => new URL(url).pathname).sort()).toEqual([
+			"/api/v1/side-chats/launch/retire", "/internal/telemetry/usage-flush",
+		]);
+		const retireRequest = h.fetch.mock.calls.find(([url]) => url.endsWith("/retire"))![1];
+		expect(JSON.parse(retireRequest.body as string)).toEqual({ appRunId: "test-app" });
+
+		retired.resolve(new Response(null, { status: 204 }));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
+
+		flushed.resolve(new Response(null, { status: 204 }));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
+
+		event.resolve();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
+		expect(h.app.quit).toHaveBeenCalledOnce();
+
+		h.quit();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.fetch).toHaveBeenCalledTimes(2);
+		expect(h.app.quit).toHaveBeenCalledTimes(2);
+	});
+
+	it.each(["update restart", "explicit preserve"] as const)("flushes usage but does not retire side chats on %s", async (transition) => {
+		const h = setup();
+		h.enableQuitCleanup();
+		if (transition === "update restart") h.setUpdateRestart(true);
+		else h.markPreserveAgentsOnQuit();
+		const flushed = deferred<Response>();
+		h.fetch.mockImplementation(() => flushed.promise);
+
+		h.quit();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+			"/internal/telemetry/usage-flush",
+		]);
+		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
+		flushed.resolve(new Response(null, { status: 204 }));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
+	});
+
+	it("does not wait for quit telemetry on OS shutdown", async () => {
+		const h = setup("win32");
+		h.enableQuitCleanup();
+		h.markSystemSessionEnding();
+		h.holdQuitEvent(new Promise<void>(() => {}));
+		h.quit();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.quitTelemetry.finish).toHaveBeenCalledWith("quit");
+		expect(h.fetch).toHaveBeenCalledTimes(2);
+		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
+	});
+
+	it("still requests shutdown when both cleanup requests fail", async () => {
+		const h = setup();
+		h.enableQuitCleanup();
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		try {
+			h.fetch.mockRejectedValue(new Error("connection refused"));
+			h.quit();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(h.fetch).toHaveBeenCalledTimes(2);
+			expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
+			expect(h.app.quit).toHaveBeenCalledOnce();
+		} finally {
+			warn.mockRestore();
+		}
 	});
 });
 

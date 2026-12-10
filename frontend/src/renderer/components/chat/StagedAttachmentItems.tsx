@@ -67,7 +67,7 @@ export function AttachmentFileCard({ name, bytes }: { name: string; bytes?: numb
 			<span className="line-clamp-2 text-foreground">{name}</span>
 			<span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
 				{type ? <span className={ATTACHMENT_TILE_PILL_CLASS}>{type}</span> : null}
-				{bytes === undefined ? null : <span className="whitespace-nowrap text-micro tabular-nums">{formatAttachmentSize(bytes)}</span>}
+				{bytes === undefined ? null : <span className="whitespace-nowrap text-caption tabular-nums">{formatAttachmentSize(bytes)}</span>}
 			</span>
 		</>
 	);
@@ -156,7 +156,7 @@ function StagedAttachmentItem({
 }) {
 	const { t } = useTranslation();
 	// A local copy that fails to draw hands the tile to the daemon's copy.
-	const local = useSentAttachmentPreview(path);
+	const local = useSentAttachmentPreview(path, sessionId);
 	const url = local.url ?? (apiBaseUrl === null ? undefined : attachmentURL(apiBaseUrl, sessionId, path));
 	const image = imageIndex >= 0;
 	const { openFile, remoteHost, sessionLinkHostId: hostId, sessionLinkSourceKind } = useChatFileActions();
@@ -182,7 +182,7 @@ function StagedAttachmentItem({
 						onClick={() => remove(path)}
 						aria-label={t("chat.attachment.remove", { name })}
 					>
-						<X aria-hidden="true" className="size-3" />
+						<X aria-hidden="true" className="size-icon-xs" />
 					</Button>
 				</span>
 			) : null}
