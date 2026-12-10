@@ -2977,12 +2977,15 @@ const SortableSessionRow = memo(function SortableSessionRow({
 	isListDraggingRef,
 	dropTransitionDisabled,
 	cloud,
+	observationOnly,
 	onKilled,
 	onOpen,
 }: {
 	accent?: string;
 	session: WorkspaceSession;
 	active: boolean;
+	/** The Outer and Cockpit pages only observe; read once per list, not once per row. */
+	observationOnly: boolean;
 	consumeDragClick: (id: string) => boolean;
 	cloud?: boolean;
 	indented?: boolean;
@@ -3033,6 +3036,7 @@ const SortableSessionRow = memo(function SortableSessionRow({
 				tree={tree}
 				insideSortableItem
 				isListDraggingRef={isListDraggingRef}
+				observationOnly={observationOnly}
 				onKilled={onKilled}
 				onOpen={open}
 				dragHandle={dragHandle}
@@ -3108,6 +3112,9 @@ function SessionReorderList({
 }) {
 	const sensors = useReorderSensors();
 	const dragClickGuard = usePostDragClickGuard();
+	const observationOnly = useRouterState({
+		select: (state) => state.location.pathname === "/cockpit" || state.location.pathname === "/outer" || state.location.search?.observation === true,
+	});
 	const listRef = useRef<HTMLUListElement | null>(null);
 	const listDraggingRef = useRef(false);
 	const [dropTransitionDisabledId, setDropTransitionDisabledId] = useState<string | null>(null);
@@ -3184,6 +3191,7 @@ function SessionReorderList({
 							tree={tree}
 							isListDraggingRef={listDraggingRef}
 							dropTransitionDisabled={dropTransitionDisabledId === session.id}
+							observationOnly={observationOnly}
 							onKilled={onKilled}
 							onOpen={onOpen}
 						/>
@@ -3214,6 +3222,7 @@ const SessionRow = memo(function SessionRow({
 	tree = false,
 	insideSortableItem = false,
 	isListDraggingRef,
+	observationOnly = false,
 	onKilled,
 	onOpen,
 	dragHandle,
@@ -3230,6 +3239,8 @@ const SessionRow = memo(function SessionRow({
 	/** True when the caller (`SortableSessionRow`) already rendered the outer `<li>`. */
 	insideSortableItem?: boolean;
 	isListDraggingRef?: React.RefObject<boolean>;
+	/** The Outer and Cockpit pages only observe: hovering a row there must not wake a chat. */
+	observationOnly?: boolean;
 	onKilled?: (session: WorkspaceSession) => void;
 	onOpen: () => void;
 	/** Present only for rows inside a reorderable project list. */
@@ -3274,9 +3285,6 @@ const SessionRow = memo(function SessionRow({
 	const marqueeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	// A remote chat prefetches its page too; only a local agent can be woken from here.
 	// The Outer and Cockpit pages only observe: hovering a row there must not wake a chat.
-	const observationOnly = useRouterState({
-		select: (state) => state.location.pathname === "/cockpit" || state.location.pathname === "/outer" || state.location.search?.observation === true,
-	});
 	const canPrefetchChat = !observationOnly && session.mode === "chat" && !session.cloud && !active && !isDragging;
 	const canPrefetch = canPrefetchChat && !session.hostId;
 	// Pending callbacks must see the current route even when queued by an older render.
