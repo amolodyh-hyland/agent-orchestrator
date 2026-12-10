@@ -1357,7 +1357,7 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, mayHaveStart
 	if cfg.Harness != domain.HarnessGrok {
 		if cfg.EffortOverride {
 			if err := validateSpawnEffort(cfg.Harness, cfg.AgentConfig.Effort); err != nil {
-				return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
+				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 			}
 		}
 		agentConfig.Effort = appliedSpawnEffort(cfg.Harness, agentConfig.Effort)
@@ -2545,7 +2545,7 @@ func (m *Manager) resolveClaudeFallbackConfig(resolved, base ports.AgentConfig, 
 		if modelID != "" {
 			target = fmt.Sprintf(" for model %q", modelID)
 		}
-		return ports.AgentConfig{}, fmt.Errorf("%w%s: catalog is stale (%s; without provider discovery only these models can be validated: %s)",
+		return ports.AgentConfig{}, errors.Errorf("%w%s: catalog is stale (%s; without provider discovery only these models can be validated: %s)",
 			ports.ErrModelCapabilitiesUnavailable, target, reason, strings.Join(aliases, ", "))
 	}
 	for _, item := range catalog.Models {
@@ -2571,7 +2571,7 @@ func (m *Manager) resolveClaudeFallbackConfig(resolved, base ports.AgentConfig, 
 		if supported == "" {
 			supported = "none"
 		}
-		return ports.AgentConfig{}, fmt.Errorf("%w %q for model %q (supported: %s)", ports.ErrUnsupportedEffort, resolved.Effort, modelID, supported)
+		return ports.AgentConfig{}, errors.Errorf("%w %q for model %q (supported: %s)", ports.ErrUnsupportedEffort, resolved.Effort, modelID, supported)
 	}
 	logger := m.logger
 	if logger == nil {
@@ -2981,7 +2981,7 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 			State:        "active",
 		}); storeErr != nil {
 			if retainInventory {
-				return info.Root, &info, errors.Join(err, fmt.Errorf("record workspace worktree %q: %w", wt.RepoName, storeErr))
+				return info.Root, &info, errors.Join(err, errors.Errorf("record workspace worktree %q: %w", wt.RepoName, storeErr))
 			}
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			cleanupErr := workspaceProject.DestroyWorkspaceProject(cleanupCtx, info)
@@ -3479,9 +3479,9 @@ func validateSpawnEffort(harness domain.AgentHarness, effort string) error {
 		if containsString(copilotagent.EffortLevels, effort) {
 			return nil
 		}
-		return fmt.Errorf("%w %q for harness %q (supported: %s)", ports.ErrUnsupportedEffort, effort, harness, strings.Join(copilotagent.EffortLevels, ", "))
+		return errors.Errorf("%w %q for harness %q (supported: %s)", ports.ErrUnsupportedEffort, effort, harness, strings.Join(copilotagent.EffortLevels, ", "))
 	default:
-		return fmt.Errorf("%w: harness %q cannot apply an effort override (supported harnesses: claude-code, codex, command-code, hermes, copilot)", ports.ErrUnsupportedEffort, harness)
+		return errors.Errorf("%w: harness %q cannot apply an effort override (supported harnesses: claude-code, codex, command-code, hermes, copilot)", ports.ErrUnsupportedEffort, harness)
 	}
 }
 
@@ -5317,10 +5317,10 @@ func (m *Manager) PersistChatPermissions(ctx context.Context, id domain.SessionI
 	}
 	updated, err := store.UpdateSessionPermissions(ctx, id, permissions)
 	if err != nil {
-		return fmt.Errorf("persist chat permissions %s: %w", id, err)
+		return errors.Errorf("persist chat permissions %s: %w", id, err)
 	}
 	if !updated {
-		return fmt.Errorf("persist chat permissions %s: %w", id, ErrNotFound)
+		return errors.Errorf("persist chat permissions %s: %w", id, ErrNotFound)
 	}
 	return nil
 }
@@ -7917,10 +7917,10 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 	if hasSnapshot {
 		if snapshot.ProjectID != "" && snapshot.ProjectID != projectID {
-			return "", fmt.Errorf("project context snapshot for session %s belongs to project %s", sessionID, snapshot.ProjectID)
+			return "", errors.Errorf("project context snapshot for session %s belongs to project %s", sessionID, snapshot.ProjectID)
 		}
 		if snapshot.Role != contextRole(kind) {
-			return "", fmt.Errorf("project context snapshot for session %s has role %s, want %s", sessionID, snapshot.Role, contextRole(kind))
+			return "", errors.Errorf("project context snapshot for session %s has role %s, want %s", sessionID, snapshot.Role, contextRole(kind))
 		}
 		cfg.SharedProjectInstructions = snapshot.SharedInstructions
 		cfg.RoleProjectInstructions = snapshot.RoleInstructions
@@ -8467,7 +8467,7 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 	}
 	accountErr := m.applyAgentAccountEnv(id, harness, accountID, env, caseInsensitive)
 	if err := m.agentAssetEnv(context.Background(), project, env); err != nil {
-		return env, fmt.Errorf("resolve agent asset sources: %w", err)
+		return env, errors.Errorf("resolve agent asset sources: %w", err)
 	}
 	// The custom endpoint replaces any stored or account credential. It is
 	// applied as ProjectEnv resolved it, with the project's endpoint values

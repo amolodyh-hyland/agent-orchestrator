@@ -56,7 +56,7 @@ func (s *Store) InsertProjectIfAbsent(ctx context.Context, r domain.ProjectRecor
 		InstructionsJson: instructions,
 	})
 	if err != nil {
-		return false, fmt.Errorf("insert project %s: %w", r.ID, err)
+		return false, errors.Errorf("insert project %s: %w", r.ID, err)
 	}
 	return rows > 0, nil
 }
@@ -326,7 +326,7 @@ func (s *Store) UpdateProjectConfig(ctx context.Context, id string, config domai
 		ID:     domain.ProjectID(id),
 	})
 	if err != nil {
-		return false, fmt.Errorf("update project config %s: %w", id, err)
+		return false, errors.Errorf("update project config %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -342,7 +342,7 @@ func (s *Store) BackfillProjectOriginURL(ctx context.Context, id, originURL stri
 		ID:            domain.ProjectID(id),
 	})
 	if err != nil {
-		return false, fmt.Errorf("backfill project origin %s: %w", id, err)
+		return false, errors.Errorf("backfill project origin %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -428,7 +428,7 @@ func marshalProjectInstructions(instructions domain.ProjectInstructions) (string
 	}
 	data, err := json.Marshal(instructions)
 	if err != nil {
-		return "", fmt.Errorf("marshal project instructions: %w", err)
+		return "", errors.Errorf("marshal project instructions: %w", err)
 	}
 	return string(data), nil
 }

@@ -998,15 +998,9 @@ func (m *sideManager) restore(ctx context.Context, side domain.SideConversation)
 		}
 	}()
 	if err := m.service.holdUnapprovedContinuation(ctx, side.SessionID); err != nil {
-		m.failOpen(side, err)
+		fail = func() { m.recordOpenFailure(side, err) }
 		return
 	}
-	connected := false
-	defer func() {
-		if !connected && m.ctx.Err() == nil {
-			m.failOpen(side, errors.New("side provider could not resume; retry the connection"))
-		}
-	}()
 	var source *Controller
 	var err error
 	for ctx.Err() == nil {

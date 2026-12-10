@@ -1,9 +1,10 @@
 package ports
 
 import (
-	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ErrPermissionRejected marks a launch or turn the provider refused because of

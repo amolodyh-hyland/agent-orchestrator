@@ -3,8 +3,9 @@ package domain
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ErrOuterSpawnNotStarted identifies a definitive failure before any launch attempt.

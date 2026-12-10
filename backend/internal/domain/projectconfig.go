@@ -264,7 +264,7 @@ func (c ProjectConfig) Validate() error {
 	switch c.TodoPlacement {
 	case "", "default", "top-right":
 	default:
-		return fmt.Errorf("todoPlacement: must be default or top-right")
+		return errors.Errorf("todoPlacement: must be default or top-right")
 	}
 	if c.CanonicalRepoURL != "" {
 		if err := c.ValidateCanonicalRepository(c.CanonicalRepoURL); err != nil {

@@ -1378,7 +1378,7 @@ func TestFailedChatRetryRetainsRequestedPermissionCeiling(t *testing.T) {
 		t.Run(string(projectDefault), func(t *testing.T) {
 			ctx := context.Background()
 			launcher := &recordingLauncher{startErr: &ports.PermissionRejectedError{Mode: ports.PermissionModeAcceptEdits, Reason: "not available"}}
-			m, st, _ := newChatManager(launcher)
+			m, st, _ := newChatManager(t, launcher)
 			m.dataDir = t.TempDir()
 			m.browserCapabilities = browsersvc.NewAuthority()
 			deferred := deferredBackground(m)

@@ -1,11 +1,12 @@
 package domain
 
 import (
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -64,13 +65,13 @@ func (i ProjectInstructions) IsZero() bool {
 // Validate checks the UTF-8 and total-size limits for one Project revision.
 func (i ProjectInstructions) Validate() error {
 	if !utf8.ValidString(i.Shared) || !utf8.ValidString(i.Worker) || !utf8.ValidString(i.Coordinator) {
-		return fmt.Errorf("project instructions must be valid UTF-8")
+		return errors.Errorf("project instructions must be valid UTF-8")
 	}
 	if len(i.Shared)+len(i.Worker)+len(i.Coordinator) > maxProjectInstructionBytes {
-		return fmt.Errorf("project instructions must be %d KiB or smaller in total", maxProjectInstructionBytes/1024)
+		return errors.Errorf("project instructions must be %d KiB or smaller in total", maxProjectInstructionBytes/1024)
 	}
 	if len(i.Attachments) > MaxProjectContextBindings {
-		return fmt.Errorf("project context may have at most %d attachments", MaxProjectContextBindings)
+		return errors.Errorf("project context may have at most %d attachments", MaxProjectContextBindings)
 	}
 	seen := make(map[string]struct{}, len(i.Attachments))
 	for _, attachment := range i.Attachments {
@@ -78,7 +79,7 @@ func (i ProjectInstructions) Validate() error {
 			return err
 		}
 		if _, exists := seen[attachment.ID]; exists {
-			return fmt.Errorf("project context attachment id %q is duplicated", attachment.ID)
+			return errors.Errorf("project context attachment id %q is duplicated", attachment.ID)
 		}
 		seen[attachment.ID] = struct{}{}
 	}

@@ -2,9 +2,9 @@ package sessionmanager
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -25,7 +25,7 @@ func (m *Manager) prepareTaskLibrary(ctx context.Context, agent ports.Agent, id 
 	if !ok {
 		for _, e := range snapshot.Entries {
 			if e.Required {
-				return fmt.Errorf("library: unsupported_provider")
+				return errors.Errorf("library: unsupported_provider")
 			}
 		}
 		return nil
@@ -33,7 +33,7 @@ func (m *Manager) prepareTaskLibrary(ctx context.Context, agent ports.Agent, id 
 	projection, err := projector.PrepareTaskLibrary(ctx, ports.TaskLibraryConfig{Snapshot: snapshot, WorkspacePath: workspace, Env: env})
 	if projection.Cleanup != nil {
 		if cleanupErr := projection.Cleanup(); cleanupErr != nil {
-			return fmt.Errorf("library: cleanup_conflict")
+			return errors.Errorf("library: cleanup_conflict")
 		}
 	}
 	if err != nil {
@@ -46,7 +46,7 @@ func (m *Manager) prepareTaskLibrary(ctx context.Context, agent ports.Agent, id 
 			if i < len(projection.Bindings) {
 				why = projection.Bindings[i].ReasonCode
 			}
-			return fmt.Errorf("library: %s", why)
+			return errors.Errorf("library: %s", why)
 		}
 	}
 	return nil
@@ -69,7 +69,7 @@ func (m *Manager) FenceLibraryInput(ctx context.Context, id domain.SessionID) (f
 		return fencer.FenceLibraryInput(ctx, rec.Metadata.RuntimeHandleID)
 	}
 	if rec.Metadata.RuntimeHandleID != "" {
-		return nil, fmt.Errorf("library: runtime_input_fence_unsupported")
+		return nil, errors.Errorf("library: runtime_input_fence_unsupported")
 	}
 	return func() {}, nil
 }
@@ -84,12 +84,12 @@ func (m *Manager) StopLibraryRuntime(ctx context.Context, id domain.SessionID) e
 		return err
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
-		return fmt.Errorf("library: runtime_stop_unsupported")
+		return errors.Errorf("library: runtime_stop_unsupported")
 	}
 	handle := runtimeHandle(rec.Metadata)
 	if handle.ID != "" {
 		if err := m.runtime.Destroy(ctx, handle); err != nil {
-			return fmt.Errorf("library: runtime_stop_failed")
+			return errors.Errorf("library: runtime_stop_failed")
 		}
 	}
 	return m.recordTermination(ctx, id, false)

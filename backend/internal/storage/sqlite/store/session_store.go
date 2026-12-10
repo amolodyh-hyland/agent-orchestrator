@@ -211,7 +211,7 @@ func (s *Store) SetSessionConfirmedWorkspace(
           AND (workspace_path = '' OR workspace_path = ?)`,
 		branch, workspacePath, workspaceRepoPath, now, id, workspacePath)
 	if err != nil {
-		return false, fmt.Errorf("record confirmed workspace for %s: %w", id, err)
+		return false, errors.Errorf("record confirmed workspace for %s: %w", id, err)
 	}
 	rows, err := result.RowsAffected()
 	return rows > 0, err
@@ -380,7 +380,7 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 			ID:                  id,
 		})
 		if err != nil {
-			return fmt.Errorf("promote task preparation %s: %w", id, err)
+			return errors.Errorf("promote task preparation %s: %w", id, err)
 		}
 		promoted = rows > 0
 		return nil
@@ -605,7 +605,7 @@ func (s *Store) UpdateSessionPermissions(ctx context.Context, id domain.SessionI
 		Permissions: string(permissions),
 	})
 	if err != nil {
-		return false, fmt.Errorf("update session permissions for %s: %w", id, err)
+		return false, errors.Errorf("update session permissions for %s: %w", id, err)
 	}
 	return rows > 0, nil
 }

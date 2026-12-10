@@ -4,12 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"mime"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -88,78 +88,78 @@ type ProjectContextAttachment struct {
 // Project revision.
 func (a ProjectContextAttachment) Validate() error {
 	if !validContextToken(a.ID, 128) {
-		return fmt.Errorf("project context attachment id must be 1-128 ASCII letters, digits, '_' or '-'")
+		return errors.Errorf("project context attachment id must be 1-128 ASCII letters, digits, '_' or '-'")
 	}
 	if a.Position < 0 {
-		return fmt.Errorf("project context attachment %q position must be non-negative", a.ID)
+		return errors.Errorf("project context attachment %q position must be non-negative", a.ID)
 	}
 	if a.OwnerKind != "" && a.OwnerKind != ProjectContextOwnerProject && a.OwnerKind != ProjectContextOwnerUser {
-		return fmt.Errorf("project context attachment %q has an unsupported owner kind", a.ID)
+		return errors.Errorf("project context attachment %q has an unsupported owner kind", a.ID)
 	}
 	if a.OwnerKind == ProjectContextOwnerUser && strings.TrimSpace(a.OwnerID) == "" {
-		return fmt.Errorf("project context attachment %q requires an owner id for user-owned sources", a.ID)
+		return errors.Errorf("project context attachment %q requires an owner id for user-owned sources", a.ID)
 	}
 	if len(a.OwnerID) > 128 {
-		return fmt.Errorf("project context attachment %q owner id is too long", a.ID)
+		return errors.Errorf("project context attachment %q owner id is too long", a.ID)
 	}
 	if len(a.SourceRef) > MaxProjectContextSourceReferenceBytes {
-		return fmt.Errorf("project context attachment %q source reference is too long", a.ID)
+		return errors.Errorf("project context attachment %q source reference is too long", a.ID)
 	}
 	if len(a.MachineID) > MaxProjectContextMachineIDBytes {
-		return fmt.Errorf("project context attachment %q machine id is too long", a.ID)
+		return errors.Errorf("project context attachment %q machine id is too long", a.ID)
 	}
 	if a.MediaType == "" || len(a.MediaType) > 128 {
-		return fmt.Errorf("project context attachment %q requires a media type", a.ID)
+		return errors.Errorf("project context attachment %q requires a media type", a.ID)
 	}
 	mediaType, _, mediaTypeErr := mime.ParseMediaType(a.MediaType)
 	mediaTypeParts := strings.SplitN(mediaType, "/", 2)
 	if mediaTypeErr != nil || len(mediaTypeParts) != 2 || mediaTypeParts[0] == "" || mediaTypeParts[1] == "" {
-		return fmt.Errorf("project context attachment %q has an invalid media type", a.ID)
+		return errors.Errorf("project context attachment %q has an invalid media type", a.ID)
 	}
 	if len(a.Roles) == 0 {
-		return fmt.Errorf("project context attachment %q requires at least one role scope", a.ID)
+		return errors.Errorf("project context attachment %q requires at least one role scope", a.ID)
 	}
 	seenRoles := make(map[ProjectContextRole]struct{}, len(a.Roles))
 	for _, role := range a.Roles {
 		switch role {
 		case ProjectContextRoleShared, ProjectContextRoleWorker, ProjectContextRoleCoordinator, ProjectContextRoleIssueTask, ProjectContextRoleChat:
 		default:
-			return fmt.Errorf("project context attachment %q has unsupported role %q", a.ID, role)
+			return errors.Errorf("project context attachment %q has unsupported role %q", a.ID, role)
 		}
 		if _, ok := seenRoles[role]; ok {
-			return fmt.Errorf("project context attachment %q repeats role %q", a.ID, role)
+			return errors.Errorf("project context attachment %q repeats role %q", a.ID, role)
 		}
 		seenRoles[role] = struct{}{}
 	}
 
 	if a.LocalPath != "" && ((a.SourceKind != ProjectContextRepoRelativeFile && a.SourceKind != ProjectContextMachineLocalFile) || len(a.LocalPath) > 4096 || strings.ContainsRune(a.LocalPath, 0)) {
-		return fmt.Errorf("project context attachment %q local path is only valid for repo-relative or machine-local sources", a.ID)
+		return errors.Errorf("project context attachment %q local path is only valid for repo-relative or machine-local sources", a.ID)
 	}
 	switch a.SourceKind {
 	case ProjectContextInlineText:
 		if a.SourceRef != "" || a.MachineID != "" {
-			return fmt.Errorf("inline project context attachment %q cannot have a source reference or machine id", a.ID)
+			return errors.Errorf("inline project context attachment %q cannot have a source reference or machine id", a.ID)
 		}
 		if !utf8.ValidString(a.Text) {
-			return fmt.Errorf("project context attachment %q must contain valid UTF-8", a.ID)
+			return errors.Errorf("project context attachment %q must contain valid UTF-8", a.ID)
 		}
 		if len(a.Text) > MaxProjectContextAttachmentBytes {
-			return fmt.Errorf("project context attachment %q exceeds the %d MiB limit", a.ID, MaxProjectContextAttachmentBytes/(1<<20))
+			return errors.Errorf("project context attachment %q exceeds the %d MiB limit", a.ID, MaxProjectContextAttachmentBytes/(1<<20))
 		}
 	case ProjectContextRepoRelativeFile:
 		if !validContextToken(a.SourceRef, MaxProjectContextSourceReferenceBytes) || strings.TrimSpace(a.MachineID) == "" || a.Text != "" {
-			return fmt.Errorf("repo-relative project context attachment %q requires an opaque source reference and machine id", a.ID)
+			return errors.Errorf("repo-relative project context attachment %q requires an opaque source reference and machine id", a.ID)
 		}
 	case ProjectContextMachineLocalFile:
 		if !validContextToken(a.SourceRef, MaxProjectContextSourceReferenceBytes) || strings.TrimSpace(a.MachineID) == "" || a.Text != "" {
-			return fmt.Errorf("machine-local project context attachment %q requires an opaque source reference and machine id", a.ID)
+			return errors.Errorf("machine-local project context attachment %q requires an opaque source reference and machine id", a.ID)
 		}
 	case ProjectContextImportedBundle:
 		if !validContextToken(a.SourceRef, MaxProjectContextSourceReferenceBytes) || a.MachineID != "" || a.Text != "" {
-			return fmt.Errorf("imported project context attachment %q requires an opaque source reference", a.ID)
+			return errors.Errorf("imported project context attachment %q requires an opaque source reference", a.ID)
 		}
 	default:
-		return fmt.Errorf("project context attachment %q has unsupported source kind %q", a.ID, a.SourceKind)
+		return errors.Errorf("project context attachment %q has unsupported source kind %q", a.ID, a.SourceKind)
 	}
 	return nil
 }
@@ -232,7 +232,7 @@ func (m ProjectContextManifest) ComputeDigest() (string, error) {
 	m.Digest = ""
 	data, err := json.Marshal(m)
 	if err != nil {
-		return "", fmt.Errorf("marshal project context manifest: %w", err)
+		return "", errors.Errorf("marshal project context manifest: %w", err)
 	}
 	digest := sha256.Sum256(data)
 	return hex.EncodeToString(digest[:]), nil
@@ -245,7 +245,7 @@ func (m ProjectContextManifest) VerifyDigest() error {
 		return err
 	}
 	if m.Digest == "" || m.Digest != got {
-		return fmt.Errorf("project context manifest digest mismatch")
+		return errors.Errorf("project context manifest digest mismatch")
 	}
 	return nil
 }

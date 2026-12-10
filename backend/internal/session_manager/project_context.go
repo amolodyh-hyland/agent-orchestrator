@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -17,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -134,7 +134,7 @@ func (m *Manager) ensureProjectContextSnapshot(ctx context.Context, rec domain.S
 	if _, found, err := store.GetProjectContextSnapshot(ctx, rec.ID); err != nil {
 		return err
 	} else if !found {
-		return fmt.Errorf("project context snapshot for session %s was not persisted", rec.ID)
+		return errors.Errorf("project context snapshot for session %s was not persisted", rec.ID)
 	}
 	return nil
 }

@@ -173,7 +173,7 @@ func TestProjectSaveKeepsCommittedChatSelection(t *testing.T) {
 		if err := s.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{Model: model}, rec.UpdatedAt); err != nil {
 			t.Fatal(err)
 		}
-		if ok, err := s.UpdateProjectSettings(ctx, "chat-owned", "Renamed", stale); err != nil || !ok {
+		if ok, err := s.UpdateProjectSettings(ctx, "chat-owned", "Renamed", stale, nil, 0); err != nil || !ok {
 			t.Fatalf("save: %v, %v", ok, err)
 		}
 		got, _, err := s.GetProject(ctx, "chat-owned")
@@ -293,7 +293,7 @@ func TestOrchestratorSelectionPreservesUnpinnedTuning(t *testing.T) {
 					if err := s.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{Model: "picked-model"}, rec.UpdatedAt); err != nil {
 						t.Fatal(err)
 					}
-				} else if ok, err := s.UpdateProjectSettings(ctx, "unpinned-tuning", "Renamed", project.Config); err != nil || !ok {
+				} else if ok, err := s.UpdateProjectSettings(ctx, "unpinned-tuning", "Renamed", project.Config, nil, 0); err != nil || !ok {
 					t.Fatalf("save: ok=%v err=%v", ok, err)
 				}
 				got, _, err := s.GetProject(ctx, "unpinned-tuning")

@@ -65,7 +65,7 @@ func TestOuterM2PartialWorkspaceInventorySurvivesFailedSpawnAndRestart(t *testin
 				t.Fatal(err)
 			}
 			launcher := &recordingLauncher{}
-			m, _, runtime := newChatManager(launcher)
+			m, _, runtime := newChatManager(t, launcher)
 			m.dataDir = dataDir
 			m.store = &outerInventoryStore{Store: st}
 			m.lcm = lifecycle.New(st, nil)

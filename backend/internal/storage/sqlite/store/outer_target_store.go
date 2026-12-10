@@ -77,15 +77,6 @@ func (s *Store) ResolveOuterTarget(ctx context.Context, kind, id string) (domain
 			return "", "", domain.ErrOuterHeld
 		}
 		return r.ProjectID, "", nil
-	case "cue":
-		r, found, err := s.SelectCueByID(ctx, domain.CueID(id))
-		if err != nil {
-			return "", "", err
-		}
-		if !found {
-			return "", "", domain.ErrOuterHeld
-		}
-		return r.ProjectID, "", nil
 	case "report":
 		r, found, err := s.GetReport(ctx, id)
 		if err != nil {

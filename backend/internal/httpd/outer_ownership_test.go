@@ -35,9 +35,6 @@ func seedOuterRouteOwners(t *testing.T, st *sqlite.Store, worker domain.SessionI
 	if _, err := st.CreateAutomation(ctx, domain.Automation{ID: "selected-automation", ProjectID: "selected", DisplayName: "selected", Prompt: "inert", Kind: domain.KindWorker, RRuleText: "FREQ=DAILY", Timezone: "UTC", CreatedAt: now, UpdatedAt: now, NextRunAt: now.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.InsertCue(ctx, domain.Cue{ID: "selected-cue", ProjectID: "selected", Name: "selected", Type: domain.CueTypeAgent, Prompt: "inert", CreatedAt: now, UpdatedAt: now}); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := st.CreateReport(ctx, domain.ReportRecord{ID: "selected-report", SessionID: worker, ProjectID: "selected", State: domain.ReportNeedsInput, Note: "inert", CreatedAt: now, AvailableAt: now, DeliveryState: domain.ReportPending, RepeatCount: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +51,7 @@ func seedOuterRouteOwners(t *testing.T, st *sqlite.Store, worker domain.SessionI
 	if err := st.SaveAwake(ctx, string(document)); err != nil {
 		t.Fatal(err)
 	}
-	return map[string]string{"sessionId": string(worker), "projectId": "selected", "reviewId": "selected-review", "reviewSessionID": "selected-review", "runId": "selected-run", "automationId": "selected-automation", "cueId": "selected-cue", "reportId": "selected-report", "awakeId": "selected-awake", "handleId": string(worker), "otherSession": string(other.ID)}
+	return map[string]string{"sessionId": string(worker), "projectId": "selected", "reviewId": "selected-review", "reviewSessionID": "selected-review", "runId": "selected-run", "automationId": "selected-automation", "reportId": "selected-report", "awakeId": "selected-awake", "handleId": string(worker), "otherSession": string(other.ID)}
 }
 
 func outerOwnershipPath(pattern string, ids map[string]string) string {

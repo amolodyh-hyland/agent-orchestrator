@@ -121,15 +121,13 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// repair preserves notice state (TestTimestampRepairPreservesReviewDoneNotices).
 	// pr_cdc_update also watches the merge queue columns (BOOLEAN and TEXT, never
 	// rewritten by timestamp repair). sessions_cdc_update also watches role_agent (TEXT, never
-	// rewritten by repair). Reviewed against both parents of the Nov 27 sync, from migrated
-	// databases: the fork parent (bcad65d0, digest 55311c82...) differs from this digest only by
-	// sessions_cdc_update; upstream (6f1dfcd2, digest a7d31ed1...) differs only by the 14
-	// fork triggers it does not have (outer_*, factory_feedback_*, project_context_snapshots_*),
-	// each unchanged from the fork parent. Every trigger both parents share is byte-identical.
-	// FORK/UPSTREAM DIGEST PENDING: this merge combines the fork triggers with upstream triggers
-	// added after 6f1dfcd2 (telemetry_lifetime_work_sessions_*, chat_attachment_leases_commit_*,
-	// bots_*, bot_repos_*, usage_bindings_cdc_update); the value below is the upstream digest
-	// and must be replaced after the both-parent audit.
+	// rewritten by repair). Reviewed against both parents of the ee4b1ad4 sync, from migrated
+	// databases: this digest is the exact union of the 77 fork triggers (3e52123a) and the
+	// 69 upstream triggers (ee4b1ad4, digest 822cdb77...): 83 triggers, 63 shared, 14 fork-only
+	// (outer_*, factory_feedback_*, project_context_snapshots_*) and 6 upstream-only, each
+	// byte-identical to its parent. sessions_cdc_update and usage_bindings_cdc_update differ
+	// between the parents and take upstream's (its updated_at preservation and its WHEN clause);
+	// the fork's sessions_cdc_update differs only in the final change_log timestamp expression.
 	// pr_cdc_update also watches the merge queue columns, which repair never writes.
 	// sessions_cdc_update also watches role_agent and owner_name, which repair never writes,
 	// and stamps CURRENT_TIMESTAMP into change_log.created_at when updated_at
@@ -147,7 +145,7 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// to rewrite there; a stray event would only be a harmless invalidation.
 	// usage_bindings_cdc_update fires only on state or last_error_code changes,
 	// which repair never writes.
-	const reviewed = "822cdb77debee2aec81654ec3a1e1aeff092d12b7cf8fabb51206d27560d8311"
+	const reviewed = "b34ef979e5e469153436cec8619ed3c28dcc40d51de82fb914e7a27beb88a897"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}

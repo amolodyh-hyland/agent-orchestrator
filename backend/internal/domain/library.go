@@ -1,9 +1,10 @@
 package domain
 
 import (
-	"fmt"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Library bounds are hard ceilings shared by every inspection and snapshot.
@@ -226,7 +227,7 @@ func (s LibrarySnapshot) VerifyDigest() error {
 		return err
 	}
 	if hash != s.SnapshotDigest {
-		return fmt.Errorf("library snapshot digest mismatch")
+		return errors.Errorf("library snapshot digest mismatch")
 	}
 	return nil
 }

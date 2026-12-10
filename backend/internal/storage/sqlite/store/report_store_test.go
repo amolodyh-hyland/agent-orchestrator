@@ -359,7 +359,7 @@ func TestReportStoreRecoversBatchClaimBeforeDeferral(t *testing.T) {
 	if _, err := s.CreateReport(ctx, rec); err != nil {
 		t.Fatal(err)
 	}
-	batch, err := s.ClaimPendingReportBatch(ctx, sess.ProjectID, "old-token", now)
+	batch, err := s.ClaimPendingReportBatch(ctx, domain.ReportLane{ProjectID: sess.ProjectID}, "old-token", now)
 	if err != nil || len(batch) != 1 || batch[0].DeliveryBatchID == "" {
 		t.Fatalf("claim=%+v err=%v", batch, err)
 	}
@@ -377,7 +377,7 @@ func TestReportStoreRecoversBatchClaimBeforeDeferral(t *testing.T) {
 	if err != nil || !ok || recovered.DeliveryState != domain.ReportPending || !recovered.AcknowledgedAt.IsZero() || recovered.ClaimToken != "" || !recovered.AvailableAt.Equal(now) || recovered.DeliveryBatchID != batch[0].DeliveryBatchID || recovered.Note != rec.Note || !reflect.DeepEqual(recovered.Outputs, rec.Outputs) {
 		t.Fatalf("recovered=%+v ok=%v err=%v", recovered, ok, err)
 	}
-	retry, err := s.ClaimPendingReportBatch(ctx, sess.ProjectID, "new-token", now)
+	retry, err := s.ClaimPendingReportBatch(ctx, domain.ReportLane{ProjectID: sess.ProjectID}, "new-token", now)
 	if err != nil || len(retry) != 1 || retry[0].DeliveryBatchID != batch[0].DeliveryBatchID {
 		t.Fatalf("retry=%+v err=%v", retry, err)
 	}

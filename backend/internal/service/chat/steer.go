@@ -294,7 +294,7 @@ func (c *Controller) PromoteQueuedTurn(
 	}
 	queue, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
 	if err != nil && !errors.Is(err, domain.ErrNoQueuedTurn) {
-		return PromoteQueuedTurnResult{}, fmt.Errorf("%w: %s: %w", ErrTurnNotQueued, turnID, err)
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s: %w", ErrTurnNotQueued, turnID, err)
 	}
 	var queued domain.QueuedTurn
 	for _, candidate := range queue {

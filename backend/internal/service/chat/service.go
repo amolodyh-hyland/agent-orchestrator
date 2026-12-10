@@ -1280,7 +1280,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			}
 			if noticeErr := s.store.UpsertActivity(ctx, conversation.ID, "",
 				permissionFallbackActivity(s.newID(), requestedPermissions, fallbackOutcome), s.now()); noticeErr != nil {
-				return nil, errors.Join(err, fmt.Errorf("persist manual approval requirement: %w", noticeErr))
+				return nil, errors.Join(err, errors.Errorf("persist manual approval requirement: %w", noticeErr))
 			}
 		}
 		return nil, err

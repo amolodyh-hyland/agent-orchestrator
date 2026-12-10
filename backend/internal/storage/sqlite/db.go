@@ -293,7 +293,7 @@ func withSearchIndexPools(dataDir, dsn string, writeDB, readDB *sql.DB) (*Store,
 func checkRestoreFence(dataDir string) error {
 	fence := filepath.Join(dataDir, "RESTORE_IN_PROGRESS")
 	if _, err := os.Lstat(fence); !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("database restore requires recovery: inspect %s and retry the recorded rollback", fence)
+		return errors.Errorf("database restore requires recovery: inspect %s and retry the recorded rollback", fence)
 	}
 	return nil
 }

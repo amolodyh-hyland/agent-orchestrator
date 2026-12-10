@@ -4,7 +4,8 @@ package agentcreds
 
 import (
 	"context"
-	"errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 func readClaudeRegistryValue(context.Context, string) (claudeRegistryValue, error) {

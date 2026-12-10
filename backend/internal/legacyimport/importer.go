@@ -158,7 +158,7 @@ func importProject(ctx context.Context, store Store, record domain.ProjectRecord
 	// between the existence check and the write is never overwritten.
 	inserted, err := store.InsertProjectIfAbsent(ctx, record)
 	if err != nil {
-		return fmt.Errorf("write project %s: %w", record.ID, err)
+		return errors.Errorf("write project %s: %w", record.ID, err)
 	}
 	if !inserted {
 		rep.ProjectsSkipped++

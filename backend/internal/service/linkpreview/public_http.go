@@ -2,7 +2,6 @@ package linkpreview
 
 import (
 	"context"
-	"errors"
 	"net"
 	"net/http"
 	"net/netip"
@@ -10,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 var errUnsafeDestination = errors.New("link preview requires a public HTTP(S) destination")

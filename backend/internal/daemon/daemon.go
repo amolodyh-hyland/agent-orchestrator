@@ -45,7 +45,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/approvalnotify"
-	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attention"
 	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
@@ -116,7 +115,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
 	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
-	"github.com/google/uuid"
 )
 
 // usageReconcileTick is the safety-net interval for the usage pipeline
@@ -252,7 +250,7 @@ func Run(buildVersion string) (retErr error) {
 	log, openLogFile := newDaemonLogger()
 	startup, err := startupstatus.New(cfg.RunFilePath, log)
 	if err != nil {
-		return fmt.Errorf("publish startup status: %w", err)
+		return errors.Errorf("publish startup status: %w", err)
 	}
 	defer func() { startup.Close(retErr) }()
 	var browserRuntimeToken string
@@ -326,7 +324,7 @@ func Run(buildVersion string) (retErr error) {
 	defer func() { _ = dataDirLock.Release() }()
 
 	if _, err := os.Stat(filepath.Join(cfg.DataDir, "RESTORE_IN_PROGRESS")); !os.IsNotExist(err) {
-		return fmt.Errorf("database restore requires recovery: inspect %s/RESTORE_IN_PROGRESS and retry the recorded rollback", cfg.DataDir)
+		return errors.Errorf("database restore requires recovery: inspect %s/RESTORE_IN_PROGRESS and retry the recorded rollback", cfg.DataDir)
 	}
 
 	// Open the durable store and bring up the CDC substrate: DB triggers capture
@@ -411,7 +409,7 @@ func Run(buildVersion string) (retErr error) {
 	multicaService, multicaStop, err := wireMulticaSupervisor(ctx, log)
 	if err != nil {
 		stop()
-		return fmt.Errorf("wire Multica supervisor: %w", err)
+		return errors.Errorf("wire Multica supervisor: %w", err)
 	}
 	defer multicaStop()
 	var usage *usageTelemetryFlusher
@@ -1351,15 +1349,6 @@ func Run(buildVersion string) (retErr error) {
 	// would silently report offline.
 	presenceTracker := presence.NewTracker()
 
-	// Stable, machine-bound host identity, served by the unauthenticated
-	// GET /api/v1/identity probe. A failure here is not fatal: the probe then
-	// answers 501 and the phone falls back to pairing without identity
-	// verification, which is how it behaved before the probe existed.
-	hostIdentity, identityErr := mobilebridge.EnsureLocalIdentity(cfg.DataDir)
-	if identityErr != nil {
-		log.Warn("could not establish host identity; /api/v1/identity will report unimplemented", "error", identityErr)
-	}
-
 	librarySvc := librarysvc.New(store, "local_user", hostIdentity.HostID, hostIdentity.HostID, nil)
 	chatSvc.SetLibraryAdmission(librarySvc)
 	if setter, ok := sessMgr.(interface {
@@ -2041,7 +2030,7 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 	rec, found, err := d.store.GetSession(ctx, id)
 	if err != nil {
 		if errors.Is(err, sessionmanager.ErrComposerBusy) {
-			return unknown, fmt.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
+			return unknown, errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
 		}
 		return unknown, err
 	}
@@ -2067,13 +2056,13 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 	}
 	if err := d.sessions.SendSemantic(ctx, id, message, batch.IdempotencyKey()); err != nil {
 		if errors.Is(err, sessionmanager.ErrComposerBusy) {
-			return unknown, fmt.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
+			return unknown, errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
 		}
 		if errors.Is(err, sessionmanager.ErrPromptSubmissionUnobserved) || strings.Contains(err.Error(), "prompt submission was not observed") {
-			return unknown, fmt.Errorf("%w: %w", reportsvc.ErrUnacknowledgedDelivery, err)
+			return unknown, errors.Errorf("%w: %w", reportsvc.ErrUnacknowledgedDelivery, err)
 		}
 		if errors.Is(err, sessionmanager.ErrSemanticAcceptanceUnsupported) {
-			return unknown, fmt.Errorf("%w: %w", reportsvc.ErrReportDeliveryModeUnsupported, err)
+			return unknown, errors.Errorf("%w: %w", reportsvc.ErrReportDeliveryModeUnsupported, err)
 		}
 		return unknown, err
 	}

@@ -234,7 +234,7 @@ func TestNativeOrchestratorSettingsSaveKeepsRuntimeModelFallback(t *testing.T) {
 	if err != nil || conversation.Settings.Model != "" || resumed.Model != "session-picked-model" {
 		t.Fatalf("native fallback: settings=%+v resumed=%q err=%v", conversation.Settings, resumed.Model, err)
 	}
-	if ok, err := st.UpdateProjectSettings(ctx, string(testProject), "Renamed", project.Config); err != nil || !ok {
+	if ok, err := st.UpdateProjectSettings(ctx, string(testProject), "Renamed", project.Config, nil, 0); err != nil || !ok {
 		t.Fatalf("save: ok=%v err=%v", ok, err)
 	}
 	got, _, err := st.GetProject(ctx, string(testProject))
@@ -246,7 +246,7 @@ func TestNativeOrchestratorSettingsSaveKeepsRuntimeModelFallback(t *testing.T) {
 	if _, err := svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{}); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := st.UpdateProjectSettings(ctx, string(testProject), "Renamed", project.Config); err != nil || !ok {
+	if ok, err := st.UpdateProjectSettings(ctx, string(testProject), "Renamed", project.Config, nil, 0); err != nil || !ok {
 		t.Fatalf("save after clear: ok=%v err=%v", ok, err)
 	}
 	got, _, err = st.GetProject(ctx, string(testProject))

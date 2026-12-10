@@ -57,7 +57,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 	defaults := make(map[string]domain.HarnessDefault)
 	var sources []string
 	if err := json.Unmarshal([]byte(row.AgentAssetSources), &sources); err != nil {
-		return AppSettings{}, fmt.Errorf("read agent asset sources: %w", err)
+		return AppSettings{}, errors.Errorf("read agent asset sources: %w", err)
 	}
 	if err := json.Unmarshal([]byte(row.HarnessDefaults), &defaults); err != nil {
 		return AppSettings{}, errors.Errorf("read harness defaults: %w", err)

@@ -3,11 +3,11 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -73,7 +73,7 @@ func (f permissionFallback) run(
 		// would claim a ladder was walked when none was.
 		f.log.Warn("permission mode rejected by the provider; no less permissive mode to try",
 			"sessionID", f.session, "stage", f.stage, "mode", requested, "reason", rejectionReason(err))
-		return permissionFallbackOutcome{Rejected: []ports.PermissionRejection{{Mode: requested, Reason: rejectionReason(err)}}}, fmt.Errorf("manual approvals required; no permitted permission mode was accepted: %w", err)
+		return permissionFallbackOutcome{Rejected: []ports.PermissionRejection{{Mode: requested, Reason: rejectionReason(err)}}}, errors.Errorf("manual approvals required; no permitted permission mode was accepted: %w", err)
 	}
 
 	rejected := []ports.PermissionRejection{{Mode: requested, Reason: rejectionReason(err)}}
@@ -105,7 +105,7 @@ func (f permissionFallback) run(
 	exhausted := &ports.PermissionFallbackExhaustedError{Rejected: rejected}
 	f.log.Error("permission fallback exhausted: every mode was rejected",
 		"sessionID", f.session, "stage", f.stage, "rejected", rejectedModes(rejected))
-	return permissionFallbackOutcome{Rejected: rejected}, fmt.Errorf("manual approvals required; no permitted permission mode was accepted: %w", exhausted)
+	return permissionFallbackOutcome{Rejected: rejected}, errors.Errorf("manual approvals required; no permitted permission mode was accepted: %w", exhausted)
 }
 
 func rejectionReason(err error) string {

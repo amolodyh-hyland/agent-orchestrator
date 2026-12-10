@@ -2382,7 +2382,7 @@ func (c *Controller) sendPreparedTurn(ctx context.Context, msg ports.ChatUserMes
 		if outcome.Effective == "" && len(outcome.Rejected) > 0 {
 			if noticeErr := c.store.UpsertActivity(ctx, c.conversation.ID, "",
 				permissionFallbackActivity(c.newID(), requested, outcome), c.now()); noticeErr != nil {
-				return ports.ChatTurnRef{}, errors.Join(err, fmt.Errorf("persist manual approval requirement: %w", noticeErr))
+				return ports.ChatTurnRef{}, errors.Join(err, errors.Errorf("persist manual approval requirement: %w", noticeErr))
 			}
 		}
 		return ports.ChatTurnRef{}, err
@@ -2575,7 +2575,7 @@ func (c *Controller) dispatch(
 
 	if !hasDeferredStart && ref.ProviderSubmitted {
 		if err := c.store.RecordReportChatSubmission(ctx, turnID, c.now()); err != nil {
-			return domain.ConversationTurn{}, fmt.Errorf("record report submission: %w", err)
+			return domain.ConversationTurn{}, errors.Errorf("record report submission: %w", err)
 		}
 	}
 

@@ -521,7 +521,7 @@ type WorkspaceProject interface {
 
 // Workspace-level sentinels surfaced through Create/Restore/Destroy so callers
 // can map them to typed errors rather than collapsing every adapter failure
-// into an opaque 500. Adapters wrap these via fmt.Errorf("...: %w", sentinel).
+// into an opaque 500. Adapters wrap these via errors.Errorf("...: %w", sentinel).
 var (
 	// ErrWorkspaceBranchCheckedOutElsewhere reports the requested branch is
 	// already checked out in another worktree of the same repo.

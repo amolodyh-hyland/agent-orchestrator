@@ -6074,10 +6074,10 @@ func (s *Store) RebindUnansweredBranchProvider(ctx context.Context, conversation
 		ConversationID: conversationID, BranchID: branchID,
 	})
 	if err != nil {
-		return fmt.Errorf("rebind branch %s provider: %w", branchID, err)
+		return errors.Errorf("rebind branch %s provider: %w", branchID, err)
 	}
 	if delivered {
-		return fmt.Errorf("rebind branch %s provider: a turn already reached it", branchID)
+		return errors.Errorf("rebind branch %s provider: a turn already reached it", branchID)
 	}
 	res, err := s.writeDB.ExecContext(ctx, `
 UPDATE conversation_branches SET provider_conversation_id = ?

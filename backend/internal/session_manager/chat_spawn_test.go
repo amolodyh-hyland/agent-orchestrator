@@ -2362,7 +2362,7 @@ func TestReconcileLiveChatCarriesThePermissionFallbackSetting(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			launcher := &recordingLauncher{}
-			m, st, _ := newChatManager(launcher)
+			m, st, _ := newChatManager(t, launcher)
 			project := st.projects[string(chatTestProject)]
 			project.Config.AgentConfig = domain.AgentConfig{PermissionFallback: tc.fallback}
 			st.projects[string(chatTestProject)] = project
