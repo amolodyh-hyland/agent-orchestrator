@@ -433,6 +433,8 @@ describe("ChatWorkspace refused login", () => {
 			};
 		});
 		const cancel = vi.spyOn(aoBridge.dictation, "cancel");
+		const start = vi.spyOn(aoBridge.dictation, "start").mockResolvedValue(true);
+		const available = vi.spyOn(aoBridge.dictation, "availability").mockResolvedValue({ available: true });
 		act(() => useUiStore.setState({ developerMode: true }));
 		try {
 			const signedOut = signedOutSnapshot({ didWork: false });
@@ -443,17 +445,20 @@ describe("ChatWorkspace refused login", () => {
 				account: undefined,
 			};
 			const { rerender } = render(<ChatWorkspace snapshot={answered} retryControl={{ retry: vi.fn() }} />);
-			await userEvent.click(screen.getByRole("button", { name: "Dictate" }));
+			await waitFor(() => expect(screen.getByRole("button", { name: "Dictate on this device" })).toBeEnabled());
+			await userEvent.click(screen.getByRole("button", { name: "Dictate on this device" }));
 			expect(emit).toBeDefined();
 
 			rerender(<ChatWorkspace snapshot={signedOut} retryControl={{ retry: vi.fn() }} />);
 			// Locked while the user spoke: it stops listening, so no later words reach the box.
 			expect(cancel).toHaveBeenCalled();
 			expect(emit).toBeUndefined();
-			expect(screen.getByRole("button", { name: "Dictate" })).toBeDisabled();
+			expect(screen.getByRole("button", { name: "Dictate on this device" })).toBeDisabled();
 		} finally {
 			onEvent.mockRestore();
 			cancel.mockRestore();
+			start.mockRestore();
+			available.mockRestore();
 			act(() => useUiStore.setState({ developerMode: false }));
 			if (platform) Object.defineProperty(window.navigator, "platform", platform);
 			else Reflect.deleteProperty(window.navigator, "platform");
@@ -474,6 +479,7 @@ describe("ChatWorkspace refused login", () => {
 		});
 		const start = vi.spyOn(aoBridge.dictation, "start").mockResolvedValue(true);
 		const stop = vi.spyOn(aoBridge.dictation, "stop").mockResolvedValue(undefined);
+		const available = vi.spyOn(aoBridge.dictation, "availability").mockResolvedValue({ available: true });
 		act(() => useUiStore.setState({ developerMode: true }));
 		try {
 			const signedOut = signedOutSnapshot({ didWork: false });
@@ -483,22 +489,24 @@ describe("ChatWorkspace refused login", () => {
 				account: undefined,
 			};
 			render(<ChatWorkspace snapshot={answered} retryControl={{ retry: vi.fn() }} />);
-			await userEvent.click(screen.getByRole("button", { name: "Dictate" }));
+			await waitFor(() => expect(screen.getByRole("button", { name: "Dictate on this device" })).toBeEnabled());
+			await userEvent.click(screen.getByRole("button", { name: "Dictate on this device" }));
 			const run = start.mock.calls[0]?.[0] as number;
 			act(() => {
 				emit({ type: "listening", run });
 				emit({ type: "text", text: "hello there", run });
 			});
 
-			await userEvent.click(screen.getByRole("button", { name: "Stop dictation" }));
+			await userEvent.click(screen.getByRole("button", { name: "Stop dictation and insert text" }));
 			expect(stop).toHaveBeenCalledTimes(1);
 
 			act(() => emit({ type: "end", text: "hello there", run }));
-			expect(screen.getByRole("button", { name: "Dictate" })).toBeEnabled();
+			expect(screen.getByRole("button", { name: "Dictate on this device" })).toBeEnabled();
 			expect(screen.getByLabelText("Message the agent")).toHaveTextContent("hello there");
 		} finally {
 			onEvent.mockRestore();
 			start.mockRestore();
+			available.mockRestore();
 			stop.mockRestore();
 			act(() => useUiStore.setState({ developerMode: false }));
 			if (platform) Object.defineProperty(window.navigator, "platform", platform);

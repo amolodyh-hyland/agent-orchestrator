@@ -60,6 +60,9 @@ describe("composer dictation state (shared controller and transport)", () => {
 		expect(s.result.current.phase).toBe("recording");
 		await act(async () => { await s.result.current.stop(); await s.result.current.stop(); });
 		expect(s.transport.stop).toHaveBeenCalledOnce();
+		// Accepting the stop request does not show the microphone as closed.
+		expect(s.result.current.phase).toBe("recording");
+		s.emit({ type: "finishing" }, run);
 		expect(s.result.current.phase).toBe("finishing");
 		expect(s.result.current.active).toBe(true);
 		expect(s.insert).not.toHaveBeenCalled();

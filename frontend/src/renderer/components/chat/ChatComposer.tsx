@@ -1278,6 +1278,11 @@ export const ChatComposer = memo(function ChatComposer({
 	const composerEditorDisabled = editorDisabled;
 	const insertDictation = useCallback((text: string) => { editor.current?.dictate(text); editor.current?.endDictation(true); }, []);
 	const streamDictation = useCallback((text: string) => editor.current?.dictate(text), []);
+	// A locked box takes no dictating either: a lock that comes while the user speaks stops
+	// listening, keeping the words so far.
+	useEffect(() => {
+		if (typingLocked) dictation.current?.detach();
+	}, [typingLocked]);
 	const endDictation = useCallback((keep: boolean) => editor.current?.endDictation(keep), []);
 	const dictation = useRef<DictationControlHandle>(null);
 	const [dictating, setDictating] = useState(false);
@@ -3756,7 +3761,7 @@ export const ChatComposer = memo(function ChatComposer({
 						) : <ChatAttachmentMenu disabled={codeFormattingDisabled} showAttachments={false} onAttachFile={() => undefined} onAttachFolder={() => undefined} onCloseAutoFocus={closeCodeFormatMenu}>{codeFormatItems}</ChatAttachmentMenu>}
 						<DictationControls
 							ref={dictation}
-							disabled={composerEditorDisabled || markdownPreview || isComposing || Boolean(approval)}
+							disabled={composerEditorDisabled || typingLocked || markdownPreview || isComposing || Boolean(approval)}
 							scope={`${draftScopeKey ?? boundarySessionId ?? ""}:${draftSeed?.id ?? ""}:${editingQueuedTurnId ?? ""}`}
 							locale={i18n.language}
 							onTranscript={insertDictation}

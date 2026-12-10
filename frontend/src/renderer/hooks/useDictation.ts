@@ -29,7 +29,11 @@ export function useDictation({ disabled, scope, locale, onTranscript, onPartialT
 }) {
 	const [availability, setAvailability] = useState<DictationAvailability>({ available: false, error: "unavailable" });
 	const [availabilityChecked, setAvailabilityChecked] = useState(false);
-	const [phase, setPhase] = useState<Phase>("idle");
+	const [controllerPhase, setPhase] = useState<Phase>("idle");
+	// Accepting a stop request is not evidence the microphone closed: the composer keeps showing
+	// the recording until the native side reports that it is finishing.
+	const [nativeFinishing, setNativeFinishing] = useState(false);
+	const phase: Phase = controllerPhase === "finishing" && !nativeFinishing ? "recording" : controllerPhase;
 	const [error, setError] = useState<DictationErrorCode>();
 	const insert = useRef(onTranscript);
 	insert.current = onTranscript;
@@ -45,8 +49,18 @@ export function useDictation({ disabled, scope, locale, onTranscript, onPartialT
 
 	const ensure = useCallback((): DictationController | undefined => {
 		if (!bridge) return undefined;
-		controller.current ??= createDictationController(bridge, {
-			onPhase: (next) => setPhase(PHASES[next]),
+		const observed: DictationTransport = {
+			...bridge,
+			onEvent: (listener) => bridge.onEvent((event) => {
+				if (event.type === "finishing") setNativeFinishing(true);
+				listener(event);
+			}),
+		};
+		controller.current ??= createDictationController(observed, {
+			onPhase: (next) => {
+				if (next === "idle" || next === "starting") setNativeFinishing(false);
+				setPhase(PHASES[next]);
+			},
 			onText: (text) => {
 				lastText.current = text;
 				if (!blocked.current) partial.current?.(text);
