@@ -32,11 +32,13 @@ vi.mock("../topbar-tabs/useTopbarTabsView", () => ({
 
 function render(ui: ReactElement) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	return rtlRender(
+	const wrap = (node: ReactElement) => (
 		<QueryClientProvider client={queryClient}>
-			<TooltipProvider>{ui}</TooltipProvider>
-		</QueryClientProvider>,
+			<TooltipProvider>{node}</TooltipProvider>
+		</QueryClientProvider>
 	);
+	const view = rtlRender(wrap(ui));
+	return { ...view, rerender: (next: ReactElement) => view.rerender(wrap(next)) };
 }
 import { useUiStore } from "../../stores/ui-store";
 

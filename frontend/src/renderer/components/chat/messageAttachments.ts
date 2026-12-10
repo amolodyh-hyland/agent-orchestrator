@@ -260,7 +260,7 @@ const WORKER_REPORT_OPEN = "<ao-worker-reports>";
 const WORKER_REPORT_CLOSE = "</ao-worker-reports>";
 
 export function humanVisibleText(text: string): string {
-	if (!text.trimEnd().endsWith(WORKER_REPORT_CLOSE)) return text;
+	if (!text.endsWith(WORKER_REPORT_CLOSE)) return text;
 	const reportStart = text.lastIndexOf(`\n\n${WORKER_REPORT_OPEN}\n`);
 	if (reportStart < 0) return text;
 	return text.slice(0, reportStart);

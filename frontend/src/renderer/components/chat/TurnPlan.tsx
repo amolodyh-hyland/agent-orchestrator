@@ -35,6 +35,10 @@ import { EASE_OUT, MOTION_S, SHELL_SPRING } from "@/lib/motion";
  * a reader who folded it must not find it open again when it comes back.
  */
 const chosenOpen = new Map<string, boolean>();
+
+export function resetTurnPlanChoicesForTests(): void {
+	chosenOpen.clear();
+}
 const CHOSEN_LIMIT = 500;
 
 function rememberChoice(key: string | undefined, open: boolean) {

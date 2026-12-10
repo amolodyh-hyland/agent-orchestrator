@@ -22,11 +22,13 @@ vi.mock("../topbar-tabs/useTopbarTabsView", () => ({
 
 function render(ui: ReactElement) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	return rtlRender(
+	const wrap = (node: ReactElement) => (
 		<QueryClientProvider client={queryClient}>
-			<TooltipProvider>{ui}</TooltipProvider>
-		</QueryClientProvider>,
+			<TooltipProvider>{node}</TooltipProvider>
+		</QueryClientProvider>
 	);
+	const view = rtlRender(wrap(ui));
+	return { ...view, rerender: (next: ReactElement) => view.rerender(wrap(next)) };
 }
 import type {
 	ConversationActivity,
@@ -348,7 +350,7 @@ describe("a compaction under way", () => {
 			const { rerender } = render(<ChatWorkspace snapshot={liveTurn([...before, running])} />);
 			expect(screen.getByTestId("compaction-row")).toHaveTextContent("−135.2k · 61% full");
 
-			rerender(<TooltipProvider><ChatWorkspace snapshot={liveTurn([...before, compacted("cc-2", 7, 136_000, 612_000)])} /></TooltipProvider>);
+			rerender(<ChatWorkspace snapshot={liveTurn([...before, compacted("cc-2", 7, 136_000, 612_000)])} />);
 			expect(screen.getAllByTestId("compaction-row")).toHaveLength(1);
 			expect(screen.getByTestId("compaction-row")).toHaveTextContent("−136.0k · 61% full");
 		});

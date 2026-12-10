@@ -8,6 +8,7 @@ import { normalizeWorkspaceFileReference } from "../../lib/workspace-file-path";
 import { findBlocks, findRange, findTextOccurrences, renderedFindBlocks } from "../../lib/chat-find";
 import { useUiStore } from "../../stores/ui-store";
 import { ChatAddress } from "./ChatAddress";
+import { TooltipProvider } from "../ui/tooltip";
 import { ChatFindEngagedContext } from "./ChatFindUserProjection";
 import { ChatCodeText, UserMarkdown, ChatLinkProvider, ChatMarkdown, SessionLinkedText } from "./ChatMarkdown";
 
@@ -26,7 +27,7 @@ it("updates existing agent and user bubbles from independent defaults while pres
 	const url = "https://bubbles.example.test/a?q=%2F#part";
 	act(() => queryClient.setQueryData(linkPreviewQueryKey("https://bubbles.example.test/"), { faviconUrl: "data:image/png;base64," }));
 	const source = `See ${url} and /tmp/資料.txt. [My own label](${url}) and \`${url}\`\n\n\`\`\`\n/tmp/code.txt\n\`\`\``;
-	render(<><div data-testid="agent"><ChatMarkdown text={source} /></div><div data-testid="user"><UserMarkdown text={source} /></div></>);
+	render(<TooltipProvider><div data-testid="agent"><ChatMarkdown text={source} /></div><div data-testid="user"><UserMarkdown text={source} /></div></TooltipProvider>);
 	act(() => queryClient.setQueryData(linkPreviewQueryKey(url), { url, title: "Actual cached page title" }));
 	act(() => useUiStore.setState({ chatUrlDisplay: "compact", chatPathDisplay: "compact" }));
 	for (const surface of ["agent", "user"]) {
@@ -49,9 +50,9 @@ it.each([
 ])("keeps backend UTF-16 find offsets before, inside and after addresses: $name", ({ markdown, source, queries, renderedCode }) => {
 	for (const match of source.matchAll(/\]\((https?:\/\/[^)]+)\)/g)) queryClient.setQueryData(linkPreviewQueryKey(new URL(match[1]).origin + "/"), { faviconUrl: "data:image/png;base64," });
 	useUiStore.setState({ chatUrlDisplay: "compact", chatPathDisplay: "compact" });
-	const { container } = render(<ChatFindEngagedContext.Provider value={true}>
+	const { container } = render(<TooltipProvider><ChatFindEngagedContext.Provider value={true}>
 		{markdown ? <ChatMarkdown text={source} /> : <UserMarkdown text={source} />}
-	</ChatFindEngagedContext.Provider>);
+	</ChatFindEngagedContext.Provider></TooltipProvider>);
 	const expected = findBlocks(source, markdown);
 	const actual = renderedFindBlocks(container);
 	if (renderedCode) {
