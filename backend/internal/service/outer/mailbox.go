@@ -16,6 +16,7 @@ type mailboxStore interface {
 	ReceiptOuterMailbox(context.Context, domain.SessionID, string) (domain.OuterMailboxMessage, error)
 }
 
+// CheckMailboxCaller denies the call unless the caller is the owned coordinator and mailbox actions are enabled.
 func (s *Service) CheckMailboxCaller(ctx context.Context, id domain.SessionID) error {
 	st, ok := s.store.(mailboxStore)
 	if !ok || !s.actionsEnabled {
@@ -27,19 +28,31 @@ func (s *Service) CheckMailboxCaller(ctx context.Context, id domain.SessionID) e
 	return nil
 }
 
+// AppendMailbox appends a message to the calling coordinator's mailbox.
 func (s *Service) AppendMailbox(ctx context.Context, id domain.SessionID, in domain.OuterMailboxSpec) (domain.OuterMailboxMessage, error) {
 	if err := s.CheckMailboxCaller(ctx, id); err != nil {
 		return domain.OuterMailboxMessage{}, err
 	}
-	return s.store.(mailboxStore).AppendOuterMailbox(ctx, id, in)
+	st, ok := s.store.(mailboxStore)
+	if !ok {
+		return domain.OuterMailboxMessage{}, domain.ErrOuterHeld
+	}
+	return st.AppendOuterMailbox(ctx, id, in)
 }
+
+// ReceiptMailbox records that the coordinator received the named message.
 func (s *Service) ReceiptMailbox(ctx context.Context, id domain.SessionID, message string) (domain.OuterMailboxMessage, error) {
 	if err := s.CheckMailboxCaller(ctx, id); err != nil {
 		return domain.OuterMailboxMessage{}, err
 	}
-	return s.store.(mailboxStore).ReceiptOuterMailbox(ctx, id, message)
+	st, ok := s.store.(mailboxStore)
+	if !ok {
+		return domain.OuterMailboxMessage{}, domain.ErrOuterHeld
+	}
+	return st.ReceiptOuterMailbox(ctx, id, message)
 }
 
+// Mailbox pages a project's mailbox for the coordinator or an authorized reader.
 func (s *Service) Mailbox(ctx context.Context, project string, coordinator domain.SessionID, after int64, limit int) ([]domain.OuterMailboxMessage, error) {
 	st, ok := s.store.(mailboxStore)
 	if !ok || after < 0 || limit < 1 || limit > 50 {

@@ -64,6 +64,7 @@ func (s *Store) checkOuterRunWrite(ctx context.Context, run domain.FactoryRun, e
 	return domain.ErrOuterHeld
 }
 
+// RequestOuterRunDecision records a decision request for the digest of a planned factory run action.
 func (s *Store) RequestOuterRunDecision(ctx context.Context, id, digest string) error {
 	e, ok := domain.OuterExecutionFrom(ctx)
 	if !ok || e.ActionID != id || !domain.SHA256Digest(digest) {

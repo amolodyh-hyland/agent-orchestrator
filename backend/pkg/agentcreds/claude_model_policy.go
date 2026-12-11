@@ -29,6 +29,7 @@ type ClaudeModelPolicy struct {
 	Overrides  map[string]string `json:"overrides,omitempty"`
 }
 
+// Fingerprint returns a digest of the policy so a change can be detected.
 func (p ClaudeModelPolicy) Fingerprint() string {
 	data, _ := json.Marshal(p)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
@@ -59,7 +60,7 @@ func readClaudePolicyDocument(ctx context.Context, path string) claudePolicyDocu
 	if err != nil || len(data) > 1<<20 || ctx.Err() != nil {
 		return claudePolicyDocument{broken: true}
 	}
-	if len(strings.TrimSpace(string(data))) == 0 {
+	if strings.TrimSpace(string(data)) == "" {
 		return claudePolicyDocument{empty: true}
 	}
 	return parseClaudePolicyDocument(data)
@@ -327,7 +328,7 @@ func readClaudeOSPolicy(ctx context.Context, opts ResolveOptions, readRegistry c
 	defer cancel()
 	switch opts.goos() {
 	case "darwin":
-		paths := []string{filepath.Join("/Library/Managed Preferences", opts.env("USER"), "com.anthropic.claudecode.plist"), "/Library/Managed Preferences/com.anthropic.claudecode.plist"}
+		paths := []string{filepath.Join(string(filepath.Separator), "Library", "Managed Preferences", opts.env("USER"), "com.anthropic.claudecode.plist"), "/Library/Managed Preferences/com.anthropic.claudecode.plist"}
 		return readClaudeMacPolicy(ctx, runner, paths)
 	case "windows":
 		for _, hive := range []string{"HKLM", "HKCU"} {
@@ -382,8 +383,8 @@ func readClaudeMacPolicy(ctx context.Context, runner commandRunner, paths []stri
 }
 
 var claudePolicyFamily = regexp.MustCompile(`^(?:claude-)?(sonnet|opus|haiku|fable)(?:-|\[|$)`)
-var claudePolicySnapshot = regexp.MustCompile(`(?:-|@)[0-9]{8}$`)
-var claudePolicyBedrockSuffix = regexp.MustCompile(`-v[0-9]+:[0-9]+$`)
+var claudePolicySnapshot = regexp.MustCompile(`[-@]\d{8}$`)
+var claudePolicyBedrockSuffix = regexp.MustCompile(`-v\d+:\d+$`)
 
 func canonicalClaudePolicyID(id string) string {
 	id = strings.ToLower(strings.TrimSpace(id))
@@ -431,10 +432,10 @@ func (p ClaudeModelPolicy) Allows(id string) bool {
 		}
 	}
 	if len(mapped) > 0 {
-		copy := p
-		copy.Overrides = nil
+		noOverrides := p
+		noOverrides.Overrides = nil
 		for _, source := range mapped {
-			if !copy.Allows(source) {
+			if !noOverrides.Allows(source) {
 				return false
 			}
 		}

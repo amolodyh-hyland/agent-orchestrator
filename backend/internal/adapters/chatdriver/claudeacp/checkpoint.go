@@ -311,7 +311,7 @@ func verifyCheckpointTranscript(ctx context.Context, input io.Reader, request po
 		uuids[record.UUID] = true
 		if record.compactBoundary() {
 			relinkCompactedTranscript(records, boundaries)
-			boundaries = nil
+			boundaries = make([]string, 0, 1)
 			var err error
 			retainedBytes, err = compactNativeRecords(ctx, records, recordBytes, wantedSubmissions, &compacted, preserved, record)
 			if err != nil {

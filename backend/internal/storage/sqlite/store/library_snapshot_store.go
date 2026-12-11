@@ -195,12 +195,13 @@ func validatePreparedLibrarySelection(ctx context.Context, q *gen.Queries, db ge
 	return nil
 }
 
+// ListLibrarySessionsByApproval lists the sessions whose library snapshot was made under approvalID.
 func (s *Store) ListLibrarySessionsByApproval(ctx context.Context, approvalID string) ([]domain.SessionID, error) {
 	rows, err := s.readDB.QueryContext(ctx, "SELECT session_id,manifest_json FROM library_session_snapshots ORDER BY session_id")
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ids []domain.SessionID
 	for rows.Next() {
 		var id string

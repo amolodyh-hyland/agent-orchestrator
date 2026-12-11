@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"testing"
 )
@@ -16,7 +17,7 @@ func TestParseSessionListReadOnly(t *testing.T) {
 		{"?readOnly=maybe", false, true},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
-			filter, err := parseSessionListFilter(httptest.NewRequest("GET", "/sessions"+tc.query, nil))
+			filter, err := parseSessionListFilter(httptest.NewRequest(http.MethodGet, "/sessions"+tc.query, nil))
 			if (err != nil) != tc.invalid || filter.ReadOnly != tc.readOnly {
 				t.Fatalf("filter=%+v err=%v", filter, err)
 			}

@@ -105,6 +105,7 @@ type OuterCaller struct {
 	ReviewResult *OuterReviewResultScope
 }
 
+// OuterReviewResultScope names the single review run, head and generation a scoped caller may submit a result for.
 type OuterReviewResultScope struct {
 	ReviewID   string `json:"reviewId"`
 	RunID      string `json:"runId"`

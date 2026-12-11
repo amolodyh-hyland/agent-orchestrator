@@ -84,6 +84,7 @@ func (e *ProjectContextResolutionError) Error() string {
 	return fmt.Sprintf("project context attachment %q unavailable: %s", e.BindingID, e.Reason)
 }
 
+// SetProjectContextMachineID sets the machine id that machine-local context sources must match.
 func (m *Manager) SetProjectContextMachineID(id string) {
 	m.projectContextMachineIDMu.Lock()
 	m.projectContextMachineID = strings.TrimSpace(id)
@@ -190,9 +191,10 @@ func (m *Manager) resolveProjectContext(ctx context.Context, rec domain.SessionR
 			}
 		}
 		manifest.SharedInstructions = project.Instructions.Shared
-		if role == domain.ProjectContextRoleWorker {
+		switch role {
+		case domain.ProjectContextRoleWorker:
 			manifest.RoleInstructions = project.Instructions.Worker
-		} else if role == domain.ProjectContextRoleCoordinator {
+		case domain.ProjectContextRoleCoordinator:
 			manifest.RoleInstructions = project.Instructions.Coordinator
 		}
 		roleRules, err := m.resolveExistingProjectRoleRules(ctx, project, role)
@@ -337,7 +339,7 @@ func (m *Manager) resolveProjectContextAttachment(ctx context.Context, project d
 		metadata.OwnerKind = domain.ProjectContextOwnerProject
 	}
 	if metadata.OwnerKind == domain.ProjectContextOwnerProject && metadata.OwnerID == "" {
-		metadata.OwnerID = string(project.ID)
+		metadata.OwnerID = project.ID
 	}
 	entry := domain.ProjectContextManifestEntry{
 		Binding:      metadata,
@@ -381,7 +383,7 @@ func (m *Manager) resolveProjectContextAttachment(ctx context.Context, project d
 		if !found {
 			return unavailableOrError(entry, binding, "missing")
 		}
-		if metadata.OwnerKind == domain.ProjectContextOwnerProject && metadata.OwnerID != string(project.ID) {
+		if metadata.OwnerKind == domain.ProjectContextOwnerProject && metadata.OwnerID != project.ID {
 			return unavailableOrError(entry, binding, "owner_mismatch")
 		}
 		machineID := m.projectContextMachineIDValue()
@@ -478,18 +480,18 @@ var (
 	errProjectContextNotRegular = errors.New("project context source is not a regular file")
 )
 
-func readProjectContextFile(ctx context.Context, rootPath, relativePath string, max int64) ([]byte, error) {
-	data, _, err := readProjectContextFileWithSize(ctx, rootPath, relativePath, max)
+func readProjectContextFile(ctx context.Context, rootPath, relativePath string, maxBytes int64) ([]byte, error) {
+	data, _, err := readProjectContextFileWithSize(ctx, rootPath, relativePath, maxBytes)
 	return data, err
 }
 
-func readProjectContextFileWithSize(ctx context.Context, rootPath, relativePath string, max int64) ([]byte, int64, error) {
-	file, size, err := openProjectContextFile(ctx, rootPath, relativePath, max)
+func readProjectContextFileWithSize(ctx context.Context, rootPath, relativePath string, maxBytes int64) ([]byte, int64, error) {
+	file, size, err := openProjectContextFile(ctx, rootPath, relativePath, maxBytes)
 	if err != nil {
 		return nil, size, err
 	}
-	defer file.Close()
-	data, err := readProjectContextFileHandle(file, max)
+	defer func() { _ = file.Close() }()
+	data, err := readProjectContextFileHandle(file, maxBytes)
 	return data, size, err
 }
 
@@ -498,7 +500,7 @@ func readProjectContextFileWithSize(ctx context.Context, rootPath, relativePath 
 // or device node cannot park the spawn on a writer that never arrives. The
 // opened handle is then compared with the earlier Stat so a swap between the
 // two cannot substitute a different file.
-func openProjectContextFile(ctx context.Context, rootPath, relativePath string, max int64) (*os.File, int64, error) {
+func openProjectContextFile(ctx context.Context, rootPath, relativePath string, maxBytes int64) (*os.File, int64, error) {
 	if !filepath.IsAbs(rootPath) || !validProjectContextRelativePath(relativePath) {
 		return nil, 0, fs.ErrPermission
 	}
@@ -509,7 +511,7 @@ func openProjectContextFile(ctx context.Context, rootPath, relativePath string, 
 	if err != nil {
 		return nil, 0, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	name := filepath.FromSlash(relativePath)
 	pre, err := root.Stat(name)
 	if err != nil {
@@ -531,7 +533,7 @@ func openProjectContextFile(ctx context.Context, rootPath, relativePath string, 
 		_ = file.Close()
 		return nil, 0, errProjectContextNotRegular
 	}
-	if info.Size() > max {
+	if info.Size() > maxBytes {
 		_ = file.Close()
 		return nil, info.Size(), errProjectContextTooLarge
 	}
@@ -544,12 +546,12 @@ func openProjectContextFile(ctx context.Context, rootPath, relativePath string, 
 	return file, info.Size(), nil
 }
 
-func readProjectContextFileHandle(file *os.File, max int64) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(file, max+1))
+func readProjectContextFileHandle(file *os.File, maxBytes int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(data)) > max {
+	if int64(len(data)) > maxBytes {
 		return nil, errProjectContextTooLarge
 	}
 	return data, nil

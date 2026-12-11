@@ -10,6 +10,8 @@ import (
 
 // ErrOuterSpawnNotStarted identifies a definitive failure before any launch attempt.
 var ErrOuterSpawnNotStarted = errors.New("outer spawn definitively did not start")
+
+// ErrOuterReviewNotStarted reports that review preflight failed before any reviewer started.
 var ErrOuterReviewNotStarted = errors.New("review preflight definitively did not start")
 
 // OuterExecution identifies one daemon-owned action attempt and grants no new turn.
@@ -49,19 +51,21 @@ func IsOuterParticipant(ctx context.Context, store any, id SessionID) (bool, err
 	return false, nil
 }
 
-// OuterActionSpec describes one finite operation and earlier manifest dependencies.
+// OuterReviewSpec names the pull request head, and optionally the run, a review action targets.
 type OuterReviewSpec struct {
 	PRURL   string `json:"prUrl"`
 	HeadSHA string `json:"headSha"`
 	RunID   string `json:"runId,omitempty"`
 }
 
+// OuterRunSpec identifies a factory run and the version a decision was made against.
 type OuterRunSpec struct {
 	ID              string          `json:"id"`
 	ExpectedVersion int64           `json:"expectedVersion"`
 	Payload         json.RawMessage `json:"payload,omitempty"`
 }
 
+// OuterActionSpec describes one finite operation and earlier manifest dependencies.
 type OuterActionSpec struct {
 	Mailbox   *OuterMailboxSpec `json:"mailbox,omitempty"`
 	Run       *OuterRunSpec     `json:"run,omitempty"`
@@ -129,6 +133,7 @@ type OuterActionReceipt struct {
 	State       string    `json:"state"`
 }
 
+// CheckOuterReviewAdmission admits a review trigger either as a planned outer action or as a factory-feedback request.
 func CheckOuterReviewAdmission(ctx context.Context, store any, id SessionID) error {
 	if _, ok := OuterExecutionFrom(ctx); ok {
 		return CheckOuterOperation(ctx, store, "review.trigger", "", id)
@@ -136,6 +141,7 @@ func CheckOuterReviewAdmission(ctx context.Context, store any, id SessionID) err
 	return CheckFactoryFeedback(ctx, store, id)
 }
 
+// OuterReviewDigest fingerprints the review fields an outer decision is bound to.
 func OuterReviewDigest(r Review) string {
 	return OuterDigest([]any{r.ID, r.SessionID, r.Harness, r.InterfaceMode, r.ProviderConversationID, r.ControllerGeneration, r.ReviewerLaunchID, r.ReviewerHandleID, r.IsArchived})
 }

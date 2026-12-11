@@ -127,9 +127,12 @@ func (c *OuterController) proposePlan(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, 200, plan)
 }
 
+// OuterMailboxResponse lists one page of mailbox messages.
 type OuterMailboxResponse struct {
 	Messages []domain.OuterMailboxMessage `json:"messages"`
 }
+
+// OuterMailboxQuery pages a project's mailbox after a sequence number.
 type OuterMailboxQuery struct {
 	ProjectID string `query:"projectId" json:"projectId"`
 	After     int64  `query:"after" json:"after"`
@@ -188,6 +191,7 @@ func (c *OuterController) receiptMailbox(w http.ResponseWriter, r *http.Request)
 	envelope.WriteJSON(w, 200, m)
 }
 
+// MailboxMessagePath selects one mailbox message by id.
 type MailboxMessagePath struct {
 	MessageID string `path:"messageId" json:"messageId"`
 }

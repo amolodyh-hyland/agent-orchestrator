@@ -731,7 +731,7 @@ func (c *Controller) SteerOrSend(
 	if err := domain.HoldOuterTarget(ctx, c.store, c.sessionID, "steer_or_send"); err != nil {
 		return SteerOrSendResult{}, err
 	}
-	ctx, release, lockErr := c.lockInput(ctx, msg, !(c.orchestrator && automatedInput(msg)))
+	ctx, release, lockErr := c.lockInput(ctx, msg, !c.orchestrator || !automatedInput(msg))
 	if lockErr != nil {
 		return SteerOrSendResult{}, lockErr
 	}

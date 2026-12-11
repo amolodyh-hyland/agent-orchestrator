@@ -238,8 +238,8 @@ func validLocalContextRelativePath(value string) bool {
 	return clean != "." && clean != ".." && !strings.HasPrefix(clean, ".."+string(filepath.Separator))
 }
 
-func validLocalContextToken(value string, max int) bool {
-	if value == "" || len(value) > max {
+func validLocalContextToken(value string, limit int) bool {
+	if value == "" || len(value) > limit {
 		return false
 	}
 	for _, r := range value {

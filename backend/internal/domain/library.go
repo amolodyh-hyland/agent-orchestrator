@@ -236,7 +236,7 @@ func (s LibrarySnapshot) VerifyDigest() error {
 func LibraryTimestamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
 // ValidLibraryID checks the portable opaque identifier alphabet and length.
-func ValidLibraryID(s string) bool { return validContextToken(s, 128) }
+func ValidLibraryID(s string) bool { return validContextToken(s) }
 
 // ValidLibraryHash checks a lowercase SHA-256 content reference.
 func ValidLibraryHash(s string) bool {

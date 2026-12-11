@@ -16,12 +16,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/google/uuid"
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -1077,7 +1077,7 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 		}
 		return Project{}, apierr.Conflict("PROJECT_REVISION_CONFLICT", "The project changed since it was read; reload and retry", nil)
 	}
-	row, ok, err = m.store.GetProject(ctx, string(id))
+	_, ok, err = m.store.GetProject(ctx, string(id))
 	if err != nil || !ok {
 		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
 	}

@@ -445,6 +445,7 @@ func notificationsFromGen(rows []gen.Notification) []domain.NotificationRecord {
 	return out
 }
 
+// CountUnreadNotificationsSince counts unread notifications created after at, excluding the ids already seen at it.
 func (s *Store) CountUnreadNotificationsSince(ctx context.Context, at time.Time, ids []string) (int64, error) {
 	if ids == nil {
 		ids = []string{}
@@ -456,6 +457,7 @@ func (s *Store) CountUnreadNotificationsSince(ctx context.Context, at time.Time,
 	return s.qr.CountUnreadNotificationsSince(ctx, gen.CountUnreadNotificationsSinceParams{SinceAt: at, SeenIds: string(raw)})
 }
 
+// ClearNotificationsThrough dismisses notifications through the boundary and reports how many changed.
 func (s *Store) ClearNotificationsThrough(ctx context.Context, boundary domain.NotificationBoundary) (int64, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

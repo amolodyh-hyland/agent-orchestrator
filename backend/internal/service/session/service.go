@@ -2186,6 +2186,7 @@ func (s *Service) GetRecord(ctx context.Context, id domain.SessionID) (domain.Se
 	return rec, nil
 }
 
+// ProjectContext returns the Project context manifest snapshotted for a session.
 func (s *Service) ProjectContext(ctx context.Context, id domain.SessionID) (*domain.ProjectContextManifest, error) {
 	if _, err := s.GetRecord(ctx, id); err != nil {
 		return nil, err

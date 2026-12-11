@@ -5568,6 +5568,7 @@ type ForkSessionResponse struct {
 	DisplayName string           `json:"displayName"`
 }
 
+// ProjectContextResponse carries a session's Project context manifest.
 type ProjectContextResponse struct {
 	Manifest *domain.ProjectContextManifest `json:"manifest"`
 }
@@ -5579,11 +5580,13 @@ type NotificationBoundaryRequest struct {
 	CreatedAt    time.Time `json:"createdAt"`
 }
 
+// CountUnseenNotificationsQuery carries the badge watermark and the ids already seen at it.
 type CountUnseenNotificationsQuery struct {
 	Since   string `query:"since,omitempty" description:"RFC3339 timestamp of the badge watermark."`
 	SeenIDs string `query:"seenIds,omitempty" description:"JSON array of notification ids seen at the watermark timestamp."`
 }
 
+// NotificationCountResponse carries a notification count.
 type NotificationCountResponse struct {
 	Count int64 `json:"count"`
 }
@@ -5615,10 +5618,12 @@ type RunEvidencePageQuery struct {
 	Limit        int64 `query:"limit" required:"false"`
 }
 
+// ReportPathParams selects one report by id.
 type ReportPathParams struct {
 	ReportID string `path:"reportId" description:"Durable report identifier."`
 }
 
+// ResolveReportDeliveryRequest marks a report as delivered by other means, with a note.
 type ResolveReportDeliveryRequest struct {
 	Resolution string `json:"resolution" enum:"delivered_elsewhere"`
 	Note       string `json:"note"`

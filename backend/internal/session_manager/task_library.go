@@ -52,6 +52,7 @@ func (m *Manager) prepareTaskLibrary(ctx context.Context, agent ports.Agent, id 
 	return nil
 }
 
+// FenceLibraryInput blocks input to a TUI session's terminal and returns a release function.
 func (m *Manager) FenceLibraryInput(ctx context.Context, id domain.SessionID) (func(), error) {
 	rec, found, err := m.store.GetSession(ctx, id)
 	if err != nil || !found {
@@ -74,6 +75,7 @@ func (m *Manager) FenceLibraryInput(ctx context.Context, id domain.SessionID) (f
 	return func() {}, nil
 }
 
+// StopLibraryRuntime retires the session's agent runtime so a revoked library stops being served.
 func (m *Manager) StopLibraryRuntime(ctx context.Context, id domain.SessionID) error {
 	if err := m.beginAgentOperation(ctx, id, agentOperationRetire); err != nil {
 		return err

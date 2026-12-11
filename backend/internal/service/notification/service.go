@@ -283,6 +283,7 @@ func targetForRecord(rec domain.NotificationRecord) Target {
 	return Target{Kind: TargetSession, SessionID: rec.SessionID}
 }
 
+// CountUnseen counts notifications unseen since the watermark at, excluding ids already seen at it.
 func (m *Manager) CountUnseen(ctx context.Context, at time.Time, ids []string) (int64, error) {
 	if at.IsZero() {
 		return m.store.CountUnreadNotifications(ctx)
@@ -290,6 +291,7 @@ func (m *Manager) CountUnseen(ctx context.Context, at time.Time, ids []string) (
 	return m.store.CountUnreadNotificationsSince(ctx, at, ids)
 }
 
+// ClearThrough clears the unseen badge through boundary without reading any notification.
 func (m *Manager) ClearThrough(ctx context.Context, boundary domain.NotificationBoundary) (int64, error) {
 	if boundary.ID == "" || boundary.CreatedAt.IsZero() {
 		return 0, apierr.Invalid("INVALID_NOTIFICATION_BOUNDARY", "Notification id and creation time are required", nil)

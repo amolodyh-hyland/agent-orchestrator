@@ -141,11 +141,12 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 	if value := strings.TrimSpace(cfg.RoleProjectInstructions); value != "" {
 		sections = append(sections, "## Project Instructions for This Role\n"+value)
 	}
-	if cfg.Role == sessionPromptRoleOrchestrator {
+	switch cfg.Role {
+	case sessionPromptRoleOrchestrator:
 		if rules := strings.TrimSpace(cfg.OrchestratorRules); rules != "" {
 			sections = append(sections, "## Project-Specific Orchestrator Rules\n"+rules)
 		}
-	} else if cfg.Role == sessionPromptRoleWorker {
+	case sessionPromptRoleWorker:
 		if rules := strings.TrimSpace(cfg.ProjectRules); rules != "" {
 			sections = append(sections, "## Project Rules\n"+rules)
 		}
@@ -545,7 +546,7 @@ func workerPromptText(s workerScope) string {
 - Do not invent issue, PR, or MR requirements when no remote or SCM provider is available.
 - Clearly report what changed, what was verified, and any remaining risks.`
 	}
-	reports, links, context := "", "", ""
+	reports, links, projectContext := "", "", ""
 	if s.reports {
 		reports = `## Worker Reports
 
@@ -571,7 +572,7 @@ Use ` + "`ao report`" + ` to persist meaningful progress for ` + s.reportsTo + `
 `
 	}
 	if s.context != "" {
-		context = "\n\n" + s.context
+		projectContext = "\n\n" + s.context
 	}
 	projectInstructionsSection := ""
 	if strings.TrimSpace(s.projectID) != "" {
@@ -611,7 +612,7 @@ Your job is to complete the assigned task in this workspace. For implementation,
 
 %s
 
-%s%s%s`, reports, links, taskSourceRules, s.parallelHelp, workerBackgroundWorkRules(s.finalReport, s.stopWhen), repoRules, projectInstructionsSection, context)
+%s%s%s`, reports, links, taskSourceRules, s.parallelHelp, workerBackgroundWorkRules(s.finalReport, s.stopWhen), repoRules, projectInstructionsSection, projectContext)
 }
 
 // workerBackgroundWorkRules keep Monitor and background tasks available to a

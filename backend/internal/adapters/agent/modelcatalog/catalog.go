@@ -322,6 +322,7 @@ type ACPOptionListFunc func(context.Context, ports.AgentModelDiscoveryRequest) (
 // matching cached catalog instead of replacing it with guessed models.
 type ClaudeModelListFunc func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error)
 
+// ClaudeModelPolicyFunc resolves the Claude model policy that applies to one model-discovery request.
 type ClaudeModelPolicyFunc func(context.Context, ports.AgentModelDiscoveryRequest) agentcreds.ClaudeModelPolicy
 
 var defaultClaudeModelPolicy ClaudeModelPolicyFunc = func(ctx context.Context, request ports.AgentModelDiscoveryRequest) agentcreds.ClaudeModelPolicy {

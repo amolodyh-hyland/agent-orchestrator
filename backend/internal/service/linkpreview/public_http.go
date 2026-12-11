@@ -91,7 +91,11 @@ func publicPreviewClient(lookup lookupAddresses, dial dialAddress) *http.Client 
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: fetchTimeout}).DialContext
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		base = &http.Transport{}
+	}
+	transport := base.Clone()
 	transport.Proxy = nil
 	transport.ResponseHeaderTimeout = fetchTimeout
 	transport.IdleConnTimeout = 30 * time.Second

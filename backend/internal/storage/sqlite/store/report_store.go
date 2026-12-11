@@ -433,6 +433,7 @@ func reportFromGen(r gen.Report) domain.ReportRecord {
 	}
 }
 
+// ReportChatReceipt returns the delivery receipt for a report batch, if one exists.
 func (s *Store) ReportChatReceipt(ctx context.Context, batchID string) (domain.ReportDeliveryReceipt, bool, error) {
 	row, err := s.conversationReader(ctx).ReportChatReceipt(ctx, batchID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -463,6 +464,7 @@ func (s *Store) ReportChatReceipt(ctx context.Context, batchID string) (domain.R
 	return receipt, true, nil
 }
 
+// RecordReportChatAcceptance records that the provider accepted a report turn.
 func (s *Store) RecordReportChatAcceptance(ctx context.Context, conversationID, providerConversationID, providerTurnID string, at time.Time) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
@@ -480,6 +482,7 @@ func (s *Store) RecordReportChatAcceptance(ctx context.Context, conversationID, 
 	})
 }
 
+// RecordReportChatSubmission records that a report turn was submitted to the provider.
 func (s *Store) RecordReportChatSubmission(ctx context.Context, turnID string, at time.Time) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
@@ -492,6 +495,7 @@ func (s *Store) RecordReportChatSubmission(ctx context.Context, turnID string, a
 	return q.RecordReportChatSubmission(ctx, gen.RecordReportChatSubmissionParams{TurnID: turnID, SubmittedAt: nullTime(at)})
 }
 
+// ResolveReportDelivery marks a report delivered elsewhere and stores the operator's note.
 func (s *Store) ResolveReportDelivery(ctx context.Context, reportID, note string, at time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

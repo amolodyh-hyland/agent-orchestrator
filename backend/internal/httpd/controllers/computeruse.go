@@ -49,7 +49,7 @@ type ComputerUseController struct {
 }
 
 // Register mounts the computer-use routes on the supplied router.
-func (c *ComputerUseController) Register(r chi.Router) {
+func (c *ComputerUseController) Register(r chi.Router) { //nolint:dupl // route tables share one shape by design; each line is a distinct route
 	r.Get("/computer-use/status", c.status)
 	r.Post("/computer-use/daemon/start", c.startDaemon)
 	r.Post("/computer-use/permissions/grant", c.grantPermissions)

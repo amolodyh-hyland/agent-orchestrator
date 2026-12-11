@@ -19,6 +19,8 @@ func mailboxValue(document string, sequence int64, recipient sql.NullString, at 
 	m.Sequence, m.AcknowledgedBy, m.AcknowledgedAt, m.ReceiptActionID = sequence, domain.SessionID(recipient.String), timeFromNull(at), action.String
 	return m, err
 }
+
+// GetOuterMailbox returns one mailbox message by id.
 func (s *Store) GetOuterMailbox(ctx context.Context, id string) (domain.OuterMailboxMessage, error) {
 	r, err := s.conversationReader(ctx).GetOuterMailbox(ctx, id)
 	if err != nil {
@@ -26,6 +28,8 @@ func (s *Store) GetOuterMailbox(ctx context.Context, id string) (domain.OuterMai
 	}
 	return mailboxValue(r.Document, r.Sequence, r.RecipientID, r.RecordedAt, r.ActionID)
 }
+
+// PageOuterMailbox returns up to limit project mailbox messages after a sequence number.
 func (s *Store) PageOuterMailbox(ctx context.Context, project string, coordinator domain.SessionID, after int64, limit int) ([]domain.OuterMailboxMessage, error) {
 	if after < 0 || limit < 1 || limit > 50 {
 		return nil, domain.ErrOuterHeld
@@ -45,6 +49,7 @@ func (s *Store) PageOuterMailbox(ctx context.Context, project string, coordinato
 	return out, nil
 }
 
+// ReadOuterCoordinatorMailbox returns the coordinator's own mailbox page after verifying the caller.
 func (s *Store) ReadOuterCoordinatorMailbox(ctx context.Context, coordinator domain.SessionID, after int64, limit int) ([]domain.OuterMailboxMessage, error) {
 	if err := s.writeMu.LockContext(ctx); err != nil {
 		return nil, err
@@ -99,6 +104,7 @@ func (s *Store) importOuterMailbox(ctx context.Context, q *gen.Queries, b domain
 	return nil
 }
 
+// CheckOuterMailboxCaller holds the call unless it comes from the owned, live Codex chat coordinator.
 func (s *Store) CheckOuterMailboxCaller(ctx context.Context, id domain.SessionID) error {
 	caller, ok := domain.OuterCallerFrom(ctx)
 	if !ok || caller.Outer || caller.SessionID != id {
@@ -124,7 +130,8 @@ func validMailboxSpec(in domain.OuterMailboxSpec, appendMessage bool) bool {
 		return false
 	}
 	for _, c := range in.ID {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("-_.:", c)) {
+		allowed := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("-_.:", c)
+		if !allowed {
 			return false
 		}
 	}
@@ -178,6 +185,7 @@ func validateOuterMailbox(ctx context.Context, q *gen.Queries, a domain.OuterPla
 	return nil
 }
 
+// AppendOuterMailbox stores a coordinator mailbox message.
 func (s *Store) AppendOuterMailbox(ctx context.Context, coordinator domain.SessionID, in domain.OuterMailboxSpec) (domain.OuterMailboxMessage, error) {
 	if !validMailboxSpec(in, true) {
 		return domain.OuterMailboxMessage{}, domain.ErrOuterHeld
@@ -277,6 +285,7 @@ func (s *Store) AppendOuterMailbox(ctx context.Context, coordinator domain.Sessi
 	return m, nil
 }
 
+// ReceiptOuterMailbox records the coordinator's receipt of the named message.
 func (s *Store) ReceiptOuterMailbox(ctx context.Context, coordinator domain.SessionID, id string) (domain.OuterMailboxMessage, error) {
 	if !validMailboxSpec(domain.OuterMailboxSpec{ID: id}, false) {
 		return domain.OuterMailboxMessage{}, domain.ErrOuterHeld

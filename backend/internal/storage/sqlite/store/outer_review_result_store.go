@@ -188,6 +188,7 @@ func (s *Store) checkOuterReviewResult(ctx context.Context, caller domain.OuterC
 	return domain.ErrOuterHeld
 }
 
+// CheckOuterReviewSubmission verifies a worker may submit a result for exactly the scoped review run.
 func (s *Store) CheckOuterReviewSubmission(ctx context.Context, workerID domain.SessionID, runs []string) error {
 	caller, scoped := domain.OuterCallerFrom(ctx)
 	if scoped && caller.ReviewResult != nil {

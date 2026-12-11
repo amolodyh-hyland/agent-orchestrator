@@ -134,6 +134,8 @@ type timestampOpenOptions struct {
 	repairDone       chan<- struct{}
 	allowNewerSchema bool
 }
+
+// MigrationObserver is told when each migration starts and completes, with its duration and error.
 type MigrationObserver func(id string, completed bool, duration time.Duration, err error)
 
 // Open opens (creating if absent) the SQLite database under dataDir and returns
@@ -2736,21 +2738,24 @@ func applyObservedMigrations(db *sql.DB, observer MigrationObserver) error {
 	if err != nil {
 		return err
 	}
-	rows, err := db.Query(`SELECT version_id FROM goose_db_version WHERE is_applied = 1`)
-	if err != nil {
-		return err
-	}
-	applied := make(map[int64]bool)
-	for rows.Next() {
-		var version int64
-		if err := rows.Scan(&version); err != nil {
-			_ = rows.Close()
-			return err
+	// The rows are closed before any migration is inspected, so the scan lives in
+	// its own function and releases them with a defer.
+	applied, err := func() (map[int64]bool, error) {
+		rows, err := db.Query(`SELECT version_id FROM goose_db_version WHERE is_applied = 1`)
+		if err != nil {
+			return nil, err
 		}
-		applied[version] = true
-	}
-	err = rows.Err()
-	_ = rows.Close()
+		defer func() { _ = rows.Close() }()
+		applied := make(map[int64]bool)
+		for rows.Next() {
+			var version int64
+			if err := rows.Scan(&version); err != nil {
+				return nil, err
+			}
+			applied[version] = true
+		}
+		return applied, rows.Err()
+	}()
 	if err != nil {
 		return err
 	}

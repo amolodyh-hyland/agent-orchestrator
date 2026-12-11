@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
+// Limits on Project context sources, bindings and instructions.
 const (
 	MaxProjectContextSourceReferenceBytes = 128
 	MaxProjectContextMachineIDBytes       = 128
@@ -25,8 +26,10 @@ const (
 // registered by a different owner.
 var ErrProjectContextSourceOwned = errors.New("project context source reference is owned by another owner")
 
+// ProjectContextSourceKind says where a Project context attachment's content comes from.
 type ProjectContextSourceKind string
 
+// Project context source kinds.
 const (
 	ProjectContextInlineText       ProjectContextSourceKind = "inline_text"
 	ProjectContextRepoRelativeFile ProjectContextSourceKind = "repo_relative_file"
@@ -34,8 +37,10 @@ const (
 	ProjectContextImportedBundle   ProjectContextSourceKind = "explicitly_imported_bundle"
 )
 
+// ProjectContextRole selects which sessions a context attachment or instruction applies to.
 type ProjectContextRole string
 
+// Project context roles.
 const (
 	ProjectContextRoleShared      ProjectContextRole = "shared"
 	ProjectContextRoleWorker      ProjectContextRole = "worker"
@@ -44,6 +49,7 @@ const (
 	ProjectContextRoleChat        ProjectContextRole = "chat"
 )
 
+// Enum lists every Project context role for the API schema.
 func (ProjectContextRole) Enum() []interface{} {
 	return []interface{}{
 		ProjectContextRoleShared,
@@ -54,8 +60,10 @@ func (ProjectContextRole) Enum() []interface{} {
 	}
 }
 
+// ProjectContextOwnerKind says whether the project or a user owns a context source.
 type ProjectContextOwnerKind string
 
+// Project context owner kinds.
 const (
 	ProjectContextOwnerProject ProjectContextOwnerKind = "project"
 	ProjectContextOwnerUser    ProjectContextOwnerKind = "user"
@@ -87,7 +95,7 @@ type ProjectContextAttachment struct {
 // Validate rejects malformed references before they can be persisted as a
 // Project revision.
 func (a ProjectContextAttachment) Validate() error {
-	if !validContextToken(a.ID, 128) {
+	if !validContextToken(a.ID) {
 		return errors.Errorf("project context attachment id must be 1-128 ASCII letters, digits, '_' or '-'")
 	}
 	if a.Position < 0 {
@@ -147,15 +155,15 @@ func (a ProjectContextAttachment) Validate() error {
 			return errors.Errorf("project context attachment %q exceeds the %d MiB limit", a.ID, MaxProjectContextAttachmentBytes/(1<<20))
 		}
 	case ProjectContextRepoRelativeFile:
-		if !validContextToken(a.SourceRef, MaxProjectContextSourceReferenceBytes) || strings.TrimSpace(a.MachineID) == "" || a.Text != "" {
+		if !validContextToken(a.SourceRef) || strings.TrimSpace(a.MachineID) == "" || a.Text != "" {
 			return errors.Errorf("repo-relative project context attachment %q requires an opaque source reference and machine id", a.ID)
 		}
 	case ProjectContextMachineLocalFile:
-		if !validContextToken(a.SourceRef, MaxProjectContextSourceReferenceBytes) || strings.TrimSpace(a.MachineID) == "" || a.Text != "" {
+		if !validContextToken(a.SourceRef) || strings.TrimSpace(a.MachineID) == "" || a.Text != "" {
 			return errors.Errorf("machine-local project context attachment %q requires an opaque source reference and machine id", a.ID)
 		}
 	case ProjectContextImportedBundle:
-		if !validContextToken(a.SourceRef, MaxProjectContextSourceReferenceBytes) || a.MachineID != "" || a.Text != "" {
+		if !validContextToken(a.SourceRef) || a.MachineID != "" || a.Text != "" {
 			return errors.Errorf("imported project context attachment %q requires an opaque source reference", a.ID)
 		}
 	default:
@@ -164,8 +172,10 @@ func (a ProjectContextAttachment) Validate() error {
 	return nil
 }
 
-func validContextToken(value string, max int) bool {
-	if len(value) == 0 || len(value) > max {
+// validContextToken accepts a non-empty identifier of letters, digits, '_' and '-' no longer than
+// MaxProjectContextSourceReferenceBytes.
+func validContextToken(value string) bool {
+	if value == "" || len(value) > MaxProjectContextSourceReferenceBytes {
 		return false
 	}
 	for _, r := range value {
@@ -177,8 +187,10 @@ func validContextToken(value string, max int) bool {
 	return true
 }
 
+// ProjectContextAvailability says whether a manifest entry's content could be materialized.
 type ProjectContextAvailability string
 
+// Project context availability states.
 const (
 	ProjectContextAvailable     ProjectContextAvailability = "available"
 	ProjectContextReferenceOnly ProjectContextAvailability = "reference_only"
@@ -202,6 +214,7 @@ type ProjectContextManifest struct {
 	Digest             string                        `json:"digest"`
 }
 
+// ProjectContextManifestEntry is one attachment in a session's manifest, with its digest, size and availability.
 type ProjectContextManifestEntry struct {
 	Binding      ProjectContextAttachment   `json:"binding"`
 	SourceDigest string                     `json:"sourceDigest,omitempty"`

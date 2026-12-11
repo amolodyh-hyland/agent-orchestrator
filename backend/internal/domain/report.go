@@ -257,8 +257,10 @@ type ReportDeliveryReceipt struct {
 	AcceptedAt             time.Time
 }
 
+// ReportReceiptState is how far a report's delivery to the chat has progressed.
 type ReportReceiptState string
 
+// Report receipt states, from queued by AO through native acceptance.
 const (
 	ReportReceiptQueued            ReportReceiptState = "ao_queued"
 	ReportReceiptUnknown           ReportReceiptState = "unknown"
@@ -268,6 +270,7 @@ const (
 	ReportReceiptPromptSubmitted   ReportReceiptState = "prompt_submitted"
 )
 
+// Accepted reports whether the provider has taken the report into the conversation.
 func (r ReportDeliveryReceipt) Accepted() bool {
 	return r.State == ReportReceiptNativeAccepted || r.State == ReportReceiptPromptSubmitted
 }

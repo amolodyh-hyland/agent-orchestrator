@@ -12,6 +12,7 @@ type libraryAffectedSessions interface {
 	ListLibrarySessionsByApproval(context.Context, string) ([]domain.SessionID, error)
 }
 
+// SetTaskLibraryLifecycle installs the lifecycle used to fence and stop runtimes on revocation.
 func (s *Service) SetTaskLibraryLifecycle(lifecycle ports.TaskLibraryLifecycle) {
 	s.revokeMu.Lock()
 	defer s.revokeMu.Unlock()

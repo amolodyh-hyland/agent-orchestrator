@@ -165,6 +165,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	return created, nil
 }
 
+// ResolveDelivery marks a report as delivered elsewhere, requiring a note.
 func (s *Service) ResolveDelivery(ctx context.Context, reportID, resolution, note string) error {
 	if s == nil || s.store == nil {
 		return errors.New("report: store is required")
