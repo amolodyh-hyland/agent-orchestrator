@@ -2,7 +2,6 @@ package linkpreview
 
 import (
 	"context"
-	"errors"
 	"net"
 	"net/http"
 	"net/netip"
@@ -10,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 var errUnsafeDestination = errors.New("link preview requires a public HTTP(S) destination")
@@ -90,7 +91,11 @@ func publicPreviewClient(lookup lookupAddresses, dial dialAddress) *http.Client 
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: fetchTimeout}).DialContext
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		base = &http.Transport{}
+	}
+	transport := base.Clone()
 	transport.Proxy = nil
 	transport.ResponseHeaderTimeout = fetchTimeout
 	transport.IdleConnTimeout = 30 * time.Second

@@ -2,9 +2,9 @@ package store
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -18,7 +18,7 @@ func (s *Store) ConversationBranchHasDeliveredTurn(ctx context.Context, conversa
 		ConversationID: conversationID, BranchID: branchID,
 	})
 	if err != nil {
-		return false, fmt.Errorf("check delivered turns on branch %s: %w", branchID, err)
+		return false, errors.Errorf("check delivered turns on branch %s: %w", branchID, err)
 	}
 	return delivered, nil
 }
@@ -28,7 +28,7 @@ func (s *Store) ConversationBranchHasDeliveredTurn(ctx context.Context, conversa
 func (s *Store) RunningConversationTurns(ctx context.Context, conversationID string) ([]domain.ConversationTurn, error) {
 	rows, err := s.qr.SelectRunningConversationTurns(ctx, conversationID)
 	if err != nil {
-		return nil, fmt.Errorf("select running turns: %w", err)
+		return nil, errors.Errorf("select running turns: %w", err)
 	}
 	return s.startupConversationTurns(ctx, conversationID, rows), nil
 }
@@ -42,19 +42,19 @@ func (s *Store) ConversationProviderScopeRows(
 		ConversationID: conversationID, ProviderScopeID: providerScopeID,
 	})
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("select scope turns: %w", err)
+		return nil, nil, nil, errors.Errorf("select scope turns: %w", err)
 	}
 	messageRows, err := s.qr.SelectConversationMessagesInScope(ctx, gen.SelectConversationMessagesInScopeParams{
 		ConversationID: conversationID, ProviderScopeID: providerScopeID,
 	})
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("select scope messages: %w", err)
+		return nil, nil, nil, errors.Errorf("select scope messages: %w", err)
 	}
 	activityRows, err := s.qr.SelectConversationActivitiesInScope(ctx, gen.SelectConversationActivitiesInScopeParams{
 		ConversationID: conversationID, ProviderScopeID: providerScopeID,
 	})
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("select scope activities: %w", err)
+		return nil, nil, nil, errors.Errorf("select scope activities: %w", err)
 	}
 	turns := s.startupConversationTurns(ctx, conversationID, turnRows)
 	var messages []domain.ConversationMessage

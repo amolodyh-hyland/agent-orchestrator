@@ -1,19 +1,21 @@
 package factoryrun
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type feedbackStore interface {
@@ -111,7 +113,7 @@ func (s *Service) admitReview(ctx context.Context, run domain.FactoryRun, receip
 		if previous.Round == receipt.Round {
 			a, _ := json.Marshal(previous)
 			b, _ := json.Marshal(receipt)
-			if string(a) == string(b) {
+			if bytes.Equal(a, b) {
 				return true, nil
 			}
 			return false, invalid("A review round is immutable; start a separately authorized new pass")

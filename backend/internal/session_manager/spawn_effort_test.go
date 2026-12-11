@@ -27,9 +27,9 @@ func TestValidateSpawnEffort(t *testing.T) {
 		{name: "hermes", harness: domain.HarnessHermes, effort: "high"},
 		{name: "copilot supported", harness: domain.HarnessCopilot, effort: "high"},
 		{name: "copilot unsupported", harness: domain.HarnessCopilot, effort: "ultra", wantErr: true, wantMessage: "low, medium, high, xhigh, max"},
-		{name: "gemini unsupported", harness: domain.HarnessGemini, effort: "high", wantErr: true, wantMessage: `harness "gemini"`, wantList: "claude-code, codex, command-code, hermes, copilot"},
-		{name: "cursor unsupported", harness: domain.HarnessCursor, effort: "high", wantErr: true, wantMessage: `harness "cursor"`, wantList: "claude-code, codex, command-code, hermes, copilot"},
-		{name: "opencode unsupported", harness: domain.HarnessOpenCode, effort: "high", wantErr: true, wantMessage: `harness "opencode"`, wantList: "claude-code, codex, command-code, hermes, copilot"},
+		{name: "gemini unsupported", harness: domain.HarnessGemini, effort: "high", wantErr: true, wantMessage: `harness "gemini"`, wantList: "codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, and open-interpreter"},
+		{name: "cursor unsupported", harness: domain.HarnessCursor, effort: "high", wantErr: true, wantMessage: `harness "cursor"`, wantList: "codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, and open-interpreter"},
+		{name: "opencode unsupported", harness: domain.HarnessOpenCode, effort: "high", wantErr: true, wantMessage: `harness "opencode"`, wantList: "codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, and open-interpreter"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

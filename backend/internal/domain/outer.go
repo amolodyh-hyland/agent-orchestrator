@@ -5,8 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ErrOuterHeld signals that exact native authority or a supported adapter is missing.
@@ -104,6 +105,7 @@ type OuterCaller struct {
 	ReviewResult *OuterReviewResultScope
 }
 
+// OuterReviewResultScope names the single review run, head and generation a scoped caller may submit a result for.
 type OuterReviewResultScope struct {
 	ReviewID   string `json:"reviewId"`
 	RunID      string `json:"runId"`

@@ -4,14 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"mime"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -19,17 +18,17 @@ import (
 // It returns false when another launch path already wrote the immutable snapshot.
 func (s *Store) CreateProjectContextSnapshot(ctx context.Context, manifest domain.ProjectContextManifest) (bool, error) {
 	if manifest.SessionID == "" {
-		return false, fmt.Errorf("project context snapshot requires a session id")
+		return false, errors.Errorf("project context snapshot requires a session id")
 	}
 	if manifest.ProjectRevision < 0 || manifest.CreatedAt.IsZero() {
-		return false, fmt.Errorf("project context snapshot has invalid revision or creation time")
+		return false, errors.Errorf("project context snapshot has invalid revision or creation time")
 	}
 	if err := manifest.VerifyDigest(); err != nil {
 		return false, err
 	}
 	data, err := json.Marshal(manifest)
 	if err != nil {
-		return false, fmt.Errorf("marshal project context snapshot: %w", err)
+		return false, errors.Errorf("marshal project context snapshot: %w", err)
 	}
 	var projectID sql.NullString
 	if manifest.ProjectID != "" {
@@ -46,7 +45,7 @@ func (s *Store) CreateProjectContextSnapshot(ctx context.Context, manifest domai
 		CreatedAt:       manifest.CreatedAt,
 	})
 	if err != nil {
-		return false, fmt.Errorf("create project context snapshot for session %s: %w", manifest.SessionID, err)
+		return false, errors.Errorf("create project context snapshot for session %s: %w", manifest.SessionID, err)
 	}
 	return rows == 1, nil
 }
@@ -58,20 +57,20 @@ func (s *Store) GetProjectContextSnapshot(ctx context.Context, id domain.Session
 		return domain.ProjectContextManifest{}, false, nil
 	}
 	if err != nil {
-		return domain.ProjectContextManifest{}, false, fmt.Errorf("get project context snapshot for session %s: %w", id, err)
+		return domain.ProjectContextManifest{}, false, errors.Errorf("get project context snapshot for session %s: %w", id, err)
 	}
 	var manifest domain.ProjectContextManifest
 	if err := json.Unmarshal([]byte(row.ManifestJson), &manifest); err != nil {
-		return domain.ProjectContextManifest{}, false, fmt.Errorf("decode project context snapshot for session %s: %w", id, err)
+		return domain.ProjectContextManifest{}, false, errors.Errorf("decode project context snapshot for session %s: %w", id, err)
 	}
 	if manifest.SessionID != id || manifest.Digest != row.Digest || manifest.ProjectRevision != row.ProjectRevision {
-		return domain.ProjectContextManifest{}, false, fmt.Errorf("project context snapshot for session %s does not match its index", id)
+		return domain.ProjectContextManifest{}, false, errors.Errorf("project context snapshot for session %s does not match its index", id)
 	}
 	if row.ProjectID.Valid && manifest.ProjectID != domain.ProjectID(row.ProjectID.String) {
-		return domain.ProjectContextManifest{}, false, fmt.Errorf("project context snapshot for session %s has a different project id", id)
+		return domain.ProjectContextManifest{}, false, errors.Errorf("project context snapshot for session %s has a different project id", id)
 	}
 	if err := manifest.VerifyDigest(); err != nil {
-		return domain.ProjectContextManifest{}, false, fmt.Errorf("verify project context snapshot for session %s: %w", id, err)
+		return domain.ProjectContextManifest{}, false, errors.Errorf("verify project context snapshot for session %s: %w", id, err)
 	}
 	return manifest, true, nil
 }
@@ -104,10 +103,10 @@ func upsertProjectContextLocalSource(ctx context.Context, q *gen.Queries, source
 		UpdatedAt:    source.UpdatedAt,
 	})
 	if err != nil {
-		return fmt.Errorf("upsert project context local source %s: %w", source.SourceRef, err)
+		return errors.Errorf("upsert project context local source %s: %w", source.SourceRef, err)
 	}
 	if rows == 0 {
-		return fmt.Errorf("project context local source %s: %w", source.SourceRef, domain.ErrProjectContextSourceOwned)
+		return errors.Errorf("project context local source %s: %w", source.SourceRef, domain.ErrProjectContextSourceOwned)
 	}
 	return nil
 }
@@ -216,7 +215,7 @@ func (s *Store) GetProjectContextLocalSource(ctx context.Context, sourceRef stri
 		return domain.ProjectContextLocalSourceRecord{}, false, nil
 	}
 	if err != nil {
-		return domain.ProjectContextLocalSourceRecord{}, false, fmt.Errorf("get project context local source %s: %w", sourceRef, err)
+		return domain.ProjectContextLocalSourceRecord{}, false, errors.Errorf("get project context local source %s: %w", sourceRef, err)
 	}
 	return domain.ProjectContextLocalSourceRecord{
 		SourceRef:    row.SourceRef,
@@ -239,8 +238,8 @@ func validLocalContextRelativePath(value string) bool {
 	return clean != "." && clean != ".." && !strings.HasPrefix(clean, ".."+string(filepath.Separator))
 }
 
-func validLocalContextToken(value string, max int) bool {
-	if value == "" || len(value) > max {
+func validLocalContextToken(value string, limit int) bool {
+	if value == "" || len(value) > limit {
 		return false
 	}
 	for _, r := range value {
@@ -254,22 +253,22 @@ func validLocalContextToken(value string, max int) bool {
 
 func validateProjectContextLocalSource(source *domain.ProjectContextLocalSourceRecord) error {
 	if !validLocalContextToken(source.SourceRef, domain.MaxProjectContextSourceReferenceBytes) || strings.TrimSpace(source.MachineID) == "" || len(source.MachineID) > domain.MaxProjectContextMachineIDBytes || !filepath.IsAbs(source.RootPath) || !validLocalContextRelativePath(source.RelativePath) {
-		return fmt.Errorf("project context local source has an invalid reference, machine id, or path")
+		return errors.Errorf("project context local source has an invalid reference, machine id, or path")
 	}
 	if source.OwnerKind == "" {
 		source.OwnerKind = domain.ProjectContextOwnerUser
 	}
 	if source.OwnerKind != domain.ProjectContextOwnerUser && source.OwnerKind != domain.ProjectContextOwnerProject {
-		return fmt.Errorf("project context local source has an unsupported owner kind")
+		return errors.Errorf("project context local source has an unsupported owner kind")
 	}
 	if len(source.OwnerID) > 128 || (source.OwnerKind == domain.ProjectContextOwnerUser && strings.TrimSpace(source.OwnerID) == "") {
-		return fmt.Errorf("project context local source has an invalid owner id")
+		return errors.Errorf("project context local source has an invalid owner id")
 	}
 	if source.MediaType == "" || len(source.MediaType) > 128 {
-		return fmt.Errorf("project context local source requires a valid media type")
+		return errors.Errorf("project context local source requires a valid media type")
 	}
 	if _, _, err := mime.ParseMediaType(source.MediaType); err != nil {
-		return fmt.Errorf("project context local source has an invalid media type")
+		return errors.Errorf("project context local source has an invalid media type")
 	}
 	if source.RegisteredAt.IsZero() {
 		source.RegisteredAt = time.Now().UTC()

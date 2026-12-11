@@ -2,11 +2,11 @@ package daemon
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"os"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/multicahost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/multicasupervisor"
 )
@@ -29,7 +29,7 @@ func wireMulticaSupervisorWith(
 	}
 	path, err := executable()
 	if err != nil {
-		return nil, func() {}, fmt.Errorf("resolve AO executable for Multica host: %w", err)
+		return nil, func() {}, errors.Errorf("resolve AO executable for Multica host: %w", err)
 	}
 	config := multicasupervisor.Config{
 		Enabled:     true,

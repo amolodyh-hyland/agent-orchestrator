@@ -1,4 +1,3 @@
-import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -18,6 +17,7 @@ import { useMulticaLinksStore } from "../stores/multica-links-store";
 import { useMulticaSyncStore } from "../stores/multica-sync-store";
 import { CLOUD_PROJECT_KIND, sessionIsActive, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { Button } from "./ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Checkbox } from "./ui/checkbox";
 import { Label } from "./ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
@@ -202,20 +202,18 @@ export function MulticaSendToAoDialog() {
 	if (!received) return null;
 
 	return (
-		<Dialog.Root open={open} onOpenChange={(nextOpen) => {
+		<Dialog open={open} onOpenChange={(nextOpen) => {
 			if (nextOpen) {
 				setOpen(true);
 			} else if (!inFlight.current) {
 				close();
 			}
 		}}>
-			<Dialog.Portal>
-				<Dialog.Overlay className="dialog-overlay data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out" />
-				<Dialog.Content className="fixed left-1/2 top-1/2 z-overlay w-dialog-xl -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border border-border bg-popover p-0 text-popover-foreground shadow-xl data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none">
-					<Dialog.Title className="settings-dialog-title px-4 pt-3">{t("multica.send.title")}</Dialog.Title>
+				<DialogContent showCloseButton={false} className="w-dialog-xl overflow-hidden p-0">
+					<DialogTitle className="settings-dialog-title px-4 pt-3">{t("multica.send.title")}</DialogTitle>
 					{received.request.ok ? (
 						<>
-							<Dialog.Description className="sr-only">{t("multica.send.description")}</Dialog.Description>
+							<DialogDescription className="sr-only">{t("multica.send.description")}</DialogDescription>
 							<div className="space-y-4 px-4 py-3">
 								<div className="space-y-1">
 									<p className="text-sm font-medium">{issue?.issueIdentifier}</p>
@@ -294,8 +292,7 @@ export function MulticaSendToAoDialog() {
 							</div>
 						</>
 					)}
-				</Dialog.Content>
-			</Dialog.Portal>
-		</Dialog.Root>
+				</DialogContent>
+		</Dialog>
 	);
 }

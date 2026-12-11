@@ -15,6 +15,8 @@ import (
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // LibraryBytesHash hashes exact bytes without normalizing text.
@@ -27,19 +29,19 @@ func libraryFrame(s string) string { return strconv.Itoa(len(s)) + ":" + s + "\n
 // ValidateLibraryPath rejects unsafe or noncanonical portable paths.
 func ValidateLibraryPath(path string) error {
 	if path == "" || len(path) > 1024 || !utf8.ValidString(path) || !norm.NFC.IsNormalString(path) || strings.ContainsAny(path, "\\:") {
-		return fmt.Errorf("invalid_path")
+		return errors.Errorf("invalid_path")
 	}
 	parts := strings.Split(path, "/")
 	if len(parts) > 16 {
-		return fmt.Errorf("invalid_path")
+		return errors.Errorf("invalid_path")
 	}
 	for _, part := range parts {
 		if part == "" || part == "." || part == ".." {
-			return fmt.Errorf("invalid_path")
+			return errors.Errorf("invalid_path")
 		}
 		for _, r := range part {
 			if unicode.IsControl(r) {
-				return fmt.Errorf("invalid_path")
+				return errors.Errorf("invalid_path")
 			}
 		}
 	}
@@ -49,18 +51,18 @@ func ValidateLibraryPath(path string) error {
 // ComputeContentHash hashes all declared semantic inputs using v1 framing.
 func (e LibraryEntry) ComputeContentHash() (string, error) {
 	if e.SchemaVersion != 1 {
-		return "", fmt.Errorf("unsupported_schema")
+		return "", errors.Errorf("unsupported_schema")
 	}
 	switch e.Kind {
 	case "rule", "persona", "skill", "prompt_command", "executable_command", "hook":
 	default:
-		return "", fmt.Errorf("unsupported_kind")
+		return "", errors.Errorf("unsupported_kind")
 	}
 	if err := ValidateLibraryPath(e.EntryPoint); err != nil {
 		return "", err
 	}
 	if e.Format == "" || len(e.Files) == 0 || len(e.Files) > MaxLibraryFiles {
-		return "", fmt.Errorf("invalid_entry")
+		return "", errors.Errorf("invalid_entry")
 	}
 	files := append([]LibraryFile(nil), e.Files...)
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
@@ -77,15 +79,15 @@ func (e LibraryEntry) ComputeContentHash() (string, error) {
 		}
 		key := cases.Fold().String(f.Path)
 		if seen[key] {
-			return "", fmt.Errorf("path_collision")
+			return "", errors.Errorf("path_collision")
 		}
 		seen[key] = true
 		if f.Mode != "text" || f.SizeBytes < 0 || f.SizeBytes > MaxLibraryFileBytes || !ValidLibraryHash(f.SHA256) {
-			return "", fmt.Errorf("invalid_file")
+			return "", errors.Errorf("invalid_file")
 		}
 		total += f.SizeBytes
 		if total > MaxLibraryEntryBytes {
-			return "", fmt.Errorf("entry_limit")
+			return "", errors.Errorf("entry_limit")
 		}
 		found = found || f.Path == e.EntryPoint
 		for _, s := range []string{f.Path, f.Mode, strconv.FormatInt(f.SizeBytes, 10), f.SHA256} {
@@ -93,14 +95,14 @@ func (e LibraryEntry) ComputeContentHash() (string, error) {
 		}
 	}
 	if !found {
-		return "", fmt.Errorf("missing_entry_point")
+		return "", errors.Errorf("missing_entry_point")
 	}
 	reqs := append([]string(nil), e.Requirements...)
 	sort.Strings(reqs)
 	unique := reqs[:0]
 	for _, r := range reqs {
 		if !utf8.ValidString(r) || r == "" {
-			return "", fmt.Errorf("invalid_requirement")
+			return "", errors.Errorf("invalid_requirement")
 		}
 		if len(unique) == 0 || unique[len(unique)-1] != r {
 			unique = append(unique, r)
@@ -120,12 +122,12 @@ func (s LibraryStagedEntry) Verify() error {
 		return err
 	}
 	if hash != s.Entry.ContentHash || len(s.Content) != len(s.Entry.Files) {
-		return fmt.Errorf("digest_mismatch")
+		return errors.Errorf("digest_mismatch")
 	}
 	for _, f := range s.Entry.Files {
 		data, ok := s.Content[f.Path]
 		if !ok || !utf8.ValidString(data) || strings.ContainsRune(data, 0) || int64(len(data)) != f.SizeBytes || LibraryBytesHash([]byte(data)) != f.SHA256 {
-			return fmt.Errorf("digest_mismatch")
+			return errors.Errorf("digest_mismatch")
 		}
 	}
 	return nil
@@ -147,7 +149,7 @@ func LibraryRecordDigest(frame string, value any) (string, error) {
 // CanonicalLibraryJSON rejects duplicate keys, fractional numbers and invalid Unicode.
 func CanonicalLibraryJSON(data []byte) ([]byte, error) {
 	if !utf8.Valid(data) {
-		return nil, fmt.Errorf("invalid_utf8")
+		return nil, errors.Errorf("invalid_utf8")
 	}
 	if err := validLibraryEscapes(data); err != nil {
 		return nil, err
@@ -159,7 +161,7 @@ func CanonicalLibraryJSON(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	if _, err := decoder.Token(); err != io.EOF {
-		return nil, fmt.Errorf("trailing_json")
+		return nil, errors.Errorf("trailing_json")
 	}
 	var b strings.Builder
 	if err := writeLibraryJSON(&b, value); err != nil {
@@ -175,13 +177,13 @@ func validLibraryEscapes(data []byte) error {
 		}
 		i++
 		if i >= len(data) {
-			return fmt.Errorf("invalid_escape")
+			return errors.Errorf("invalid_escape")
 		}
 		if data[i] != 'u' {
 			continue
 		}
 		if i+4 >= len(data) {
-			return fmt.Errorf("invalid_escape")
+			return errors.Errorf("invalid_escape")
 		}
 		v, err := strconv.ParseUint(string(data[i+1:i+5]), 16, 16)
 		if err != nil {
@@ -190,15 +192,15 @@ func validLibraryEscapes(data []byte) error {
 		i += 4
 		if v >= 0xD800 && v <= 0xDBFF {
 			if i+6 >= len(data) || string(data[i+1:i+3]) != "\\u" {
-				return fmt.Errorf("unpaired_surrogate")
+				return errors.Errorf("unpaired_surrogate")
 			}
 			low, err := strconv.ParseUint(string(data[i+3:i+7]), 16, 16)
 			if err != nil || low < 0xDC00 || low > 0xDFFF {
-				return fmt.Errorf("unpaired_surrogate")
+				return errors.Errorf("unpaired_surrogate")
 			}
 			i += 6
 		} else if v >= 0xDC00 && v <= 0xDFFF {
-			return fmt.Errorf("unpaired_surrogate")
+			return errors.Errorf("unpaired_surrogate")
 		}
 	}
 	return nil
@@ -220,10 +222,10 @@ func readLibraryJSON(d *json.Decoder) (any, error) {
 				}
 				k, ok := key.(string)
 				if !ok {
-					return nil, fmt.Errorf("invalid_key")
+					return nil, errors.Errorf("invalid_key")
 				}
 				if _, ok := m[k]; ok {
-					return nil, fmt.Errorf("duplicate_key")
+					return nil, errors.Errorf("duplicate_key")
 				}
 				v, err := readLibraryJSON(d)
 				if err != nil {
@@ -246,14 +248,14 @@ func readLibraryJSON(d *json.Decoder) (any, error) {
 			_, err = d.Token()
 			return a, err
 		}
-		return nil, fmt.Errorf("invalid_json")
+		return nil, errors.Errorf("invalid_json")
 	case json.Number:
 		if strings.ContainsAny(string(t), ".eE") {
-			return nil, fmt.Errorf("integer_required")
+			return nil, errors.Errorf("integer_required")
 		}
 		value, err := strconv.ParseInt(string(t), 10, 64)
 		if err != nil {
-			return nil, fmt.Errorf("integer_range")
+			return nil, errors.Errorf("integer_range")
 		}
 		return json.Number(strconv.FormatInt(value, 10)), nil
 	default:
@@ -316,7 +318,7 @@ func writeLibraryJSON(b *strings.Builder, v any) error {
 		}
 		b.WriteByte('}')
 	default:
-		return fmt.Errorf("invalid_json_value")
+		return errors.Errorf("invalid_json_value")
 	}
 	return nil
 }

@@ -99,14 +99,14 @@ export const TopbarTab = memo(function TopbarTab({
 		if (accent === undefined) wrapperRef.current?.style.removeProperty("--project-accent");
 	}, [accent]);
 	const mainButtonClassName = cn(
-		"inline-flex h-full min-w-0 shrink-0 cursor-pointer items-center gap-2 text-left leading-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent/50",
+		"inline-flex h-full min-w-0 shrink-0 items-center gap-2 text-left leading-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent/50",
 		density === "comfortable" ? "px-3 text-control" : "px-2 text-xs",
 		isProminent && "font-semibold text-foreground",
 		!isProminent && "max-w-[200px]",
 		pane?.split && "max-w-24!",
 	);
 	const actionButtonClassName = cn(
-		"self-center inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-none text-passive opacity-0 pointer-events-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent/50 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-data-[active=true]:pointer-events-auto group-data-[active=true]:opacity-100",
+		"self-center inline-flex size-7 shrink-0 items-center justify-center rounded-none text-passive opacity-0 pointer-events-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent/50 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-data-[active=true]:pointer-events-auto group-data-[active=true]:opacity-100",
 	);
 	const startRename = () => {
 		setIsMenuOpen(false);
@@ -233,7 +233,7 @@ export const TopbarTab = memo(function TopbarTab({
 						)}
 					>
 						{isHead && !view.session ? (
-							<OrchestratorIcon aria-hidden="true" className="size-3.5 shrink-0" />
+							<OrchestratorIcon aria-hidden="true" className="size-icon-sm shrink-0" />
 						) : view.session ? (
 							<AgentAvatar className="size-terminal-agent-icon" decorative provider={view.session.provider} />
 						) : (
@@ -279,7 +279,7 @@ export const TopbarTab = memo(function TopbarTab({
 					type="button"
 				>
 					<span className="flex size-5 items-center justify-center">
-						<X aria-hidden="true" className="size-3.5" />
+						<X aria-hidden="true" className="size-icon-sm" />
 					</span>
 				</button>
 			) : null}
@@ -300,7 +300,7 @@ export const TopbarTab = memo(function TopbarTab({
 							type="button"
 						>
 							<span className="flex size-5 items-center justify-center">
-								<MoreVertical aria-hidden="true" className="size-3.5" />
+								<MoreVertical aria-hidden="true" className="size-icon-sm" />
 							</span>
 						</button>
 					</DropdownMenuTrigger>

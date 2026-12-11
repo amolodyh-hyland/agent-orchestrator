@@ -15,7 +15,7 @@ export function InlineTurnPlan(props: ComponentProps<typeof TurnPlan>) {
 	const todo = useContext(TodoContext);
 	if (todo?.plan === props.plan && todo.floating) return null;
 	const collapseKey = todo?.plan === props.plan ? todo.collapseKey : undefined;
-	return <TurnPlan key={collapseKey} {...props} collapseKey={collapseKey} toggleRef={todo?.plan === props.plan ? todo.toggleRef : undefined} />;
+	return <TurnPlan key={collapseKey} {...props} stateKey={collapseKey} toggleRef={todo?.plan === props.plan ? todo.toggleRef : undefined} />;
 }
 
 export function SessionTodoPanel({ snapshot, projectId, hostId, cloud, children }: {
@@ -99,7 +99,7 @@ export function SessionTodoLayout({ snapshot, placement, sessionKey, children }:
 		<div ref={viewport} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden empty:hidden" data-todo-placement={floating ? "top-right" : "default"}>
 			{children}
 			{floating && turn?.plan && <div className="absolute right-3 top-3 z-10 max-h-[calc(100%-1.5rem)] w-80 max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-xl bg-background shadow-lg" data-session-todo="">
-				<TurnPlan key={collapseKey} plan={turn.plan} live={turn.state === "running"} collapseKey={collapseKey} toggleRef={setFloatingToggle} onToggleBlur={releaseFloatingFocus} />
+				<TurnPlan key={collapseKey} plan={turn.plan} live={turn.state === "running"} stateKey={collapseKey} toggleRef={setFloatingToggle} onToggleBlur={releaseFloatingFocus} />
 			</div>}
 		</div>
 	</TodoContext.Provider>;

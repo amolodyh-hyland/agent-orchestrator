@@ -26,7 +26,6 @@ var outerResourceRoutes = []struct{ Prefix, Parameter, Kind string }{
 	{"/api/v1/reviews/{reviewSessionID}", "reviewSessionID", "review"},
 	{"/api/v1/reports/{reportId}", "reportId", "report"},
 	{"/api/v1/automations/{automationId}", "automationId", "automation"},
-	{"/api/v1/cues/{cueId}", "cueId", "cue"},
 	{"/api/v1/awake/sessions/{awakeId}", "awakeId", "awake"},
 	{"/api/v1/agents/accounts/sessions/{sessionId}", "sessionId", "session"},
 	{"/api/v1/shell-terminals/{handleId}", "handleId", "terminal"},

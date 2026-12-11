@@ -4,10 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -64,6 +64,7 @@ func (s *Store) checkOuterRunWrite(ctx context.Context, run domain.FactoryRun, e
 	return domain.ErrOuterHeld
 }
 
+// RequestOuterRunDecision records a decision request for the digest of a planned factory run action.
 func (s *Store) RequestOuterRunDecision(ctx context.Context, id, digest string) error {
 	e, ok := domain.OuterExecutionFrom(ctx)
 	if !ok || e.ActionID != id || !domain.SHA256Digest(digest) {

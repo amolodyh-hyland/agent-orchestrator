@@ -13,6 +13,9 @@ import (
 
 const forkContextRepairVersion int64 = 20261120041743565
 
+// The newest migration the installed fork had applied; later ones are what Open must still run.
+const forkInstalledThroughVersion int64 = 20261119061500000
+
 var postFork33280Migrations = strings.Fields(`20261022081903875_review_run_worker_notice.sql
 20261022084559932_review_run_worker_notice_attempts.sql
 20261028180000000_pr_details.sql
@@ -92,14 +95,15 @@ func openIntegrationPredecessor(t *testing.T, dir string, fork bool) *sql.DB {
 		if e.IsDir() || excluded[e.Name()] {
 			continue
 		}
-		if !fork {
-			var version int64
-			if _, err := fmt.Sscanf(e.Name(), "%d_", &version); err != nil {
-				t.Fatal(err)
-			}
-			if version >= openInterpreterMigrationVersion {
-				continue
-			}
+		var version int64
+		if _, err := fmt.Sscanf(e.Name(), "%d_", &version); err != nil {
+			t.Fatal(err)
+		}
+		if fork && version > forkInstalledThroughVersion {
+			continue
+		}
+		if !fork && version >= openInterpreterMigrationVersion {
+			continue
 		}
 		content, err := migrationsFS.ReadFile("migrations/" + e.Name())
 		if err != nil {

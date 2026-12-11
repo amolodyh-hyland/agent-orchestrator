@@ -119,7 +119,20 @@ func (c *commandContext) multicaAction(ctx context.Context, action string) (mult
 		transport = http.DefaultTransport
 	}
 	client.Transport = multicaStatusRoundTripper{base: transport, statusCode: &statusCode}
-	command := *c
+	c.hostMu.Lock()
+	hostID := c.hostID
+	c.hostMu.Unlock()
+	command := commandContext{
+		deps:                  c.deps,
+		host:                  c.host,
+		hostID:                hostID,
+		dryRun:                c.dryRun,
+		dry:                   c.dry,
+		cloud:                 c.cloud,
+		org:                   c.org,
+		fromSession:           c.fromSession,
+		browserResultObserver: c.browserResultObserver,
+	}
 	command.deps.HTTPClient = &client
 	err := command.doJSONPathWithHeadersAndTimeout(ctx, http.MethodPost, "/api/v1/multica/"+action, nil, &response, nil, multicaActionTimeout)
 	if err != nil {

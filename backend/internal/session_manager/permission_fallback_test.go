@@ -67,7 +67,7 @@ func TestChatSpawnCarriesThePermissionFallbackSetting(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			launcher := &recordingLauncher{}
-			mgr, store, _ := newChatManager(launcher)
+			mgr, store, _ := newChatManager(t, launcher)
 			project := store.projects[string(chatTestProject)]
 			project.Config.AgentConfig = domain.AgentConfig{
 				Permissions: ports.PermissionModeBypassPermissions, PermissionFallback: tc.fallback,

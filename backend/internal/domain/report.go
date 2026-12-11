@@ -1,11 +1,12 @@
 package domain
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const reportDeliveryPrefix = `<ao-report-delivery id="`
@@ -143,6 +144,18 @@ type ReportRecord struct {
 	DeliveryBatchID    string
 	DeliveryStatus     string
 	ResolutionNote     string
+	TargetSessionID    SessionID
+}
+
+// ReportLane is the queue a report waits in.
+type ReportLane struct {
+	ProjectID ProjectID
+	Target    SessionID
+}
+
+// Lane returns the report's queue.
+func (r ReportRecord) Lane() ReportLane {
+	return ReportLane{ProjectID: r.ProjectID, Target: r.TargetSessionID}
 }
 
 // ErrInvalidReport reports an invalid report or delivery transition input.
@@ -244,8 +257,10 @@ type ReportDeliveryReceipt struct {
 	AcceptedAt             time.Time
 }
 
+// ReportReceiptState is how far a report's delivery to the chat has progressed.
 type ReportReceiptState string
 
+// Report receipt states, from queued by AO through native acceptance.
 const (
 	ReportReceiptQueued            ReportReceiptState = "ao_queued"
 	ReportReceiptUnknown           ReportReceiptState = "unknown"
@@ -255,6 +270,7 @@ const (
 	ReportReceiptPromptSubmitted   ReportReceiptState = "prompt_submitted"
 )
 
+// Accepted reports whether the provider has taken the report into the conversation.
 func (r ReportDeliveryReceipt) Accepted() bool {
 	return r.State == ReportReceiptNativeAccepted || r.State == ReportReceiptPromptSubmitted
 }

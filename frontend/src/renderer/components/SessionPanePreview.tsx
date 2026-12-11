@@ -28,7 +28,7 @@ export function SessionPanePreview({ target, active, onClose }: { target: Sessio
 			<span className="min-w-0 flex-1 truncate text-xs" title={target.sessionId}>{session?.title || target.sessionId}</span>
 			{target.path && browserUrl ? <Button size="sm" variant="quiet" onClick={() => setBrowserUrl(undefined)}>{t("inspector.artifacts", { count: session?.artifactFiles?.length ?? 0 })}</Button> : null}
 			<Button size="sm" variant="quiet" onClick={() => navigate(target.projectId, target.sessionId, target.hostId)}>{t("sessionPane.goToSession")}</Button>
-			<Button size="icon-sm" variant="quiet" aria-label={t("sessionPane.closePreview")} onClick={onClose}><X className="size-4" /></Button>
+			<Button size="icon-sm" variant="quiet" aria-label={t("sessionPane.closePreview")} onClick={onClose}><X className="size-icon-md" /></Button>
 		</div>
 		<div className="min-h-0 flex-1">
 			{!session ? <p role="status" className="p-4 text-xs text-muted-foreground">{t(source.isLoading ? "session.statusChecking" : "session.notFound")}</p>

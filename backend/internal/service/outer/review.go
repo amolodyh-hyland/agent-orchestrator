@@ -2,19 +2,21 @@ package outer
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 )
 
+// Reviews triggers and cancels reviews on behalf of planned outer actions.
 type Reviews interface {
 	TriggerRequested(context.Context, domain.SessionID, reviewsvc.TriggerRequest) (reviewsvc.TriggerOutcome, error)
 	Cancel(context.Context, domain.SessionID) (reviewcore.CancelResult, error)
 }
 
+// SetReviews installs the review backend.
 func (s *Service) SetReviews(r Reviews) { s.reviews = r }
 
 func (s *Service) prepareReview(ctx context.Context, a *domain.OuterPlannedAction) error {

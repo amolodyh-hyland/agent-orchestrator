@@ -4,11 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -24,7 +23,7 @@ func (s *Store) CreateLibrarySessionSelection(ctx context.Context, parent domain
 		return false, err
 	}
 	if child.SchemaVersion != 1 || child.SessionID != parent.SessionID || child.ProjectID != parent.ProjectID || child.ProjectRevision != parent.ProjectRevision || child.ProjectContextDigest != parent.Digest || child.Role != parent.Role || child.Channel != parent.Channel || !domain.ValidLibraryID(child.SnapshotID) || child.RegistryRevision != expectedRegistryRevision {
-		return false, fmt.Errorf("invalid library child selection")
+		return false, errors.Errorf("invalid library child selection")
 	}
 	for _, entry := range child.Entries {
 		if entry.ApprovalID != "" {
@@ -32,7 +31,7 @@ func (s *Store) CreateLibrarySessionSelection(ctx context.Context, parent domain
 				return false, err
 			}
 		} else if len(entry.Content) > 0 {
-			return false, fmt.Errorf("unapproved library bytes")
+			return false, errors.Errorf("unapproved library bytes")
 		}
 	}
 	parentJSON, err := json.Marshal(parent)
@@ -73,7 +72,7 @@ func (s *Store) CreateLibrarySessionSelection(ctx context.Context, parent domain
 		// mode/kind/issue are published only at promotion. Promotion validates the
 		// pinned identity in its own transaction before making the row visible.
 		if session.ProjectID != parent.ProjectID || (!session.IsTaskPreparation && !librarySelectionMatchesSession(parent, session)) {
-			return fmt.Errorf("library selection session ownership mismatch")
+			return errors.Errorf("library selection session ownership mismatch")
 		}
 
 		var projectID sql.NullString
@@ -139,7 +138,7 @@ func (s *Store) GetLibrarySnapshot(ctx context.Context, id domain.SessionID) (do
 		return snapshot, false, err
 	}
 	if snapshot.SessionID != id || snapshot.ProjectContextDigest != parentDigest || snapshot.SnapshotDigest != digest {
-		return snapshot, false, fmt.Errorf("library snapshot index mismatch")
+		return snapshot, false, errors.Errorf("library snapshot index mismatch")
 	}
 	if err := snapshot.VerifyDigest(); err != nil {
 		return snapshot, false, err
@@ -177,7 +176,7 @@ func validatePreparedLibrarySelection(ctx context.Context, q *gen.Queries, db ge
 		return err
 	}
 	if getSessionRowToRecord(row).ProjectID != rec.ProjectID {
-		return fmt.Errorf("library selection session ownership mismatch")
+		return errors.Errorf("library selection session ownership mismatch")
 	}
 	stored, err := q.GetProjectContextSnapshot(ctx, string(id))
 	if err != nil {
@@ -191,17 +190,18 @@ func validatePreparedLibrarySelection(ctx context.Context, q *gen.Queries, db ge
 		return err
 	}
 	if parent.SessionID != id || !librarySelectionMatchesSession(parent, rec) {
-		return fmt.Errorf("library selection promotion identity mismatch")
+		return errors.Errorf("library selection promotion identity mismatch")
 	}
 	return nil
 }
 
+// ListLibrarySessionsByApproval lists the sessions whose library snapshot was made under approvalID.
 func (s *Store) ListLibrarySessionsByApproval(ctx context.Context, approvalID string) ([]domain.SessionID, error) {
 	rows, err := s.readDB.QueryContext(ctx, "SELECT session_id,manifest_json FROM library_session_snapshots ORDER BY session_id")
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ids []domain.SessionID
 	for rows.Next() {
 		var id string
@@ -217,7 +217,7 @@ func (s *Store) ListLibrarySessionsByApproval(ctx context.Context, approvalID st
 			return nil, err
 		}
 		if snapshot.SessionID != domain.SessionID(id) {
-			return nil, fmt.Errorf("library snapshot session ownership mismatch")
+			return nil, errors.Errorf("library snapshot session ownership mismatch")
 		}
 		for _, e := range snapshot.Entries {
 			if e.ApprovalID == approvalID {

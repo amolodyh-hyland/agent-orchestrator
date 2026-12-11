@@ -5,11 +5,11 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -188,6 +188,7 @@ func (s *Store) checkOuterReviewResult(ctx context.Context, caller domain.OuterC
 	return domain.ErrOuterHeld
 }
 
+// CheckOuterReviewSubmission verifies a worker may submit a result for exactly the scoped review run.
 func (s *Store) CheckOuterReviewSubmission(ctx context.Context, workerID domain.SessionID, runs []string) error {
 	caller, scoped := domain.OuterCallerFrom(ctx)
 	if scoped && caller.ReviewResult != nil {

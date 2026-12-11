@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -56,7 +57,7 @@ func (c *conversation) listSkills(ctx context.Context, reload bool) ([]ports.Cha
 	var resp skillsListResponse
 	params := map[string]any{"cwds": []string{c.workdir}, "forceReload": reload}
 	if err := c.conn.request(ctx, "skills/list", params, &resp); err != nil {
-		return nil, fmt.Errorf("skills/list: %w", err)
+		return nil, errors.Errorf("skills/list: %w", err)
 	}
 	if resp.Data == nil {
 		return nil, ports.ErrChatSkillsNotReady

@@ -24,7 +24,7 @@ func (l *outerNativeLauncher) StartChat(ctx context.Context, cfg ChatStart) (Cha
 
 func TestOuterAsyncSetupKeepsExactNativeAuthorityWithoutOpeningPrompt(t *testing.T) {
 	launcher := &outerNativeLauncher{recordingLauncher: &recordingLauncher{}}
-	m, st, runtime := newChatManager(launcher)
+	m, st, runtime := newChatManager(t, launcher)
 	m.dataDir = t.TempDir()
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)

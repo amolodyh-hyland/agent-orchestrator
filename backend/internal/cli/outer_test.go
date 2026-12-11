@@ -69,7 +69,7 @@ func TestOuterMailboxCLIStaysOnInertRoutes(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
 		if r.URL.Path == "/internal/telemetry/cli-invoked" {
-			w.WriteHeader(204)
+			w.WriteHeader(http.StatusNoContent)
 			return w.Result(), nil
 		}
 		paths = append(paths, r.Method+" "+r.URL.Path)

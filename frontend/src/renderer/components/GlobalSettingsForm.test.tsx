@@ -17,8 +17,15 @@ import { EMPTY_LOCAL_SERVER_STATUS } from "../../shared/multica-local-server";
 import { useAnalyticsOptOutStore } from "../stores/analytics-opt-out-store";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { harnessSettingsSectionMock, triageLaunch } = vi.hoisted(() => ({
-	harnessSettingsSectionMock: vi.fn(), triageLaunch: vi.fn(),
+const { harnessSettingsSectionMock, triageLaunch, captureRendererEventMock } = vi.hoisted(() => ({
+	harnessSettingsSectionMock: vi.fn(),
+	triageLaunch: vi.fn(),
+	captureRendererEventMock: vi.fn().mockResolvedValue(true),
+}));
+
+vi.mock("../lib/telemetry", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/telemetry")>()),
+	captureRendererEvent: captureRendererEventMock,
 }));
 vi.mock("../lib/shell-context", () => ({ useShell: () => ({ daemonStatus: { state: "ready" } }) }));
 
@@ -127,10 +134,10 @@ vi.mock("../lib/bridge", () => ({
 		daemon: { getStatus: getDaemonStatus },
 		remotes: { list: vi.fn(async () => []) },
 		cliLink: {
-			setEnabled: vi.fn(async () => undefined),
 			inspect: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 			link: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 			unlink: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
+			addToPath: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 		},
 		updateSettings: {
 			get: getUpdate,
@@ -275,7 +282,7 @@ beforeEach(async () => {
 		saving: false,
 		saveError: false,
 	});
-	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, windowTranslucency: false, chatSendKeyMode: "enter", navigationGestures: true });
+	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, windowTranslucency: false, chatSendKeyMode: "enter", chatFollowUpMode: "queue", navigationGestures: true });
 	useTopbarTabsStore.setState({ overflow: "scroll", density: "comfortable", colorCoding: false });
 	for (const key of [TOPBAR_TABS_STORAGE_KEYS.overflow, TOPBAR_TABS_STORAGE_KEYS.density, TOPBAR_TABS_STORAGE_KEYS.colorCoding]) {
 		window.localStorage.removeItem(key);
@@ -286,6 +293,29 @@ beforeEach(async () => {
 });
 
 describe("GlobalSettingsForm", () => {
+	it("offers open orchestrator on project click on by default and saves the switch", async () => {
+		const user = userEvent.setup();
+		captureRendererEventMock.mockClear();
+		renderForm("general");
+		const toggle = screen.getByRole("switch", { name: "Open orchestrator on project click" });
+		expect(toggle).toHaveAttribute("aria-checked", "true");
+		await user.click(toggle);
+		expect(toggle).toHaveAttribute("aria-checked", "false");
+		expect(useUiStore.getState().openOrchestratorOnProjectClick).toBe(false);
+		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("false");
+		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+			opens_orchestrator: false,
+			source: "settings",
+		});
+		await user.click(toggle);
+		expect(toggle).toHaveAttribute("aria-checked", "true");
+		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("true");
+		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+			opens_orchestrator: true,
+			source: "settings",
+		});
+	});
+
 	it("saves the navigation gestures switch", async () => {
 		useUiStore.setState({ navigationGestures: false });
 		const user = userEvent.setup();
@@ -319,6 +349,23 @@ describe("GlobalSettingsForm", () => {
 		renderForm("general");
 		await screen.findByRole("switch", { name: "Developer mode" });
 		expect(screen.queryByRole("switch", { name: "Window transparency" })).not.toBeInTheDocument();
+	});
+
+	it("keeps Interface v2 in Appearance when Developer Mode changes", async () => {
+		useUiStore.setState({ newDesktopUi: true });
+		const user = userEvent.setup();
+		renderForm("general");
+		const appearance = screen.getByRole("heading", { name: "Appearance" }).closest("section")!;
+		const interfaceV2 = within(appearance).getByRole("switch", { name: "Interface v2" });
+		expect(interfaceV2).toHaveAttribute("aria-checked", "true");
+		await user.click(interfaceV2);
+		expect(window.localStorage.getItem("ao.newDesktopUi")).toBe("false");
+		expect(useUiStore.getState().newDesktopUi).toBe(false);
+		const developerMode = screen.getByRole("switch", { name: "Developer mode" });
+		await user.click(developerMode);
+		await user.click(developerMode);
+		expect(within(appearance).getByRole("switch", { name: "Interface v2" })).toHaveAttribute("aria-checked", "false");
+		expect(useUiStore.getState().newDesktopUi).toBe(false);
 	});
 
 	it("propagates a Harness focus target through the settings catalog", async () => {
@@ -537,7 +584,9 @@ describe("GlobalSettingsForm", () => {
 		const toggle = await screen.findByRole("switch", { name: "Experimental: software factory controls" });
 
 		await user.click(toggle);
-		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the software factory controls preference.");
+		// Other sections can show their own alerts (the Approvals list has no daemon here),
+		// so pick this one by its text and check it is announced as an alert.
+		expect(await screen.findByText("Could not save the software factory controls preference.")).toHaveAttribute("role", "alert");
 		expect(toggle).not.toBeChecked();
 	});
 
@@ -557,6 +606,24 @@ describe("GlobalSettingsForm", () => {
 		await user.click(await screen.findByRole("menuitem", { name: "Enter sends; Shift+Enter inserts newline" }));
 		expect(useUiStore.getState().chatSendKeyMode).toBe("enter");
 		expect(window.localStorage.getItem("ao.chatSendKeyMode")).toBe("enter");
+	});
+
+	it("selects and persists both mid-turn follow-up modes in General settings", async () => {
+		const user = userEvent.setup();
+		renderForm("general");
+		const preference = await screen.findByLabelText("While agent is working");
+		expect(preference).toHaveTextContent("Queue for next turn");
+
+		await user.click(preference);
+		await user.click(await screen.findByRole("menuitem", { name: "Steer running turn" }));
+		expect(useUiStore.getState().chatFollowUpMode).toBe("steer");
+		expect(window.localStorage.getItem("ao.chatFollowUpMode")).toBe("steer");
+		expect(preference).toHaveTextContent("Steer running turn");
+
+		await user.click(preference);
+		await user.click(await screen.findByRole("menuitem", { name: "Queue for next turn" }));
+		expect(useUiStore.getState().chatFollowUpMode).toBe("queue");
+		expect(window.localStorage.getItem("ao.chatFollowUpMode")).toBe("queue");
 	});
 
 	it("toggles sound notifications on and persists the change", async () => {
@@ -834,9 +901,11 @@ describe("GlobalSettingsForm", () => {
 		getVersion.mockResolvedValue("1.4.0-nightly.202608271030");
 		renderForm();
 		// The channel badge is gone (it repeated the channel picker); an installed
-		// nightly is identified by its full stamp under the base version.
+		// nightly shows its base version, with the full stamp in the label's
+		// tooltip and accessible name.
 		await waitFor(() => expect(screen.getByTestId("app-version")).toHaveTextContent("v1.4.0"));
-		expect(await screen.findByText("1.4.0-nightly.202608271030")).toBeInTheDocument();
+		expect(screen.getByTestId("app-version")).toHaveAttribute("title", "1.4.0-nightly.202608271030");
+		expect(screen.getByTestId("app-version")).toHaveAttribute("aria-label", "Current version - v1.4.0-nightly.202608271030");
 	});
 
 	it("shows a repeated timeout once and keeps manual retry available", async () => {
@@ -893,8 +962,8 @@ describe("GlobalSettingsForm", () => {
 		const statusLine = screen.getByTestId("update-status-line");
 		expect(statusLine).not.toHaveTextContent("Checking for updates…");
 		expect(statusLine.querySelector("svg")).toBeNull();
-		// The slot keeps one description line while the button owns the feedback.
-		expect(statusLine).toHaveClass("min-h-4");
+		// The row keeps the updater's last answer while the button owns the feedback.
+		expect(statusLine).not.toBeEmptyDOMElement();
 
 		act(() => finishCheck());
 		await waitFor(() => expect(button).toBeEnabled(), { timeout: 1_500 });
@@ -919,8 +988,10 @@ describe("GlobalSettingsForm", () => {
 
 		act(() => emit({ state: "not-available", checkedAt: Date.now(), requestId }));
 
-		await waitFor(() => expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version."), { timeout: 1_500 });
-		expect(button).toBeEnabled();
+		// The row shows the updater's answer at once; the button is released after
+		// the manual check's minimum visible time.
+		expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version.");
+		await waitFor(() => expect(button).toBeEnabled(), { timeout: 1_500 });
 	});
 
 	it("stops manual loading when a completed check is immediately followed by the restored staged update", async () => {
@@ -978,7 +1049,9 @@ describe("GlobalSettingsForm", () => {
 		renderForm();
 
 		const formatted = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "medium" }).format(checkedAt);
-		expect(await screen.findByTestId("update-checked-at")).toHaveTextContent(formatted);
+		// The row says how long ago; the exact time is the tooltip.
+		const checked = await screen.findByTestId("update-checked-at");
+		expect(checked.querySelector("[title]")).toHaveAttribute("title", formatted);
 		expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version.");
 	});
 

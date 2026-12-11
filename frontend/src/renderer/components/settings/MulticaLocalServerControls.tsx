@@ -241,7 +241,7 @@ export function MulticaLocalServerControls() {
 					<p>{t(failureKey(shownFailure.code) as MessageKey)}</p>
 					{shownFailure.detail ? (
 						<details>
-							<summary className="cursor-pointer">{t("multica.localServer.error.details")}</summary>
+							<summary className="">{t("multica.localServer.error.details")}</summary>
 							<pre className="mt-1 max-h-32 select-text overflow-auto whitespace-pre-wrap break-all text-muted-foreground">{shownFailure.detail}</pre>
 						</details>
 					) : null}

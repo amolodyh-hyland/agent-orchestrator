@@ -3,11 +3,11 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -76,6 +76,7 @@ func validateOuterReview(ctx context.Context, q *gen.Queries, a domain.OuterPlan
 	return nil
 }
 
+// OuterReviewSpec returns the planned review action the current execution is bound to.
 func (s *Store) OuterReviewSpec(ctx context.Context, op string, id domain.SessionID) (domain.OuterActionSpec, error) {
 	if err := s.CheckOuterOperation(ctx, op, "", id); err != nil {
 		return domain.OuterActionSpec{}, err
@@ -96,6 +97,7 @@ func (s *Store) OuterReviewSpec(ctx context.Context, op string, id domain.Sessio
 	return domain.OuterActionSpec{}, domain.ErrOuterHeld
 }
 
+// BindOuterReviewRequest ties a started review to its outer request and batch message.
 func (s *Store) BindOuterReviewRequest(ctx context.Context, reviewID, text, batchMessageID string) (domain.OuterRequest, error) {
 	review, found, err := s.GetReviewByID(ctx, reviewID)
 	if err != nil || !found {
@@ -129,6 +131,7 @@ func (s *Store) BindOuterReviewRequest(ctx context.Context, reviewID, text, batc
 	return r, s.CreateOuterRequest(ctx, r)
 }
 
+// RecordOuterReviewNoStart records that the review action definitively did not start.
 func (s *Store) RecordOuterReviewNoStart(ctx context.Context, id string) error {
 	e, ok := domain.OuterExecutionFrom(ctx)
 	if !ok || e.ActionID != id {

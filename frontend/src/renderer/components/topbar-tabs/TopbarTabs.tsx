@@ -266,7 +266,7 @@ export function TopbarTabs({
 						onClick={() => scrollByDirection(-1)}
 						type="button"
 					>
-						<ChevronLeft aria-hidden="true" className="size-4" />
+						<ChevronLeft aria-hidden="true" className="size-icon-md" />
 					</button>
 				</>
 			) : null}
@@ -279,7 +279,7 @@ export function TopbarTabs({
 						onClick={() => scrollByDirection(1)}
 						type="button"
 					>
-						<ChevronRight aria-hidden="true" className="size-4" />
+						<ChevronRight aria-hidden="true" className="size-icon-md" />
 					</button>
 				</>
 			) : null}

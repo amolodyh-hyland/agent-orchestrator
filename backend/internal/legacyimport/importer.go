@@ -2,12 +2,13 @@ package legacyimport
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -144,7 +145,7 @@ func importProject(ctx context.Context, store Store, record domain.ProjectRecord
 	if dryRun {
 		_, exists, err := store.GetProject(ctx, record.ID)
 		if err != nil {
-			return fmt.Errorf("lookup project %s: %w", record.ID, err)
+			return errors.Errorf("lookup project %s: %w", record.ID, err)
 		}
 		if exists {
 			rep.ProjectsSkipped++
@@ -157,7 +158,7 @@ func importProject(ctx context.Context, store Store, record domain.ProjectRecord
 	// between the existence check and the write is never overwritten.
 	inserted, err := store.InsertProjectIfAbsent(ctx, record)
 	if err != nil {
-		return fmt.Errorf("write project %s: %w", record.ID, err)
+		return errors.Errorf("write project %s: %w", record.ID, err)
 	}
 	if !inserted {
 		rep.ProjectsSkipped++

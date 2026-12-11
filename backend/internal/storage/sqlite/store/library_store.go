@@ -4,10 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -22,7 +21,7 @@ func readLibraryRegistry(ctx context.Context, db gen.DBTX) (domain.LibraryRegist
 	}
 	var state domain.LibraryRegistry
 	if err := json.Unmarshal([]byte(data), &state); err != nil {
-		return state, fmt.Errorf("decode library registry: %w", err)
+		return state, errors.Errorf("decode library registry: %w", err)
 	}
 	return state, nil
 }

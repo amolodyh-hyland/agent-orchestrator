@@ -91,7 +91,7 @@ export function TopbarTabGroup({
 				style={topbarNoDragStyle()}
 				type="button"
 			>
-				<Plus aria-hidden="true" className="size-3.5" />
+				<Plus aria-hidden="true" className="size-icon-sm" />
 			</button>
 		</div>
 	);

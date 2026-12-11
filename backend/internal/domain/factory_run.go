@@ -1,9 +1,10 @@
 package domain
 
 import (
-	"errors"
 	"regexp"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ErrRunConflict reports a stale version or changed immutable run intent.

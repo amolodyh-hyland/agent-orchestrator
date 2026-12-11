@@ -1,6 +1,22 @@
-import findUserFixtures from "../../../../../test/chat-find-user-source.json";
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { attachmentTypeLabel, formatAttachmentSize, labelInlineImages, proseBesideImages, removeInlineImagePath, splitInlineImagePaths, findUserMessageText, attachmentName, isFolderAttachmentPath, isImageAttachmentPath, stagedAttachmentParts } from "./messageAttachments";
+import findUserFixtures from "../../../../../test/chat-find-user-source.json";
+import {
+	attachmentName,
+	attachmentTypeLabel,
+	findUserMessageText,
+	formatAttachmentSize,
+	isFolderAttachmentPath,
+	isImageAttachmentPath,
+	labelInlineImages,
+	proseBesideImages,
+	removeInlineImagePath,
+	spawnAttachmentPaths,
+	splitInlineImagePaths,
+	stagedAttachmentParts,
+	withAttachmentReferences,
+	withSpawnAttachmentReferences,
+} from "./messageAttachments";
 
 const a = ".ao/attachments/attachment-a.png";
 const b = ".ao/attachments/attachment-b.png";
@@ -59,9 +75,9 @@ describe("inline image paths", () => {
 		expect(proseBesideImages(b, [])).toBe(b);
 	});
 
-	it("labels attached inline images for one-line surfaces and keeps the reference block", () => {
-		const block = `\n\nAttached files (read these files in the workspace):\n- ${a}\n- ${b}`;
-		expect(labelInlineImages(`make ${b} like ${a}${block}`)).toBe(`make [Image 2] like [Image 1]${block}`);
+	it("labels attached inline images for one-line surfaces, numbered in attachment order", () => {
+		expect(labelInlineImages(`make ${b} like ${a}`, [a, b])).toBe("make [Image 2] like [Image 1]");
+		expect(labelInlineImages(`see ${a}`, [])).toBe(`see ${a}`);
 	});
 });
 
@@ -85,5 +101,29 @@ describe("removeInlineImagePath", () => {
 describe("backend-compatible USER find source", () => {
 	it.each(findUserFixtures)("$name", ({ source, text }) => {
 		expect(findUserMessageText(source)).toBe(text);
+	});
+});
+
+describe("new chat attachment paths", () => {
+	it("names files as the daemon stages them", () => {
+		expect(spawnAttachmentPaths(["image/png", "image/jpeg", "text/plain", "text/markdown", "application/x-thing"])).toEqual([
+			".ao/attachments/attachment-1.png",
+			".ao/attachments/attachment-2.jpg",
+			".ao/attachments/attachment-3.txt",
+			".ao/attachments/attachment-4.md",
+			".ao/attachments/attachment-5.x-thing",
+		]);
+	});
+
+	it("writes references the message tiles read back", () => {
+		const text = withSpawnAttachmentReferences("look at this", [".ao/attachments/attachment-1.png"]);
+		expect(text).toBe("look at this\n\nAttached files (read these files in the workspace for context):\n- .ao/attachments/attachment-1.png");
+		expect(stagedAttachmentParts(text).attachments).toEqual([".ao/attachments/attachment-1.png"]);
+		expect(withSpawnAttachmentReferences("no files", [])).toBe("no files");
+	});
+
+	it("reads the composer's images and spawn's files when a brief carries both blocks", () => {
+		const text = withSpawnAttachmentReferences(withAttachmentReferences(`compare ${a} ${b}`, [a, b]), [".ao/attachments/attachment-1.png"]);
+		expect(stagedAttachmentParts(text)).toEqual({ body: `compare ${a} ${b}`, attachments: [a, b, ".ao/attachments/attachment-1.png"] });
 	});
 });

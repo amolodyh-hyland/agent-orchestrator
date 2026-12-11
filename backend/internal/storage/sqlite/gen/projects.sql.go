@@ -144,6 +144,47 @@ func (q *Queries) InsertProjectIfAbsent(ctx context.Context, arg InsertProjectIf
 	return result.RowsAffected()
 }
 
+const listArchivedProjects = `-- name: ListArchivedProjects :many
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, metadata_revision, instructions_json
+FROM projects WHERE archived_at IS NOT NULL ORDER BY id
+`
+
+// Archived projects keep their session prefix: their old branches and
+// worktrees were named after it, so a new project must not reuse it.
+func (q *Queries) ListArchivedProjects(ctx context.Context) ([]Project, error) {
+	rows, err := q.db.QueryContext(ctx, listArchivedProjects)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Project{}
+	for rows.Next() {
+		var i Project
+		if err := rows.Scan(
+			&i.ID,
+			&i.Path,
+			&i.RepoOriginURL,
+			&i.DisplayName,
+			&i.RegisteredAt,
+			&i.ArchivedAt,
+			&i.Config,
+			&i.Kind,
+			&i.MetadataRevision,
+			&i.InstructionsJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjects = `-- name: ListProjects :many
 SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, metadata_revision, instructions_json
 FROM projects WHERE archived_at IS NULL ORDER BY id

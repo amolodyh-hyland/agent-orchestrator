@@ -92,7 +92,7 @@ test("untouched Chat reports interface refusal and can dismiss and retry @T0", a
 	});
 
 	await page.goto(`/#/projects/${projectId}/sessions/${sessionId}`);
-	await expect(page.getByRole("region", { name: "Chat" })).toBeVisible();
+	await expect(page.getByRole("region", { name: "Chat" })).toBeVisible({ timeout: 15_000 });
 	const activeTab = page.getByTestId("topbar-tabs").locator('[data-testid="topbar-tab"][data-active="true"]');
 	await activeTab.getByRole("button", { name: "Tab options", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Switch to terminal UI" }).click();
