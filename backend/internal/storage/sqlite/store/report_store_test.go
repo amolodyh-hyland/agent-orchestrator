@@ -379,7 +379,7 @@ func TestReportStoreRecoversBatchClaimBeforeDeferral(t *testing.T) {
 	if count, err := s.DeferReportBatch(ctx, sess.ProjectID, "old-token", now.Add(time.Hour), "stale refusal"); err != nil || count != 0 {
 		t.Fatalf("stale deferral count=%d err=%v", count, err)
 	}
-	if count, err := s.AcknowledgeReportBatch(ctx, sess.ProjectID, "old-token", now); err != nil || count != 0 {
+	if count, err := s.AcknowledgeReportBatch(ctx, sess.ProjectID, "old-token", now, ""); err != nil || count != 0 {
 		t.Fatalf("stale acknowledgement count=%d err=%v", count, err)
 	}
 	if count, err := s.DeferReportBatch(ctx, sess.ProjectID, "new-token", now.Add(time.Minute), "refused"); err != nil || count != 1 {
@@ -422,8 +422,14 @@ func TestReportStoreDurableBatchIdentityExcludesLaterReportsOnRetry(t *testing.T
 	if err != nil || len(retried) != 2 || retried[0].DeliveryBatchID != batchID {
 		t.Fatalf("retried = %+v, err = %v", retried, err)
 	}
-	if _, err := s.AcknowledgeReportBatch(ctx, "ao", "token-2", now); err != nil {
+	if _, err := s.AcknowledgeReportBatch(ctx, "ao", "token-2", now, "turn-2"); err != nil {
 		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"first": "turn-2", "second": "turn-2", "later": ""} {
+		got, ok, err := s.GetReport(ctx, id)
+		if err != nil || !ok || got.DeliveredTurnID != want {
+			t.Fatalf("report %s delivered turn = %q (ok=%v err=%v), want %q", id, got.DeliveredTurnID, ok, err, want)
+		}
 	}
 	next, err := s.ClaimPendingReportBatch(ctx, domain.ReportLane{ProjectID: "ao"}, "token-3", now)
 	if err != nil || len(next) != 1 || next[0].ID != "later" || next[0].DeliveryBatchID == batchID {

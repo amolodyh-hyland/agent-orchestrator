@@ -22,6 +22,9 @@ const (
 	PermissionModeAcceptEdits       PermissionMode = "accept-edits"
 	PermissionModeAuto              PermissionMode = "auto"
 	PermissionModeBypassPermissions PermissionMode = "bypass-permissions"
+	// PermissionModeAsk is Codex's read-only sandbox, which asks before anything
+	// else. Only a subagent runs in it: Codex's default grants full access.
+	PermissionModeAsk PermissionMode = "ask"
 )
 
 // AgentConfig is the typed per-project agent configuration. It replaces the
@@ -171,6 +174,17 @@ func (m PermissionMode) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// PortablePermissionMode is the mode an agent's own mode means in AO's shared
+// vocabulary. A legacy "ask" is the default mode. AO does not promote any
+// harness default to full access: Codex's default defers to Codex's own
+// configuration, so only an explicit bypass-permissions counts as full access.
+func PortablePermissionMode(_ AgentHarness, mode PermissionMode) PermissionMode {
+	if mode == PermissionModeAsk {
+		return PermissionModeDefault
+	}
+	return mode
 }
 
 // Validate rejects values outside the typed vocabulary so a bad config is

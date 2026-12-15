@@ -35,6 +35,7 @@ type chatServiceDeps struct {
 	OnAccountChanged    func(domain.SessionID, domain.AgentHarness)
 	PRChanged           func(domain.SessionID)
 	PRCreated           func(domain.SessionID, []string)
+	TurnsDispatched     func(domain.SessionID, []string)
 }
 
 // chatAgentService is what the Codex account hooks need from the agent service.
@@ -94,6 +95,7 @@ func newChatServiceOptions(ctx context.Context, deps chatServiceDeps) (chatsvc.O
 	return chatsvc.Options{
 		Store:               deps.Store,
 		PRChanged:           deps.PRChanged,
+		TurnsDispatched:     deps.TurnsDispatched,
 		PRCreated:           deps.PRCreated,
 		Sessions:            deps.Store,
 		Renders:             attachmentstore.New(deps.DataDir),

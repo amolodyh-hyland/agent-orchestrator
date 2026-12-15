@@ -658,6 +658,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	if err := c.store.MarkQueuedBatchStarted(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch), c.now()); err != nil {
 		c.log.Error("failed to record steered batch acceptance", "error", err)
 	}
+	c.reportDispatched(append(queuedClientIDs(batch), msg.ClientMessageID)...)
 	providerInput := steerProviderInput{
 		Text: providerMessage.Text, Content: providerMessage.Content,
 		SourceTurnIDs: queuedBatchIDs(batch),
@@ -742,14 +743,14 @@ func (c *Controller) SteerOrSend(
 	}
 
 	if c.orchestrator && automatedInput(msg) {
-		turn, err := c.sendLocked(ctx, msg, true, nil, nil)
+		turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
 		return SteerOrSendResult{Turn: turn}, err
 	}
 	if !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) {
 		if held, err := c.queueHeld(ctx); err != nil {
 			return SteerOrSendResult{}, err
 		} else if held {
-			turn, err := c.sendLocked(ctx, msg, true, nil, nil)
+			turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
 			return SteerOrSendResult{Turn: turn}, err
 		}
 	}
@@ -764,6 +765,12 @@ func (c *Controller) SteerOrSend(
 		}
 	}
 
+	// A provider that cannot take a prompt now, such as one with a rollback
+	// unsettled, refuses this send before the queue is claimed: the queued
+	// messages never reached it, so they stay queued to go once it can.
+	if err := c.sendBlocked(ctx); err != nil {
+		return SteerOrSendResult{}, err
+	}
 	batch, batchErr := c.claimSteerQueue(ctx)
 	if errors.Is(batchErr, domain.ErrNoQueuedTurn) {
 		batch = nil
@@ -779,7 +786,7 @@ func (c *Controller) SteerOrSend(
 		}
 		override = &combined
 	}
-	turn, err := c.sendLocked(ctx, msg, false, override, queuedBatchIDs(batch))
+	turn, err := c.sendLocked(ctx, msg, false, override, queuedBatchIDs(batch), queuedClientIDs(batch))
 	if err != nil {
 		if len(batch) > 0 {
 			if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,

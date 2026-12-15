@@ -39,7 +39,8 @@ import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machi
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
 import { BotsExperienceRow } from "./BotsExperienceRow";
-import { useSettings, useUpdateAgentAssetSources, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { OrchestratorModeRow } from "./OrchestratorModeRow";
+import { useSettings, useUpdateAgentAssetSources, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -179,6 +180,32 @@ function SkillSharingRow() {
 			<Switch
 				aria-label={t("settings.skillSharing.label")}
 				checked={settings.skillSharing}
+				disabled={saving}
+				onCheckedChange={update}
+			/>
+		</SettingsRow>
+	);
+}
+
+/** Hidden on a daemon that predates the setting, where the switch would do nothing. */
+function ArchiveOnMergeRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateArchiveOnMerge("settings");
+	if (settings?.archiveOnMerge === undefined) return null;
+	return (
+		<SettingsRow
+			className="rounded-none"
+			label={t("settings.archiveOnMerge.label")}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.skillSharing.saveFailed") : t("settings.archiveOnMerge.description")}
+				</span>
+			}
+		>
+			<Switch
+				aria-label={t("settings.archiveOnMerge.label")}
+				checked={settings.archiveOnMerge}
 				disabled={saving}
 				onCheckedChange={update}
 			/>
@@ -491,7 +518,6 @@ export function GeneralSettingsSection({
 				<CodeSettingsRows />
 				<AddressSettingsRows />
 				{isMacPlatform() && <WindowTranslucencyRow />}
-				<NewDesktopUiRow />
 				<PointerCursorRow />
 				<SettingsRow label={t("settings.projectAvatars")} description={t("settings.projectAvatars.description")}>
 					<Switch aria-label={t("settings.projectAvatars")} checked={projectAvatars} onCheckedChange={setProjectAvatars} />
@@ -589,6 +615,7 @@ export function GeneralSettingsSection({
 				</SettingsRow>
 				<VersionRefreshRow />
 				<SkillSharingRow />
+				<ArchiveOnMergeRow />
 				<SessionRetentionRow />
 				<TerminalShellRows />
 				<SettingsRow label={t("settings.terminalCopyOnSelect")}>
@@ -669,6 +696,7 @@ export function GeneralSettingsSection({
 				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
+				{developerMode && <OrchestratorModeRow />}
 				{developerMode && <BotsExperienceRow />}
 				{/* Dev builds only: IS_DEV folds to false in production, stripping the row. */}
 				{IS_DEV && developerMode && <SimulateNewMachineRow />}
@@ -796,18 +824,6 @@ function CommitAttributionRow() {
 				disabled={saving || !settings}
 				onCheckedChange={update}
 			/>
-		</SettingsRow>
-	);
-}
-
-/** Appearance toggle, on by default: Interface v2. Off is the classic UI. */
-function NewDesktopUiRow() {
-	const { t } = useTranslation();
-	const newDesktopUi = useUiStore((state) => state.newDesktopUi);
-	const setNewDesktopUi = useUiStore((state) => state.setNewDesktopUi);
-	return (
-		<SettingsRow label={t("settings.newDesktopUi")} description={t("settings.newDesktopUiHint")}>
-			<Switch aria-label={t("settings.newDesktopUi")} checked={newDesktopUi} onCheckedChange={setNewDesktopUi} />
 		</SettingsRow>
 	);
 }

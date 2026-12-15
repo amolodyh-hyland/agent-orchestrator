@@ -109,5 +109,5 @@ func (c *Controller) claimSteerQueue(ctx context.Context) ([]domain.QueuedTurn, 
 	if c.orchestrator {
 		return nil, domain.ErrNoQueuedTurn
 	}
-	return c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+	return c.claimSteerBatch(ctx)
 }

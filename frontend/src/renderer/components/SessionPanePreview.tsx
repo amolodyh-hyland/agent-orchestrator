@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useBrowserView } from "../hooks/useBrowserView";
 import { useHostConnection } from "../hooks/useHostConnection";
-import { sessionBrowserUnavailable } from "../lib/artifact-preview";
+import { sessionPreviewUnavailable } from "../lib/artifact-preview";
 import { sessionUiKey } from "../lib/hosts";
 import type { WorkspaceSession } from "../types/workspace";
 import { useNavigateToSession } from "../lib/navigate-to-session";
@@ -47,7 +47,7 @@ function OwnerBrowser({ session, hostId, active, url }: { session: WorkspaceSess
 		origin: hostId ? { hostId, sessionId: session.id, proxyBase: baseUrl ?? "" } : undefined,
 		active,
 		poppedOut,
-		terminated: Boolean(session.cloud) || sessionBrowserUnavailable(session, hostId),
+		previewUnavailable: Boolean(session.cloud) || sessionPreviewUnavailable(session, hostId),
 		sessionEnded: session.isTerminated,
 		previewUrl: session.previewUrl,
 		previewRevision: session.previewRevision,

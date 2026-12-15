@@ -631,7 +631,7 @@ export function CenterPane({
 	) : null;
 	const terminalTopbar = (
 		<TopbarToolbar
-			leading={<BotSessionCrumb botId={session?.botId} ownerName={session?.ownerName} />}
+			leading={<BotSessionCrumb botId={session?.botId} ownerName={session?.ownerName} session={session} />}
 			fullscreen={isFullscreen}
 			actions={
 				<>
