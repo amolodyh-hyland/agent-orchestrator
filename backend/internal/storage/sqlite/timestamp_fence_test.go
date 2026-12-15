@@ -151,7 +151,14 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// which repair never writes.
 	// conversation_turn_settings_cdc_update fires only on updates OF the turn
 	// settings columns and config_options_revision, none of which repair writes.
-	const reviewed = "4ff07778f8bfd0e094df07b252b0030f570774d501375b635f15e2086a2948d0"
+	// Re-reviewed against both parents of the 30e2ed43 sync, from migrated databases: this
+	// digest is the exact union of the 83 fork triggers (5fd30a5c, digest b34ef979...) and the
+	// 78 upstream triggers (30e2ed43, digest 4ff07778...): 92 triggers, each byte-identical to
+	// a parent. The parents differ only in pr_cdc_update and pr_checks_cdc_update, which take
+	// upstream's. The 9 upstream-only triggers are conversation_turn_settings_cdc_update and the
+	// pr_comment, pr_details and pr_reviews CDC triggers: their update conditions watch no
+	// timestamp column, and repair never inserts or deletes rows in those tables.
+	const reviewed = "7065ae63c6322358ddbff045aeb82960d1f003d3f0ff68d775ea8c5906318eae"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}
