@@ -552,6 +552,9 @@ func discoverClaudeCatalog(
 		if configured, ok := claudeConfiguredOnlyCatalog(ctx, request); ok {
 			return configured, nil
 		}
+		// A provider with no models endpoint has nothing to offer: built-in aliases
+		// would name models the gateway may not serve, so the missing listing is reported.
+		return base, fmt.Errorf("claude-code model discovery: %w", err)
 	}
 	if err != nil {
 		return fallback(err)

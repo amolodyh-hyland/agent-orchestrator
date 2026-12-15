@@ -464,6 +464,7 @@ func TestProviderSwitchRefusesAStoredQueueHoldWhileAChildStillRuns(t *testing.T)
 // After the switch, the new agent runs the user's queued message first and the one
 // sent with the switch after it, exactly as behind a stored hold.
 func TestSwitchAndSendAfterAnAutomatedTurnHitAUsageLimitRunsInOrderOnTheNewAgent(t *testing.T) {
+	useWorkerSessions(t)
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
 	limitAutomatedTurnWithMessageQueued(t, h)
@@ -606,6 +607,7 @@ func failedTurnID(t *testing.T, h *harness) string {
 // another agent runs the user's queued message there first, then the message sent
 // with the switch.
 func TestColdResumeAfterAnAutomatedTurnHitAUsageLimitRunsTheQueuedMessageFirst(t *testing.T) {
+	useWorkerSessions(t)
 	h, _, _ := newEditHarness(t, false)
 	ctx := context.Background()
 	limitAutomatedTurnWithMessageQueued(t, h)
@@ -809,6 +811,7 @@ func loadTestSnapshot(t *testing.T, h *harness) store.ConversationSnapshot {
 // not a stopped-task continuation: a usage-limit turn failed rather than stopped, so the
 // daemon has no stopped task to continue and refuses the continuation.
 func TestSwitchAndSendAMessageBehindAHeldQueueRunsOnTheNewAgent(t *testing.T) {
+	useWorkerSessions(t)
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
 	holdQueueBehindUsageLimit(t, h)
@@ -860,6 +863,7 @@ func TestSwitchAndSendAContinuationRefusesAfterAUsageLimit(t *testing.T) {
 // follow-up queued behind the failure, neither can stand in for it: the new agent must
 // read the failed request itself, and the follow-up still goes ahead of Resume.
 func TestResumeOnAnotherAgentHandsOverTheRequestThatHitTheLimit(t *testing.T) {
+	useWorkerSessions(t)
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
 	finishEarlierTurn(t, h, "write the README", "provider-turn-1")

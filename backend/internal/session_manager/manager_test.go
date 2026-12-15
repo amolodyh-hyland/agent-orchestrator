@@ -2062,7 +2062,7 @@ func TestSpawn_OrchestratorPermissionCeiling(t *testing.T) {
 		{"default auto blocks bypass when project and parent are unset", "", "", domain.PermissionModeBypassPermissions, true, "", ""},
 		{"parent auto allows equal when project is unset", "", domain.PermissionModeAuto, domain.PermissionModeAuto, false, domain.PermissionModeAuto, ""},
 		{"parent mode fills an unset request", "", domain.PermissionModeAcceptEdits, "", false, domain.PermissionModeAcceptEdits, ""},
-		{"Codex's default is full access", "", domain.PermissionModeDefault, "", true, "", domain.HarnessCodex},
+		{"Codex's default is not promoted to full access", "", domain.PermissionModeDefault, "", false, domain.PermissionModeDefault, domain.HarnessCodex},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, st, rt, _ := newManager()

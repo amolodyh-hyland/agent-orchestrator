@@ -36,8 +36,20 @@ const (
 	testSession = domain.SessionID("p1-1")
 )
 
+// testSessionKind is the kind of the session openStore seeds. The fork's chat tests
+// default to an orchestrator; a test of upstream's batching of queued messages
+// runs as a worker, because an orchestrator sends human messages one at a time.
+var testSessionKind = domain.KindOrchestrator
+
+func useWorkerSessions(t *testing.T) {
+	t.Helper()
+	previous := testSessionKind
+	testSessionKind = domain.KindWorker
+	t.Cleanup(func() { testSessionKind = previous })
+}
+
 func openStore(t testing.TB, imports ...*domain.SessionImportSource) *sqlite.Store {
-	return openStoreWithKind(t, domain.KindOrchestrator, imports...)
+	return openStoreWithKind(t, testSessionKind, imports...)
 }
 
 func openStoreWithKind(t testing.TB, kind domain.SessionKind, imports ...*domain.SessionImportSource) *sqlite.Store {
