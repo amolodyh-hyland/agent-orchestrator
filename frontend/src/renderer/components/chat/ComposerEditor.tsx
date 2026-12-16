@@ -1128,6 +1128,31 @@ function $normalizeCodeRangeSelection(replacement = ""): string | undefined {
 	return copied;
 }
 
+function $completeTypedComposerFence(text: string): boolean {
+	if (text !== "`") return false;
+	const selection = $getSelection();
+	if (!$isRangeSelection(selection) || !selection.isCollapsed()) return false;
+	const offset = $documentOffsetForPoint(selection.anchor.getNode(), selection.anchor.offset);
+	if (offset === undefined) return false;
+	const source = $serializeComposer();
+	const lineStart = source.lastIndexOf("\n", offset - 1) + 1;
+	if (!/^ {0,3}``$/.test(source.slice(lineStart, offset))) return false;
+	if (composerCodeRegions(source).some((region) => offset >= region.start && offset <= region.end)) return false;
+
+	// A typed shortcut owns only the new block; existing prose must stay outside
+	// its closing fence, even when the caret is at the start of that prose.
+	const newline = source.includes("\r\n") ? "\r\n" : "\n";
+	const after = source.slice(offset);
+	$addUpdateTag(HISTORY_PUSH_TAG);
+	selection.insertText("`" + newline + newline + "```" + (after && !/^\r?\n/.test(after) ? newline : ""));
+	const insertedSelection = $getSelection();
+	if ($isRangeSelection(insertedSelection)) {
+		$selectComposerOffset(offset + 1 + newline.length, insertedSelection.anchor);
+		$selectComposerOffset(offset + 1 + newline.length, insertedSelection.focus);
+	}
+	return true;
+}
+
 function $insertComposerCodeNewline(allowClosed = false): boolean {
 	const selection = $getSelection();
 	if (!$isRangeSelection(selection)) return false;
@@ -2228,6 +2253,10 @@ const EditorBridge = forwardRef<
 				BEFORE_INPUT_COMMAND,
 				(event) => {
 					if (event.inputType !== "insertText" || event.isComposing || editor.isComposing() || compositionState.current) return false;
+					if (!event.defaultPrevented && event.data !== null && $completeTypedComposerFence(event.data)) {
+						event.preventDefault();
+						return true;
+					}
 					const selection = $getSelection();
 					if (!$isRangeSelection(selection) || !selection.isCollapsed()) return false;
 					const offset = $documentOffsetForPoint(selection.anchor.getNode(), selection.anchor.offset);
@@ -2247,7 +2276,13 @@ const EditorBridge = forwardRef<
 				(input) => {
 					if (!editor.isComposing() && !compositionState.current) {
 						const text = typeof input === "string" ? input : (input.dataTransfer?.getData("text/plain") ?? input.data);
-						if (text !== null && text !== undefined) $normalizeCodeRangeSelection(text);
+						if (text !== null && text !== undefined) {
+							if (
+								(typeof input === "string" || (input.inputType === "insertText" && !input.isComposing)) &&
+								$completeTypedComposerFence(text)
+							) return true;
+							$normalizeCodeRangeSelection(text);
+						}
 					}
 					return false;
 				},

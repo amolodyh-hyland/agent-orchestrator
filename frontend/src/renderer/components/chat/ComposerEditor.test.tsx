@@ -6,6 +6,7 @@ import {
 	$isElementNode,
 	$isRangeSelection,
 	$isTextNode,
+	BEFORE_INPUT_COMMAND,
 	CONTROLLED_TEXT_INSERTION_COMMAND,
 	$getNodeByKey,
 	$createRangeSelection,
@@ -113,6 +114,149 @@ function selectRange(editor: LexicalEditor, anchor: number, focus: number) {
 }
 
 describe("composer code editing", () => {
+	// Unlike typeInLexicalEditor, retain the user's caret above existing prose.
+	async function typeAtCaret(editor: LexicalEditor, text: string) {
+		for (const character of text) {
+			await act(async () => {
+				editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, character);
+			});
+		}
+	}
+
+	it.each(["\n", "\r\n"])("creates an empty typed block above existing prose with %j line endings", async (newline) => {
+		const prose = ["following prose", "last line"].join(newline);
+		const { editor, ref, field } = setup(newline + prose);
+		act(() => editor.update(() => $getRoot().selectStart(), { discrete: true }));
+		await typeAtCaret(editor, "```");
+		const emptyBlock = ["```", "", "```"].join(newline);
+		await waitFor(() => expect(ref.current!.getSnapshot().text).toBe(emptyBlock + newline + prose));
+		expect(ref.current!.getSnapshot().caret).toBe(3 + newline.length);
+		expect(field.querySelectorAll(".chat-composer-code-block")).toHaveLength(1);
+		expect(field.querySelector(".chat-composer-code-block")).not.toHaveTextContent("following prose");
+		await typeAtCaret(editor, "code");
+		expect(ref.current!.getSnapshot().text).toBe(["```", "code", "```", prose].join(newline));
+	});
+
+	it("handles the native beforeinput path without inserting the third tick twice", async () => {
+		const { editor, ref, field } = setup("``\nfollowing");
+		caret(editor, 2);
+		const event = new InputEvent("beforeinput", { inputType: "insertText", data: "`", cancelable: true });
+		await act(async () => {
+			expect(editor.dispatchCommand(BEFORE_INPUT_COMMAND, event)).toBe(true);
+		});
+		expect(event.defaultPrevented).toBe(true);
+		expect(ref.current!.getSnapshot().text).toBe("```\n\n```\nfollowing");
+		expect(field.querySelectorAll(".chat-composer-code-block")).toHaveLength(1);
+	});
+
+	it("types two independent blocks before prose and changes only the first block's language", async () => {
+		const { editor, ref, field } = setup("following");
+		caret(editor, 0);
+		await typeAtCaret(editor, "```first");
+		fireEvent.keyDown(field, { key: "Tab" });
+		await typeAtCaret(editor, "```second");
+		const expected = "```\nfirst\n```\n```\nsecond\n```\nfollowing";
+		await waitFor(() => expect(ref.current!.getSnapshot().text).toBe(expected));
+		const blocks = field.querySelectorAll(".chat-composer-code-block");
+		expect(blocks).toHaveLength(2);
+		expect(blocks[0]).toHaveTextContent("first");
+		expect(blocks[0]).not.toHaveTextContent("second");
+		expect(blocks[1]).toHaveTextContent("second");
+		expect(blocks[1]).not.toHaveTextContent("following");
+		const languages = screen.getAllByRole("combobox", { name: "Code language" });
+		await userEvent.click(languages[0]);
+		await userEvent.click(screen.getByRole("option", { name: /^python$/ }));
+		expect(ref.current!.getSnapshot().text).toBe(expected.replace("```\nfirst", "```python\nfirst"));
+		expect(languages[1]).toHaveTextContent("Default");
+	});
+
+	it("undoes and redoes typed fence completion as one edit", async () => {
+		const source = "``\nfollowing";
+		const completed = "```\n\n```\nfollowing";
+		const { editor, ref, field } = setup(source);
+		caret(editor, 2);
+		await typeAtCaret(editor, "`");
+		expect(ref.current!.getSnapshot().text).toBe(completed);
+		await act(async () => { editor.dispatchCommand(UNDO_COMMAND, undefined); });
+		expect(ref.current!.getSnapshot().text).toBe(source);
+		expect(field.querySelectorAll(".chat-composer-code-block")).toHaveLength(0);
+		await act(async () => { editor.dispatchCommand(REDO_COMMAND, undefined); });
+		expect(ref.current!.getSnapshot().text).toBe(completed);
+		expect(ref.current!.getSnapshot().caret).toBe(4);
+		expect(field.querySelectorAll(".chat-composer-code-block")).toHaveLength(1);
+	});
+
+	it("keeps an existing language-tagged block and following paragraph outside the new block", async () => {
+		const existing = "```ts\nexisting code\n```\nfollowing paragraph";
+		const { editor, ref, field } = setup("\n" + existing);
+		act(() => editor.update(() => $getRoot().selectStart(), { discrete: true }));
+		await typeAtCaret(editor, "```");
+		expect(ref.current!.getSnapshot().text).toBe("```\n\n```\n" + existing);
+		const blocks = field.querySelectorAll(".chat-composer-code-block");
+		expect(blocks).toHaveLength(2);
+		expect(blocks[0]).not.toHaveTextContent("existing code");
+		expect(blocks[1]).toHaveTextContent("existing code");
+		expect(blocks[1]).not.toHaveTextContent("following paragraph");
+		const languages = screen.getAllByRole("combobox", { name: "Code language" });
+		expect(languages[0]).toHaveTextContent("Default");
+		expect(languages[1]).toHaveTextContent("ts");
+		await typeAtCaret(editor, "new code");
+		expect(ref.current!.getSnapshot().text).toBe("```\nnew code\n```\n" + existing);
+	});
+
+	it("keeps pasted language-tagged Markdown intact instead of applying the typed shortcut", async () => {
+		const { editor, ref, field } = setup("following");
+		caret(editor, 0);
+		const pasted = "```ts\nconst value = 1;\n```\n";
+		fireEvent.paste(field, { clipboardData: { getData: (type: string) => type === "text/plain" ? pasted : "" } });
+		await waitFor(() => expect(ref.current!.getSnapshot().text).toBe(pasted + "following"));
+		expect(field.querySelectorAll(".chat-composer-code-block")).toHaveLength(1);
+		expect(screen.getByRole("combobox", { name: "Code language" })).toHaveTextContent("ts");
+	});
+
+	it("does not complete a fence while replacing a range", async () => {
+		const { editor, ref } = setup("``replace\nfollowing");
+		selectRange(editor, 2, 9);
+		await typeAtCaret(editor, "`");
+		expect(ref.current!.getSnapshot().text).toBe("```\nfollowing");
+	});
+
+	it("does not complete a fence when its third tick is pasted", async () => {
+		const { editor, ref, field } = setup("``\nfollowing");
+		caret(editor, 2);
+		fireEvent.paste(field, { clipboardData: { getData: (type: string) => type === "text/plain" ? "`" : "" } });
+		await waitFor(() => expect(ref.current!.getSnapshot().text).toBe("```\nfollowing"));
+	});
+
+	it("does not complete a fence during IME composition", async () => {
+		const { editor, ref, field } = setup("``\nfollowing");
+		caret(editor, 2);
+		fireEvent.compositionStart(field);
+		await typeAtCaret(editor, "`");
+		expect(ref.current!.getSnapshot().text).toBe("```\nfollowing");
+		expect(field.querySelectorAll(".chat-composer-code-block")).toHaveLength(0);
+		fireEvent.compositionEnd(field);
+		await waitFor(() => expect(field.querySelectorAll(".chat-composer-code-block")).toHaveLength(1));
+		expect(ref.current!.getSnapshot().text).toBe("```\nfollowing");
+	});
+
+	it("leaves backticks typed inside existing code literal", async () => {
+		const source = "```ts\n``value\n```\nfollowing";
+		const { editor, ref, field } = setup(source);
+		caret(editor, 8);
+		await typeAtCaret(editor, "`");
+		expect(ref.current!.getSnapshot().text).toBe("```ts\n```value\n```\nfollowing");
+		expect(field.querySelectorAll(".chat-composer-code-block")).toHaveLength(1);
+	});
+
+	it("does not complete a fence for a controlled composing input event", async () => {
+		const { editor, ref } = setup("``\nfollowing");
+		caret(editor, 2);
+		const event = new InputEvent("beforeinput", { inputType: "insertText", data: "`", isComposing: true });
+		await act(async () => { editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, event); });
+		expect(ref.current!.getSnapshot().text).toBe("```\nfollowing");
+	});
+
 	it.each([
 		["A `abcd` Z", 0, 5, "X`cd` Z", "`cd` Z", "A `ab`"],
 		["A `abcd` Z", 5, 0, "X`cd` Z", "`cd` Z", "A `ab`"],
