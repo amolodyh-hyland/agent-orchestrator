@@ -26,7 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
-const handshakeTimeout = ports.ChatStartHandshakeLimit
+var handshakeTimeout = ports.ChatStartHandshakeLimit // var only so tests can shorten it
 
 // Launch describes one ACP agent process. Command may be either AO's packaged
 // protocol bridge or the exact user-installed provider executable resolved by
@@ -990,11 +990,52 @@ func (d *Driver) resumeSession(
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
 			}
-			conv.discard()
-			return nil, resumeLoadError(contextErr, err)
+			if !d.canResumeWithoutHistory(ctx, resumeCtx, init, cfg, err) {
+				conv.discard()
+				loadErr := resumeLoadError(contextErr, err)
+				if cfg.HistoryOptional && !cfg.ReconnectOnly && ctx.Err() == nil && contextErr != nil {
+					loadErr = errors.Errorf("%w; the transcript replay was cut before the provider settled it, "+
+						"so its remaining frames cannot be isolated from a live session and AO did not resume "+
+						"automatically. AO's history is intact: retry Resume, and if it repeats, repair or move "+
+						"aside a copy of the provider transcript (docs/STATUS.md, restore with an unreadable "+
+						"provider transcript)", loadErr)
+				}
+				return nil, loadErr
+			}
+			// The provider answered the load (an error response, or a replay over
+			// AO's bound after a completed response). The SDK returns a response
+			// only after every frame that preceded it has been processed, so
+			// nothing of that replay is still in flight. AO's own rows are intact
+			// and the provider can still resume the conversation's model context:
+			// resume without the replay; typed history then reads as unavailable,
+			// which a non-required import tolerates. Nothing durable changes, and
+			// the next start tries the load again.
+			d.log.Warn("chat: ACP session/load failed; resuming without transcript replay",
+				"sessionID", cfg.SessionID, "harness", d.cfg.Harness, "err", err)
+			historyConversation = nil
+			conv.skipHistoryReplay()
+			resumeCtx, cancel = context.WithTimeout(ctx, handshakeTimeout)
+			defer cancel()
+			resumeStarted := time.Now()
+			resp, err := conv.conn.ResumeSession(resumeCtx, acpsdk.ResumeSessionRequest{
+				Meta:                  meta,
+				SessionId:             acpsdk.SessionId(cfg.ProviderConversationID),
+				Cwd:                   cfg.WorkspacePath,
+				AdditionalDirectories: additional,
+				McpServers:            mcpServers,
+			})
+			resumeContextErr := resumeCtx.Err()
+			d.logStartStage(launchCfg.SessionID, "session_resume_after_load_failure", resumeStarted, err)
+			if err != nil {
+				conv.discard()
+				return nil, resumeSessionError(resumeContextErr, err)
+			}
+			configOptions = resp.ConfigOptions
+			modes = resp.Modes
+		} else {
+			configOptions = resp.ConfigOptions
+			modes = resp.Modes
 		}
-		configOptions = resp.ConfigOptions
-		modes = resp.Modes
 	} else {
 		resumeStarted := time.Now()
 		resp, err := conv.conn.ResumeSession(resumeCtx, acpsdk.ResumeSessionRequest{
@@ -1752,6 +1793,29 @@ func normalizeACPError(operation string, err error) error {
 // reports a dedicated code instead of a generic resume failure. Callers must
 // check their own context first: the SDK also synthesizes -32603 when the
 // caller's context ends mid-request.
+// canResumeWithoutHistory reports whether a failed session/load may be replaced
+// by a session/resume of the same provider conversation: the caller said the
+// replay is optional, this is not a health-check reconnect, the agent
+// advertises session/resume, and the load SETTLED. Settled means the load's own
+// context was still live, so the failure is the provider's answer (an error
+// response, or a replay over AO's bound after a completed response) and the SDK
+// has already processed every frame that preceded it. A load cut by its bound or
+// by the caller may still be streaming replay frames that nothing isolates from
+// a live session, so it never falls back. A missing session and a login demand
+// keep their existing outcomes.
+func (d *Driver) canResumeWithoutHistory(ctx, loadCtx context.Context, init acpsdk.InitializeResponse, cfg ports.ChatResumeConfig, loadErr error) bool {
+	if !cfg.HistoryOptional || cfg.ReconnectOnly || init.AgentCapabilities.SessionCapabilities.Resume == nil {
+		return false
+	}
+	if ctx.Err() != nil || loadCtx.Err() != nil {
+		return false
+	}
+	if isACPAuthRequired(loadErr) || isACPResourceNotFound(loadErr) {
+		return false
+	}
+	return isACPInternalError(loadErr) || errors.Is(loadErr, ports.ErrChatHistoryLoadFailed)
+}
+
 func normalizeACPLoadError(operation string, err error) error {
 	if isACPInternalError(err) && !isACPAuthRequired(err) {
 		return errors.Errorf("%w: %s: %w", ports.ErrChatHistoryLoadFailed, operation, err)

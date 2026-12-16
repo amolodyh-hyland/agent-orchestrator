@@ -756,6 +756,35 @@ func TestResumeUsesPersistedBypassPermissionForCapabilityAdmission(t *testing.T)
 	}
 }
 
+// A restore replays the provider transcript only as a convenience over AO's own
+// durable rows, so the driver is told it may resume without it.
+func TestServiceMarksRestoreHistoryReplayOptional(t *testing.T) {
+	st := openStore(t)
+	if _, err := st.CreateConversation(context.Background(), "conversation-optional-replay",
+		domain.ConversationScopeSession, testProject, testSession, time.Now()); err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	conv := newFakeConversation()
+	var resumed ports.ChatResumeConfig
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Sessions: st,
+		Drivers: fakeRegistry{driver: fakeDriver{conv: conv, resumeCfg: &resumed}},
+		Log:     slog.New(slog.DiscardHandler),
+		NewID:   func() string { return "conversation-optional-replay" },
+	})
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), testSession) })
+
+	if _, err := svc.Start(context.Background(), chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+		WorkspacePath: t.TempDir(), ProviderConversationID: "thread-1",
+	}); err != nil {
+		t.Fatalf("Start resume: %v", err)
+	}
+	if !resumed.HistoryOptional {
+		t.Fatal("restore resume config HistoryOptional = false, want true for the default import mode")
+	}
+}
+
 func TestServicePassesRecomputedSystemPromptToResume(t *testing.T) {
 	st := openStore(t)
 	existing, err := st.CreateConversation(context.Background(), "conversation-resume",

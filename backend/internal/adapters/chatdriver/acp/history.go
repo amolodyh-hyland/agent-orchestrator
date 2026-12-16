@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -16,6 +17,95 @@ import (
 )
 
 const aoInternalReplayMetaKey = "ao.internalReplay"
+
+// A session/load replay is held in memory until it is normalized, so it is
+// bounded by the decoded-payload budget of replayUpdateBytes (not wire bytes) and
+// by an update count. The defaults match the 32 MiB payload ceiling used elsewhere in AO
+// (detached host journal, Codex notification queue, find cache) and sit well
+// above the largest healthy replay AO's tests drive (about 20 MiB, 8,192
+// updates). They are variables only so tests can use tiny budgets. A replay over
+// either bound fails the load with ports.ErrChatHistoryLoadFailed: the capture
+// is discarded whole, never offered as a partial history.
+var (
+	maxReplayBytes   int64 = 32 << 20
+	maxReplayUpdates       = 50000
+)
+
+// replayOverflowError is the explicit incomplete-load failure for a replay over
+// its bound.
+func replayOverflowError() error {
+	return errors.Errorf("%w: native transcript replay exceeded %d bytes or %d updates",
+		ports.ErrChatHistoryLoadFailed, maxReplayBytes, maxReplayUpdates)
+}
+
+// isReplayContentUpdate reports the update kinds a transcript replay carries.
+// Session metadata updates (commands, modes, config) are not replay content.
+func isReplayContentUpdate(update acpsdk.SessionUpdate) bool {
+	return update.UserMessageChunk != nil || update.AgentMessageChunk != nil ||
+		update.AgentThoughtChunk != nil || update.ToolCall != nil ||
+		update.ToolCallUpdate != nil || update.Plan != nil
+}
+
+// replayUpdateBytes sizes one replayed update for the replay budget. This is a
+// decoded-payload measure, not wire bytes: a plain text chunk (no metadata or
+// annotations) counts its decoded text bytes, its message id and a 160-byte
+// allowance for its envelope, which keeps capture as cheap as an append on the
+// SDK's sequential delivery path. JSON escaping can make the wire form larger
+// than that, but the budget bounds what AO holds in memory. Every other variant
+// (chunks with metadata or annotations, images, audio, resources, tool
+// calls, plans) counts its serialized size.
+func replayUpdateBytes(params acpsdk.SessionNotification) int64 {
+	const textEnvelope = 160
+	update := params.Update
+	var chunk *acpsdk.ContentBlock
+	var plain bool
+	var id *string
+	switch {
+	case update.UserMessageChunk != nil:
+		c := update.UserMessageChunk
+		chunk, plain, id = &c.Content, c.Meta == nil, c.MessageId
+	case update.AgentMessageChunk != nil:
+		c := update.AgentMessageChunk
+		chunk, plain, id = &c.Content, c.Meta == nil, c.MessageId
+	case update.AgentThoughtChunk != nil:
+		c := update.AgentThoughtChunk
+		chunk, plain, id = &c.Content, c.Meta == nil, c.MessageId
+	}
+	if plain && chunk.Text != nil && chunk.Text.Meta == nil && chunk.Text.Annotations == nil {
+		size := int64(len(chunk.Text.Text)) + textEnvelope
+		if id != nil {
+			size += int64(len(*id))
+		}
+		return size
+	}
+	encoded, err := json.Marshal(params)
+	if err != nil {
+		return textEnvelope
+	}
+	return int64(len(encoded))
+}
+
+// HistoryReplaySkipped implements ports.ChatHistoryReplaySkipper.
+func (c *conversation) HistoryReplaySkipped() bool {
+	c.replayMu.Lock()
+	defer c.replayMu.Unlock()
+	return c.replaySkipped
+}
+
+// skipHistoryReplay marks a conversation that resumed without its transcript
+// replay and drops any straggling replay content until its first live turn.
+func (c *conversation) skipHistoryReplay() {
+	c.replayMu.Lock()
+	defer c.replayMu.Unlock()
+	c.replaySkipped = true
+	c.discardStaleReplay = true
+}
+
+func (c *conversation) endStaleReplayDiscard() {
+	c.replayMu.Lock()
+	c.discardStaleReplay = false
+	c.replayMu.Unlock()
+}
 
 func (d *Driver) replayNativeHistory(ctx context.Context, c *conversation, cfg LaunchConfig, id string) error {
 	if d.cfg.NativeHistoryReplay == nil {
@@ -111,9 +201,28 @@ func (c *conversation) captureReplayUpdate(params acpsdk.SessionNotification) bo
 
 func (c *conversation) captureReplayUpdateFrom(params acpsdk.SessionNotification, eventIndex *int) bool {
 	c.replayMu.Lock()
+	if !c.replaying {
+		drop := c.discardStaleReplay && isReplayContentUpdate(params.Update)
+		c.replayMu.Unlock()
+		return drop
+	}
+	overflowed := c.replayOverflow
+	c.replayMu.Unlock()
+	if overflowed {
+		return true // already failed; keep swallowing until the load returns
+	}
+	size := replayUpdateBytes(params)
+	c.replayMu.Lock()
 	defer c.replayMu.Unlock()
 	if !c.replaying {
 		return false
+	}
+	c.replayCount++
+	c.replayBytes += size
+	if c.replayBytes > maxReplayBytes || c.replayCount > maxReplayUpdates {
+		c.replayOverflow = true
+		c.replayUpdates = nil
+		return true
 	}
 	c.replayUpdates = append(c.replayUpdates, replayUpdate{params: params, eventIndex: eventIndex})
 	return true
@@ -125,6 +234,10 @@ func (c *conversation) drainAndFinishReplay(ctx context.Context) error {
 			return err
 		}
 		c.replayMu.Lock()
+		if c.replayOverflow {
+			c.replayMu.Unlock()
+			return replayOverflowError()
+		}
 		raw := c.replayUpdates
 		c.replayUpdates = nil
 		if len(raw) == 0 {
@@ -194,6 +307,8 @@ func (c *conversation) beginHistoryReplay(sessionID string) {
 	defer c.replayMu.Unlock()
 	c.replaying = true
 	c.replayUpdates = nil
+	c.replayBytes, c.replayCount, c.replayOverflow = 0, 0, false
+	c.discardStaleReplay = false
 
 	c.mu.Lock()
 	c.sessionID = sessionID
@@ -217,6 +332,7 @@ func (c *conversation) abortHistoryReplay() {
 	defer c.replayMu.Unlock()
 	c.replaying = false
 	c.replayUpdates = nil
+	c.replayBytes, c.replayCount, c.replayOverflow = 0, 0, false
 
 	c.historyMu.Lock()
 	c.history = nil

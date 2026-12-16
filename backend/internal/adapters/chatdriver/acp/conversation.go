@@ -432,6 +432,20 @@ type conversation struct {
 	replayMu      sync.Mutex
 	replaying     bool
 	replayUpdates []replayUpdate
+	// replayBytes and replayCount total the whole current session/load replay
+	// (not just the unprocessed backlog); replayOverflow records that it passed
+	// maxReplayBytes or maxReplayUpdates. An overflowed replay is dropped and the
+	// load fails; it is never read as a partial history.
+	replayBytes    int64
+	replayCount    int
+	replayOverflow bool
+	// discardStaleReplay is set after a failed load is replaced by session/resume.
+	// A cut load's remaining replay can still arrive; until the first live turn
+	// starts, replay-content updates are dropped so they cannot read as live work.
+	discardStaleReplay bool
+	// replaySkipped records that this conversation resumed without replaying the
+	// transcript, so the controller need not read typed history.
+	replaySkipped bool
 }
 
 // replayUpdate is a captured replay notification and the event index it
@@ -742,6 +756,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if err := ctx.Err(); err != nil {
 		return ports.ChatTurnRef{}, err
 	}
+	c.endStaleReplayDiscard()
 	prompt, err := c.promptContent(msg)
 	if err != nil {
 		return ports.ChatTurnRef{}, err

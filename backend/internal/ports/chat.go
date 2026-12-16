@@ -419,9 +419,17 @@ type ChatResumeConfig struct {
 	// exist. Callers set it only with durable proof that the conversation never
 	// started. The returned conversation then reports the new id.
 	FreshIfMissing bool
-	DataDir        string
-	WorkspacePath  string
-	Env            map[string]string
+	// HistoryOptional marks the provider's transcript replay as a convenience,
+	// not a requirement: AO already holds its own durable rows. A driver whose
+	// transcript load fails with a provider-side or bounded-time failure, and
+	// that can resume the same provider conversation without replaying it
+	// (ACP session/resume), then does so and reports typed history as
+	// unavailable. Without it the load failure fails the resume. Never set it
+	// when the replay is the only copy of the history (native import).
+	HistoryOptional bool
+	DataDir         string
+	WorkspacePath   string
+	Env             map[string]string
 	// See ChatStartConfig.PrepareEnv.
 	PrepareEnv func(context.Context) (map[string]string, error)
 	// Model is optional; empty keeps the provider conversation's current model.
@@ -446,6 +454,14 @@ type ChatResumeConfig struct {
 	MCPServers     []ChatMCPServerConfig
 	// See ChatStartConfig.PromptSuggestions.
 	PromptSuggestions bool
+}
+
+// ChatHistoryReplaySkipper is implemented by a conversation that resumed the
+// provider session without replaying its transcript (see
+// ChatResumeConfig.HistoryOptional). The controller then skips typed-history
+// import entirely and leaves AO's durable rows as they are.
+type ChatHistoryReplaySkipper interface {
+	HistoryReplaySkipped() bool
 }
 
 // ChatMCPServerConfig is the provider-neutral session-setup shape for a tool

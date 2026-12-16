@@ -296,6 +296,44 @@ surface (`npm run sqlc`, `npm run api`).
   replay history, so a TUI→Chat handoff fails closed for resume-only agents.
   AO deliberately does not reconstruct PTY scrollback as messages/tool cards;
   arbitrary terminal bytes are redraw artifacts, not canonical provider events.
+- **Restore with an unreadable provider transcript**: a restore (daemon boot,
+  Resume Agent) treats the provider's transcript replay as optional, because AO's
+  own SQLite rows already hold the conversation. If ACP `session/load` is
+  *settled* by the provider with an error (or its replay is over budget, below),
+  and the agent also advertises `session/resume`, AO resumes the same provider
+  conversation without the replay, logs `ACP session/load failed; resuming without
+  transcript replay`, and skips the native-history reconcile and the durable
+  snapshot read. "Settled" matters: the ACP SDK returns a response only after
+  every frame that preceded it has been processed, so nothing of that replay is
+  still in flight. Nothing durable changes, and the next start tries the load
+  again. A load that is **cut** (the 60 s setup bound or the caller's context
+  ends first) may still be streaming frames that nothing isolates from a live
+  session, so it never falls back: the resume fails closed with an error saying
+  the replay was cut, AO's history is intact, and to retry Resume or repair a copy
+  of the provider transcript. As a defense in depth after a fallback, replay-content
+  frames are dropped until the session's first live turn; this assumes a provider
+  writes no frames after answering a request.
+  **Replay budget:** the replay is held in memory while it loads, so it is capped at
+  32 MiB of *decoded payload* or 50,000 updates (not wire bytes). A plain text
+  chunk counts its decoded text bytes, its message id and a 160-byte envelope
+  allowance; chunks with metadata or annotations, images, audio, resources, tool
+  calls and plans count their serialized size. JSON escaping can make the wire
+  form larger. 32 MiB is the ceiling AO uses for its other buffers. An over-budget
+  replay is an explicit incomplete-load failure, never a partial history, and
+  takes the settled fallback when replay is optional. Required replays (TUI→Chat
+  handoff, import), login demands, a missing session, a health-check reconnect, and
+  agents with no `session/resume` still fail as before. A healthy replay under the
+  budget still loads the full durable snapshot and is held in memory.
+  **Recovery when a session still will not resume** (never clear `~/.ao` or delete
+  `ao.db`/`-wal`/`-shm`): (1) stop the daemon normally; (2) copy `ao.db`, `ao.db-wal`
+  and `ao.db-shm` together to a backup folder; (3) start AO again and press Resume
+  Agent, and read the `chat:` warning in the daemon log for the provider error; (4)
+  `session/load` failures come from the provider's own transcript (for example
+  `~/.claude/projects/.../<id>.jsonl`), so repair or move aside only a copy of that
+  file; (5) `search.db` is derived and rebuilds by itself or with `ao search --reindex`.
+  Only a SQLite error from `ao.db` itself (`database disk image is malformed`) is
+  physical corruption; AO does not repair that automatically, so restore from the
+  backup from step 2 or a prior one.
 - **In-flight tool portability**: drain can finish accepted work and interrupt
   can cancel it, but no common provider protocol serializes a currently executing
   tool call or detached background process for adoption by another controller.
