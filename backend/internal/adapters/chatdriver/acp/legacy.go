@@ -37,15 +37,19 @@ type legacyACPTransport struct {
 	// clientCapabilities are added to the initialize request: capabilities
 	// the pinned SDK's ClientCapabilities has no field for.
 	clientCapabilities map[string]any
-	// load records the wire-level fate of the most recent session/load request,
-	// so a caller can tell a response frame for THIS load from an error the SDK
-	// built locally (peer disconnect, write failure) with the same JSON-RPC code.
-	load loadWireState
+	// loads records the wire-level fate of the latest session/load request per
+	// session id, so a caller can tell a response frame for ITS load from an error
+	// the SDK built locally (peer disconnect, write failure) with the same
+	// JSON-RPC code. It is keyed by session because a child session load shares
+	// the connection with its parent's and must not overwrite it.
+	loads map[string]*loadWireState
+	// loadSessions maps an in-flight session/load request id to its session id.
+	loadSessions map[string]string
 }
 
 // loadWireState is guarded by legacyACPTransport.mu.
 type loadWireState struct {
-	requestID string // raw JSON-RPC id of the latest session/load request
+	requestID string // raw JSON-RPC id of this session's latest session/load request
 	answered  bool   // a response frame carrying that id was received
 	errorCode int    // that response's error code; 0 for a success response
 }
@@ -205,8 +209,8 @@ func (t *legacyACPTransport) intercept(line []byte, notification func(string, js
 	return false
 }
 
-// noteOutboundLoad remembers the id of an outgoing session/load request and
-// forgets the fate of the previous one.
+// noteOutboundLoad remembers an outgoing session/load request by its id and
+// session, and forgets the fate of that session's previous load.
 func (t *legacyACPTransport) noteOutboundLoad(data []byte) {
 	if !bytes.Contains(data, []byte(`"`+acpsdk.AgentMethodSessionLoad+`"`)) {
 		return
@@ -214,34 +218,56 @@ func (t *legacyACPTransport) noteOutboundLoad(data []byte) {
 	var frame struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
+		Params struct {
+			SessionID string `json:"sessionId"`
+		} `json:"params"`
 	}
-	if json.Unmarshal(data, &frame) != nil || frame.Method != acpsdk.AgentMethodSessionLoad || len(frame.ID) == 0 {
+	if json.Unmarshal(data, &frame) != nil || frame.Method != acpsdk.AgentMethodSessionLoad ||
+		len(frame.ID) == 0 || frame.Params.SessionID == "" {
 		return
 	}
+	id := string(bytes.TrimSpace(frame.ID))
 	t.mu.Lock()
-	t.load = loadWireState{requestID: string(bytes.TrimSpace(frame.ID))}
-	t.mu.Unlock()
+	defer t.mu.Unlock()
+	if t.loads == nil {
+		t.loads = map[string]*loadWireState{}
+		t.loadSessions = map[string]string{}
+	}
+	if previous := t.loads[frame.Params.SessionID]; previous != nil {
+		delete(t.loadSessions, previous.requestID)
+	}
+	t.loads[frame.Params.SessionID] = &loadWireState{requestID: id}
+	t.loadSessions[id] = frame.Params.SessionID
 }
 
 func (t *legacyACPTransport) noteLoadResponse(id json.RawMessage, code int) {
+	key := string(bytes.TrimSpace(id))
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.load.requestID != "" && !t.load.answered && t.load.requestID == string(bytes.TrimSpace(id)) {
-		t.load.answered, t.load.errorCode = true, code
+	sessionID, ok := t.loadSessions[key]
+	if !ok {
+		return
+	}
+	delete(t.loadSessions, key)
+	if state := t.loads[sessionID]; state != nil && state.requestID == key {
+		state.answered, state.errorCode = true, code
 	}
 }
 
 // loadAnswer reports whether the provider put a response frame for the latest
-// session/load request on the wire, and that response's error code (0 for a
-// success). It is positive evidence of a provider answer; an error the SDK
-// built itself leaves it false.
-func (t *legacyACPTransport) loadAnswer() (answered bool, errorCode int) {
+// session/load request of sessionID on the wire, and that response's error code
+// (0 for a success). It is positive evidence of a provider answer; an error the
+// SDK built itself leaves it false.
+func (t *legacyACPTransport) loadAnswer(sessionID string) (answered bool, errorCode int) {
 	if t == nil {
 		return false, 0
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.load.answered, t.load.errorCode
+	if state := t.loads[sessionID]; state != nil {
+		return state.answered, state.errorCode
+	}
+	return false, 0
 }
 
 func (t *legacyACPTransport) modelState() *legacySessionModelState {

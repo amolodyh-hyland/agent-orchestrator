@@ -986,7 +986,19 @@ func (d *Driver) resumeSession(
 		resp, err := historyConversation.loadHistory(resumeCtx)
 		contextErr := resumeCtx.Err()
 		d.logStartStage(launchCfg.SessionID, "session_load", loadStarted, err)
-		if err != nil {
+		if err != nil && d.keepsOpenSessionWithoutReplay(ctx, resumeCtx, cfg, err) {
+			// The provider's load succeeded and the session is open; only AO's
+			// replay buffer went over its bound. Keep the session and the load
+			// response, discard the whole replay (never a partial history), and
+			// leave AO's durable history untouched. No session/resume is needed,
+			// so an agent that advertises none keeps restoring.
+			d.log.Warn("chat: ACP session/load replay over budget; keeping the open session without transcript replay",
+				"sessionID", cfg.SessionID, "harness", d.cfg.Harness, "err", err)
+			historyConversation = nil
+			conv.skipHistoryReplay()
+			configOptions = resp.ConfigOptions
+			modes = resp.Modes
+		} else if err != nil {
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
 			}
@@ -1786,21 +1798,23 @@ func normalizeACPError(operation string, err error) error {
 	return errors.Errorf("%s: %w", operation, err)
 }
 
-// normalizeACPLoadError normalizes a failed ACP session/load whose calling
-// context is still alive. A -32603 answer then means the provider itself could
-// not replay the transcript; it is mapped to ports.ErrChatHistoryLoadFailed so
-// the settle loop stops re-sending the same load and the interface transition
-// reports a dedicated code instead of a generic resume failure. Callers must
-// check their own context first: the SDK also synthesizes -32603 when the
-// caller's context ends mid-request.
+// keepsOpenSessionWithoutReplay reports a load that completed successfully and
+// only exceeded AO's replay budget while the caller treats the replay as
+// optional. A required replay keeps the explicit overflow error.
+func (d *Driver) keepsOpenSessionWithoutReplay(ctx, loadCtx context.Context, cfg ports.ChatResumeConfig, loadErr error) bool {
+	return errors.Is(loadErr, ports.ErrChatHistoryLoadFailed) && cfg.HistoryOptional && !cfg.ReconnectOnly &&
+		ctx.Err() == nil && loadCtx.Err() == nil
+}
+
 // canResumeWithoutHistory reports whether a failed session/load may be replaced
 // by a session/resume of the same provider conversation: the caller said the
 // replay is optional, this is not a health-check reconnect, the agent
 // advertises session/resume, and the load SETTLED. Settled needs evidence: the
-// load's own context was still live AND either the replay went over AO's bound
-// after a completed response, or the provider's error response for this load was
-// seen on the wire (a -32603 alone also covers a send failure or a peer that
-// disconnected first). The SDK has then processed every frame that preceded it. A load cut by its bound or
+// load's own context was still live AND the provider's error response for this
+// load was seen on the wire (a -32603 alone also covers a send failure or a peer
+// that disconnected first). A replay over AO's bound after a SUCCESSFUL load
+// needs no resume at all; see keepsOpenSessionWithoutReplay. The SDK has then
+// processed every frame that preceded it. A load cut by its bound or
 // by the caller may still be streaming replay frames that nothing isolates from
 // a live session, so it never falls back. A missing session and a login demand
 // keep their existing outcomes.
@@ -1814,9 +1828,6 @@ func (d *Driver) canResumeWithoutHistory(ctx, loadCtx context.Context, conv *con
 	if isACPAuthRequired(loadErr) || isACPResourceNotFound(loadErr) {
 		return false
 	}
-	if errors.Is(loadErr, ports.ErrChatHistoryLoadFailed) {
-		return true // a replay over AO's bound after a completed load response
-	}
 	// A -32603 alone does not show the provider answered: the SDK builds the
 	// same code when the request cannot be sent or the peer disconnects before a
 	// response, and a provider handler can return it with the same error field.
@@ -1825,7 +1836,7 @@ func (d *Driver) canResumeWithoutHistory(ctx, loadCtx context.Context, conv *con
 	if !isACPInternalError(loadErr) {
 		return false
 	}
-	answered, code := conv.legacyWire.loadAnswer()
+	answered, code := conv.legacyWire.loadAnswer(cfg.ProviderConversationID)
 	if !answered || code != -32603 {
 		return false
 	}
@@ -1837,6 +1848,13 @@ func (d *Driver) canResumeWithoutHistory(ctx, loadCtx context.Context, conv *con
 	}
 }
 
+// normalizeACPLoadError normalizes a failed ACP session/load whose calling
+// context is still alive. A -32603 answer then means the provider itself could
+// not replay the transcript; it is mapped to ports.ErrChatHistoryLoadFailed so
+// the settle loop stops re-sending the same load and the interface transition
+// reports a dedicated code instead of a generic resume failure. Callers must
+// check their own context first: the SDK also synthesizes -32603 when the
+// caller's context ends mid-request.
 func normalizeACPLoadError(operation string, err error) error {
 	if isACPInternalError(err) && !isACPAuthRequired(err) {
 		return errors.Errorf("%w: %s: %w", ports.ErrChatHistoryLoadFailed, operation, err)

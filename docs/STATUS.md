@@ -299,7 +299,7 @@ surface (`npm run sqlc`, `npm run api`).
 - **Restore with an unreadable provider transcript**: a restore (daemon boot,
   Resume Agent) treats the provider's transcript replay as optional, because AO's
   own SQLite rows already hold the conversation. If ACP `session/load` is
-  *settled* by the provider with an error response (or its replay is over budget, below),
+  *settled* by the provider with an error response,
   and the agent also advertises `session/resume`, AO resumes the same provider
   conversation without the replay, logs `ACP session/load failed; resuming without
   transcript replay`, and skips the native-history reconcile and the durable
@@ -323,8 +323,11 @@ surface (`npm run sqlc`, `npm run api`).
   allowance; chunks with metadata or annotations, images, audio, resources, tool
   calls and plans count their serialized size. JSON escaping can make the wire
   form larger. 32 MiB is the ceiling AO uses for its other buffers. An over-budget
-  replay is an explicit incomplete-load failure, never a partial history, and
-  takes the settled fallback when replay is optional. Required replays (TUI→Chat
+  replay is an explicit incomplete-load failure, never a partial history. When
+  the provider's load itself *succeeded* and only AO's buffer went over budget, an
+  optional replay keeps the already-open session and the load response, discards
+  the whole replay and needs no `session/resume` (so an agent that advertises none
+  keeps restoring); a required replay keeps the overflow error. Required replays (TUI→Chat
   handoff, import), login demands, a missing session, a health-check reconnect, and
   agents with no `session/resume` still fail as before. The budget does not apply
   to a native replay a harness prepares after a successful `session/resume`. A healthy replay under the

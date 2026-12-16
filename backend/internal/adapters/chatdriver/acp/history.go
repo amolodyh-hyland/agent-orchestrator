@@ -174,6 +174,12 @@ func (c *refreshableConversation) loadHistory(ctx context.Context) (acpsdk.LoadS
 	// delivery. They are now captured, but not yet normalized.
 	if err := c.drainAndFinishReplay(ctx); err != nil {
 		c.abortHistoryReplay()
+		if errors.Is(err, ports.ErrChatHistoryLoadFailed) {
+			// The provider's load SUCCEEDED and the session is open; only AO's
+			// replay buffer went over budget. Return the response with the
+			// explicit error so an optional restore can keep the open session.
+			return response, err
+		}
 		return acpsdk.LoadSessionResponse{}, err
 	}
 	c.loaded = true

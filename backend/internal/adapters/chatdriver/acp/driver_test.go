@@ -3015,7 +3015,7 @@ func overBudgetReplay(count int, size int) []acpsdk.SessionUpdate {
 // A replay past its byte or update budget is an explicit incomplete load, never
 // a partial history. With an optional replay the same session is resumed and
 // nothing from the capped replay reaches the live stream or typed history.
-func TestACPDriverReplayOverBudgetResumesSameSessionWithoutHistory(t *testing.T) {
+func TestACPDriverReplayOverBudgetKeepsOpenSessionWithoutHistory(t *testing.T) {
 	tests := []struct {
 		name    string
 		bytes   int64
@@ -3037,14 +3037,14 @@ func TestACPDriverReplayOverBudgetResumesSameSessionWithoutHistory(t *testing.T)
 				HistoryOptional:        true,
 			})
 			if err != nil {
-				t.Fatalf("Resume over budget = %v, want a same-session resume", err)
+				t.Fatalf("Resume over budget = %v, want the open session kept", err)
 			}
 			defer conv.Close()
 			agent.mu.Lock()
-			resumes, resumedID, newCwd := agent.resumeCalls, agent.resumeParams.SessionId, agent.newParams.Cwd
+			loads, resumes, newCwd := agent.loadCalls, agent.resumeCalls, agent.newParams.Cwd
 			agent.mu.Unlock()
-			if resumes != 1 || string(resumedID) != "provider-session-1" || newCwd != "" {
-				t.Fatalf("resume calls = %d id = %q newCwd = %q; want one same-session resume and no fresh session", resumes, resumedID, newCwd)
+			if loads != 1 || resumes != 0 || newCwd != "" {
+				t.Fatalf("load calls = %d, resume calls = %d, newCwd = %q; want the successful load kept open: no resume, no fresh session", loads, resumes, newCwd)
 			}
 			if skipper, ok := conv.(ports.ChatHistoryReplaySkipper); !ok || !skipper.HistoryReplaySkipped() {
 				t.Fatal("conversation does not report that its replay was skipped")
@@ -8982,5 +8982,37 @@ func TestNativeHistoryReplayIsNotSubjectToTheLoadBudget(t *testing.T) {
 	history, err := c.ReadHistory(context.Background())
 	if err != nil || len(history) < 4 {
 		t.Fatalf("history = %d events, %v; want the whole native replay", len(history), err)
+	}
+}
+
+// The load itself succeeded and only AO's replay buffer went over budget, so
+// the session is already open. An agent that advertises no session/resume (the
+// headless bridge registers the session before streaming history) keeps working:
+// the response is retained and the whole replay discarded.
+func TestACPDriverReplayOverBudgetKeepsOpenSessionWhenAgentCannotResume(t *testing.T) {
+	tinyReplayBudget(t, 2048, 1000)
+	agent := &fakeAgent{capabilities: &acpsdk.AgentCapabilities{LoadSession: true}}
+	agent.loadUpdates = overBudgetReplay(8, 600)
+	driver := newHistoryFallbackDriver(agent)
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+		HistoryOptional:        true,
+	})
+	if err != nil {
+		t.Fatalf("Resume over budget without session/resume = %v, want the open session kept", err)
+	}
+	defer conv.Close()
+	agent.mu.Lock()
+	loads, resumes := agent.loadCalls, agent.resumeCalls
+	agent.mu.Unlock()
+	if loads != 1 || resumes != 0 {
+		t.Fatalf("load calls = %d, resume calls = %d; want one load and no resume", loads, resumes)
+	}
+	if skipper, ok := conv.(ports.ChatHistoryReplaySkipper); !ok || !skipper.HistoryReplaySkipped() {
+		t.Fatal("conversation does not report that its replay was skipped")
+	}
+	if _, err := conv.(ports.ChatHistoryReader).ReadHistory(context.Background()); !errors.Is(err, ports.ErrChatHistoryUnavailable) {
+		t.Fatalf("ReadHistory = %v, want ErrChatHistoryUnavailable, never a partial history", err)
 	}
 }
