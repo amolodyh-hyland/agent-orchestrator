@@ -521,7 +521,7 @@ func discoverClaudeCatalog(
 	if policy.Unresolved {
 		base.SelectionMode = ports.ModelSelectionCatalog
 		base.Source = "built-in"
-		return base, fmt.Errorf("claude-code model policy is unavailable or dynamic; named model choices withheld")
+		return base, errors.Errorf("claude-code model policy is unavailable or dynamic; named model choices withheld")
 	}
 	filter := func(models []ports.AgentModelInfo) []ports.AgentModelInfo {
 		allowed := make([]ports.AgentModelInfo, 0, len(models))
@@ -542,7 +542,7 @@ func discoverClaudeCatalog(
 		base.Models = filter(base.Models)
 		base.SelectionMode = ports.ModelSelectionCatalog
 		base.Source = "built-in"
-		return base, fmt.Errorf("claude-code model discovery: %w; showing built-in CLI aliases, account availability unverified", cause)
+		return base, errors.Errorf("claude-code model discovery: %w; showing built-in CLI aliases, account availability unverified", cause)
 	}
 	if list == nil {
 		return fallback(errors.New("model listing is unavailable"))
@@ -554,7 +554,7 @@ func discoverClaudeCatalog(
 		}
 		// A provider with no models endpoint has nothing to offer: built-in aliases
 		// would name models the gateway may not serve, so the missing listing is reported.
-		return base, fmt.Errorf("claude-code model discovery: %w", err)
+		return base, errors.Errorf("claude-code model discovery: %w", err)
 	}
 	if err != nil {
 		return fallback(err)

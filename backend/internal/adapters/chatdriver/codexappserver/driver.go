@@ -461,7 +461,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		if sentApprovalOverride(policy, sandbox, reviewer) && !cfg.ReadOnly {
 			err = permissionRejection(cfg.Permissions, err)
 		}
-		return nil, fmt.Errorf("thread/start: %w", err)
+		return nil, errors.Errorf("thread/start: %w", err)
 	}
 	if resp.Thread.ID == "" {
 		_ = conv.Terminate()
@@ -588,7 +588,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 			// The conversation is fine; the provider refused the permission mode.
 			// Reporting it as an unresumable conversation would offer the user a
 			// fresh one for what is really a policy refusal.
-			return nil, fmt.Errorf("thread/resume: %w", err)
+			return nil, errors.Errorf("thread/resume: %w", err)
 		}
 		// Deliberately not falling back to thread/start: silently opening a new
 		// conversation would present unrelated history as continuous.
@@ -881,7 +881,7 @@ func (d *Driver) configureSkillRoots(ctx context.Context, conv *conversation, en
 	defer cancel()
 	if err := conv.conn.request(requestCtx, codexproto.MethodSkillsExtraRootsSet, map[string]any{"extraRoots": roots}, nil); err != nil {
 		if len(assetRoots) > 0 {
-			return fmt.Errorf("configure native skill roots (requires Codex skills/extraRoots/set support): %w", err)
+			return errors.Errorf("configure native skill roots (requires Codex skills/extraRoots/set support): %w", err)
 		}
 		d.log.Warn("codex: bridged skills not added", "sessionID", sessionID, "error", err)
 	}

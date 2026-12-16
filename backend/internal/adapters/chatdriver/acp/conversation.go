@@ -1123,7 +1123,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 				if isACPMethodNotFound(err) {
 					return errors.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
 				}
-				return fmt.Errorf("set ACP session mode %q: %w", mode, permissionModeRejection(settings.Approval, mode, err))
+				return errors.Errorf("set ACP session mode %q: %w", mode, permissionModeRejection(settings.Approval, mode, err))
 			}
 			c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: mode})
 			c.mu.Lock()

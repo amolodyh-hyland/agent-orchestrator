@@ -335,7 +335,7 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 				break
 			}
 			if cfg.ExactBranch {
-				return ports.WorkspaceInfo{}, fmt.Errorf("gitworktree: confirmed branch %q already exists", cfg.Branch)
+				return ports.WorkspaceInfo{}, errors.Errorf("gitworktree: confirmed branch %q already exists", cfg.Branch)
 			}
 			if suffix > 100 {
 				return ports.WorkspaceInfo{}, errors.Errorf("gitworktree: no unused branch for %q", cfg.Branch)
@@ -524,7 +524,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 			continue
 		}
 		if cfg.ExactBranch {
-			return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: confirmed worktree path %q already exists", repo.outputPath)
+			return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: confirmed worktree path %q already exists", repo.outputPath)
 		}
 		if record.Branch != requestedBranch {
 			return ports.WorkspaceProjectInfo{}, errors.Errorf(
@@ -548,7 +548,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 			return ports.WorkspaceProjectInfo{}, err
 		}
 		if !free {
-			return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: confirmed branch %q already exists", requestedBranch)
+			return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: confirmed branch %q already exists", requestedBranch)
 		}
 	} else if !recovering {
 		branch, err = w.workspaceProjectBranch(ctx, repos, requestedBranch, cfg.FreshBranch, cfg.RequireNewBranch)

@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -158,7 +158,7 @@ func (v *gitView) git(ctx context.Context, path string, args ...string) (string,
 	var stderr boundedBuffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("repository facts unavailable or oversized (%s): %w", args[0], err)
+		return "", errors.Errorf("repository facts unavailable or oversized (%s): %w", args[0], err)
 	}
 	// Keep the anchor open throughout the command and reject replacement.
 	current, e := os.Stat(clean)

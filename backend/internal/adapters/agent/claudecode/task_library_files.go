@@ -4,8 +4,6 @@ package claudecode
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path"
@@ -15,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 type ownedTaskLibraryPath struct {
@@ -29,7 +28,7 @@ func materializeTaskLibrary(ctx context.Context, workspace string, files []taskL
 	}
 	root, err := os.OpenRoot(workspace)
 	if err != nil {
-		return nil, fmt.Errorf("library: workspace_unavailable")
+		return nil, errors.Errorf("library: workspace_unavailable")
 	}
 	var dirs, owned []ownedTaskLibraryPath
 	parents := map[string]os.FileInfo{}

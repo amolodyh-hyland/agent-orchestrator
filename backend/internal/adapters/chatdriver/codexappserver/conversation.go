@@ -605,7 +605,7 @@ func (c *conversation) SendTurnWithAdmission(ctx context.Context, msg ports.Chat
 			// that is the reset posture, not the mode the user picked.
 			err = permissionRejection(settings.Approval, err)
 			if resetToDefaults && errors.Is(err, ports.ErrPermissionRejected) {
-				err = fmt.Errorf("returning to Codex defaults sent the ask-for-approval posture, which was refused: %w", err)
+				err = errors.Errorf("returning to Codex defaults sent the ask-for-approval posture, which was refused: %w", err)
 				if c.widerAssumed {
 					// Nothing this process sent is known to need withdrawing, and the provider
 					// does not allow the posture that would withdraw it, so asking again would
@@ -614,11 +614,11 @@ func (c *conversation) SendTurnWithAdmission(ctx context.Context, msg ports.Chat
 					// still carry an earlier override. A posture this process did send stays
 					// assumed wider, since the user can return to that mode.
 					c.widerThanDefaults, c.widerAssumed = false, false
-					err = fmt.Errorf("%w; the thread may still carry the permission override it had before it was reopened, and the next message in this mode is sent without one", err)
+					err = errors.Errorf("%w; the thread may still carry the permission override it had before it was reopened, and the next message in this mode is sent without one", err)
 				}
 			}
 		}
-		return ports.ChatTurnRef{}, fmt.Errorf("turn/start: %w", err)
+		return ports.ChatTurnRef{}, errors.Errorf("turn/start: %w", err)
 	}
 	c.fastTier = msg.Settings.Fast
 	c.planMode = planMode
