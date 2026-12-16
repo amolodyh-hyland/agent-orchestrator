@@ -1137,7 +1137,7 @@ function $completeTypedComposerFence(text: string): boolean {
 	const source = $serializeComposer();
 	const lineStart = source.lastIndexOf("\n", offset - 1) + 1;
 	if (!/^ {0,3}``$/.test(source.slice(lineStart, offset))) return false;
-	if (composerCodeRegions(source).some((region) => offset >= region.start && offset <= region.end)) return false;
+	if (composerCodeRegions(source).some((region) => region.kind === "fenced" && offset >= region.start && offset <= region.end)) return false;
 
 	// A typed shortcut owns only the new block; existing prose must stay outside
 	// its closing fence, even when the caret is at the start of that prose.
@@ -1147,8 +1147,9 @@ function $completeTypedComposerFence(text: string): boolean {
 	selection.insertText("`" + newline + newline + "```" + (after && !/^\r?\n/.test(after) ? newline : ""));
 	const insertedSelection = $getSelection();
 	if ($isRangeSelection(insertedSelection)) {
-		$selectComposerOffset(offset + 1 + newline.length, insertedSelection.anchor);
-		$selectComposerOffset(offset + 1 + newline.length, insertedSelection.focus);
+		// The pending pair may still be styled as an inline marker until formatting runs.
+		$selectComposerOffset(offset + 1 + newline.length, insertedSelection.anchor, true);
+		$selectComposerOffset(offset + 1 + newline.length, insertedSelection.focus, true);
 	}
 	return true;
 }

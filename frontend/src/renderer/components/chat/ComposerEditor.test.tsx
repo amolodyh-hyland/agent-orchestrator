@@ -137,6 +137,23 @@ describe("composer code editing", () => {
 		expect(ref.current!.getSnapshot().text).toBe(["```", "code", "```", prose].join(newline));
 	});
 
+	it("creates a typed block before prose containing double-backtick inline code", async () => {
+		const prose = "Use ``name`` here";
+		const { editor, ref, field } = setup(prose);
+		caret(editor, 0);
+		await typeAtCaret(editor, "```");
+		expect(ref.current!.getSnapshot().text).toBe("```\n\n```\n" + prose);
+		expect(ref.current!.getSnapshot().caret).toBe(4);
+		const blocks = field.querySelectorAll(".chat-composer-code-block");
+		expect(blocks).toHaveLength(1);
+		expect(blocks[0]).not.toHaveTextContent("Use");
+		const inline = field.querySelector<HTMLElement>(".chat-composer-inline-code");
+		expect(inline).toHaveTextContent("name");
+		expect(blocks[0]).not.toContainElement(inline);
+		await typeAtCaret(editor, "code");
+		expect(ref.current!.getSnapshot().text).toBe("```\ncode\n```\n" + prose);
+	});
+
 	it("handles the native beforeinput path without inserting the third tick twice", async () => {
 		const { editor, ref, field } = setup("``\nfollowing");
 		caret(editor, 2);
