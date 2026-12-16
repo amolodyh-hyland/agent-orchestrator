@@ -1767,18 +1767,19 @@ describe("CommandPalette session-text search", () => {
 		expect(peekSessionSearchReveal("w-fix")).toBeUndefined();
 	});
 
+	const { messageId: _messageId, ...titleHit } = hit;
 	it.each([
-		{ kind: "title", messageId: "", snippet: "flaky deployment notes", highlights: [{ start: 0, end: 5 }] },
-		{ kind: "user", messageId: "synthetic-user", snippet: "the flaky login test", highlights: [{ start: 4, end: 9 }] },
-		{ kind: "assistant", messageId: "synthetic-reply", snippet: "fixed the flaky redirect", highlights: [{ start: 10, end: 15 }] },
-	])("opens a $kind match with its project and matching message", async ({ kind, messageId, snippet, highlights }) => {
-		mockSearch([{ ...hit, kind, messageId, snippet, highlights }]);
+		{ ...titleHit, kind: "title", snippet: "flaky deployment notes", highlights: [{ start: 0, end: 5 }] },
+		{ ...hit, kind: "user", messageId: "synthetic-user", snippet: "the flaky login test", highlights: [{ start: 4, end: 9 }] },
+		{ ...hit, kind: "assistant", messageId: "synthetic-reply", snippet: "fixed the flaky redirect", highlights: [{ start: 10, end: 15 }] },
+	])("opens a $kind match with its project and matching message", async (result) => {
+		mockSearch([result]);
 		renderPalette();
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
 		const input = await screen.findByPlaceholderText(/search sessions/i);
 		fireEvent.change(input, { target: { value: "flaky" } });
 
-		await matchedWordIn(snippet, "flaky");
+		await matchedWordIn(result.snippet, "flaky");
 		const row = await screen.findByText("fix flake", {}, { timeout: 2_000 });
 		expect(row.closest("[cmdk-item]")).toHaveTextContent("app · codex");
 		fireEvent.click(row);
@@ -1787,8 +1788,8 @@ describe("CommandPalette session-text search", () => {
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "w-fix" },
 		});
-		if (messageId) {
-			expect(peekSessionSearchReveal("w-fix")).toEqual({ messageId, text: "flaky", find: true });
+		if ("messageId" in result) {
+			expect(peekSessionSearchReveal("w-fix")).toEqual({ messageId: result.messageId, text: "flaky", find: true });
 		} else {
 			expect(peekSessionSearchReveal("w-fix")).toBeUndefined();
 		}
