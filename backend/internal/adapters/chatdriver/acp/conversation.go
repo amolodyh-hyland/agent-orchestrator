@@ -149,6 +149,14 @@ type conversation struct {
 	announcedChanged chan struct{}
 	restoredRuns     []string
 
+	// rollback is the binding's way to discard history, with the launch it
+	// needs to find the agent's copy of the conversation. See rollback.go.
+	rollback       *Rollback
+	rollbackLaunch LaunchConfig
+	// openedWith is how the live session was opened, to reopen it after a
+	// rollback. Guarded by mu.
+	openedWith *sessionParams
+
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.
 	handshake       acpsdk.InitializeResponse
@@ -301,6 +309,9 @@ type conversation struct {
 	// The agent lists model among its own config options, as well as the older model list.
 	modelConfigOption  bool
 	legacyMode         bool
+	fixedAgentMode     bool
+	emptyTurnNotice    string
+	turnHadOutput      bool
 	liveState          *persistenthost.ACPState
 	hasDurableTurns    bool
 	detaching          bool
@@ -321,6 +332,10 @@ type conversation struct {
 	mcpToggle                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string, bool) error
 	historyNotice                func(string) bool
 	hideCommand                  func(acpsdk.AvailableCommand) bool
+	nativeTasksUnsupported       atomic.Bool
+	backgroundWatching           atomic.Bool
+	awaitingNativeTasks          atomic.Bool
+	backgroundChanged            func()
 	// compactionMessage: see Config.CompactionMessage.
 	compactionMessage func(string, map[string]any) (CompactionReport, bool)
 	// promptErrorFailure: see Config.PromptErrorFailure.
@@ -693,6 +708,7 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 	c.mu.Lock()
 	if durableBusy {
 		c.activeTurn = providerTurnID
+		c.turnHadOutput = false
 		if c.liveState.ActivePrompt && c.liveState.PendingResultEventID == "" && !c.liveState.ActiveCompaction {
 			// The host still runs the turn's prompt, so a steer prompt can join
 			// it. Its answers reach this attachment as the host's notifications.
@@ -735,6 +751,9 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	c.mu.Unlock()
 	if busy {
 		return ports.ChatTurnRef{}, errors.New("ACP conversation already has a turn in flight")
+	}
+	if err := c.unsettledRollback(); err != nil {
+		return ports.ChatTurnRef{}, err
 	}
 	if err := c.checkModelSwitch(ctx, msg.Settings.Model); err != nil {
 		return ports.ChatTurnRef{}, c.providerSessionLost(err)
@@ -895,7 +914,15 @@ func (c *conversation) expandModelVariant(options []SessionOption) []SessionOpti
 			if offered, _ := c.configOptionOffers("model", base); offered {
 				options[i].Value = base
 				options[i].Name = ""
-				options = append(options, c.variantOptionFor(variant))
+				// A required explicit option for the same control outranks the suffix;
+				// an optional one may be rejected, so the suffix stays as the fallback.
+				variant = c.variantOptionFor(variant)
+				explicit := slices.ContainsFunc(options, func(o SessionOption) bool {
+					return o.ID == variant.ID && o.Value != "" && !o.Optional
+				})
+				if !explicit {
+					options = append(options, variant)
+				}
 			}
 		}
 		break
@@ -1096,7 +1123,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 				if isACPMethodNotFound(err) {
 					return errors.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
 				}
-				return fmt.Errorf("set ACP session mode %q: %w", mode, permissionModeRejection(settings.Approval, mode, err))
+				return errors.Errorf("set ACP session mode %q: %w", mode, permissionModeRejection(settings.Approval, mode, err))
 			}
 			c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: mode})
 			c.mu.Lock()
@@ -1224,6 +1251,7 @@ func (c *conversation) StartDeferredTurnWithAdmission(providerTurnID string, acq
 	// so far stays its own, and the turn's output starts fresh items.
 	turn.endedCycle = c.detachProviderCycleLocked()
 	c.activeTurn = turn.id
+	c.turnHadOutput = false
 	c.turnModelID = turn.id
 	c.turnModel = c.configOptionCurrentLocked("model")
 	c.settlingTurn = ""
@@ -1411,6 +1439,19 @@ func (c *conversation) finishPrompt(
 			}})
 		}
 	}
+	c.mu.Lock()
+	emptyTurn := c.emptyTurnNotice != "" && !c.turnHadOutput && !isCompaction &&
+		state == domain.TurnStateCompleted && turnErr == nil && !interruptedLocally
+	c.mu.Unlock()
+	if emptyTurn {
+		detail, _ := json.Marshal(map[string]string{"text": c.emptyTurnNotice})
+		c.emit(ports.ChatEvent{
+			Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
+			ProviderItemID: c.providerItemID("empty-turn:" + turnID),
+			ActivityKind:   domain.ActivityKindSystem, ActivityStatus: domain.ActivityStatusCompleted,
+			Summary: c.emptyTurnNotice, Detail: detail,
+		})
+	}
 	var usageLimitResetsAt time.Time
 	if turnErr != nil && domain.ParseConversationUsageLimit(turnErr.Error(), nil) != nil {
 		usageLimitResetsAt, _ = c.claudeUsageLimitReset(time.Now())
@@ -1421,7 +1462,7 @@ func (c *conversation) finishPrompt(
 		if c.onAuthRejected != nil {
 			c.onAuthRejected()
 		}
-	} else if turnErr == nil && state == domain.TurnStateCompleted {
+	} else if turnErr == nil && state == domain.TurnStateCompleted && !emptyTurn {
 		// A successful provider turn is affirmative recovery evidence, including
 		// after a daemon restart where this conversation has no in-memory memory
 		// of the earlier rejection. The projector ignores this when no durable
@@ -1563,6 +1604,7 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 	id := uuid.NewString()
 	cycle := c.detachProviderCycleLocked()
 	c.activeTurn = id
+	c.turnHadOutput = false
 	c.turnModelID = id
 	c.turnModel = c.configOptionCurrentLocked("model")
 	c.compactingTurnID = id
@@ -2226,6 +2268,13 @@ func (c *conversation) Terminate() error {
 // jobs, so a completion the provider never sends must not block it forever.
 const staleBackgroundTask = 30 * time.Minute
 
+func (c *conversation) IdleTimeout() time.Duration {
+	if c.proc != nil && c.proc.shared {
+		return 2 * time.Minute
+	}
+	return 0
+}
+
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	if c.providerCycleActive(time.Now()) {
 		// The agent is working on its own; hibernating would kill that work.
@@ -2409,6 +2458,13 @@ func (c *conversation) emit(event ports.ChatEvent) {
 	if c.captureHistoryEvent(event) {
 		return
 	}
+	if c.emptyTurnNotice != "" && visibleTurnOutput(event) {
+		c.mu.Lock()
+		if event.ProviderTurnID != "" && event.ProviderTurnID == c.activeTurn {
+			c.turnHadOutput = true
+		}
+		c.mu.Unlock()
+	}
 	c.eventMu.RLock()
 	defer c.eventMu.RUnlock()
 	if c.eventsClosed {
@@ -2437,6 +2493,22 @@ func (c *conversation) emit(event ports.ChatEvent) {
 	case c.events <- event:
 	case <-time.After(5 * time.Second):
 		c.log.Error("dropped ACP lifecycle event: consumer stalled", "kind", event.Kind)
+	}
+}
+
+func visibleTurnOutput(event ports.ChatEvent) bool {
+	switch event.Kind {
+	case ports.ChatEventMessageDelta, ports.ChatEventReasoningDelta, ports.ChatEventActivityText:
+		return strings.TrimSpace(event.Delta) != ""
+	case ports.ChatEventMessageCompleted:
+		return strings.TrimSpace(event.Text) != ""
+	case ports.ChatEventActivityStarted, ports.ChatEventActivityCompleted,
+		ports.ChatEventApprovalRequested, ports.ChatEventInputRequested, ports.ChatEventError:
+		return true
+	case ports.ChatEventPlanUpdated:
+		return event.Plan != nil && len(event.Plan.Steps) > 0
+	default:
+		return false
 	}
 }
 

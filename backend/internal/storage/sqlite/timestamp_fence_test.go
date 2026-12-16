@@ -129,6 +129,9 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// between the parents and take upstream's (its updated_at preservation and its WHEN clause);
 	// the fork's sessions_cdc_update differs only in the final change_log timestamp expression.
 	// pr_cdc_update also watches the merge queue columns, which repair never writes.
+	// PR update triggers ignore timestamp values. Repair preserves the NULL
+	// status of review_observed_at and never inserts or deletes rows in the
+	// PR, details, review or comment tables.
 	// sessions_cdc_update also watches role_agent and owner_name, which repair never writes,
 	// and stamps CURRENT_TIMESTAMP into change_log.created_at when updated_at
 	// is preserved; repair already removes emitted CDC rows transactionally.
@@ -143,9 +146,19 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// fire on any bot_repos write, but bot rows only ever hold canonical
 	// timestamps (they postdate the legacy encodings), so repair has nothing
 	// to rewrite there; a stray event would only be a harmless invalidation.
+	// pr_checks_cdc_update also compares url, which repair never writes.
 	// usage_bindings_cdc_update fires only on state or last_error_code changes,
 	// which repair never writes.
-	const reviewed = "b34ef979e5e469153436cec8619ed3c28dcc40d51de82fb914e7a27beb88a897"
+	// conversation_turn_settings_cdc_update fires only on updates OF the turn
+	// settings columns and config_options_revision, none of which repair writes.
+	// Re-reviewed against both parents of the 30e2ed43 sync, from migrated databases: this
+	// digest is the exact union of the 83 fork triggers (5fd30a5c, digest b34ef979...) and the
+	// 78 upstream triggers (30e2ed43, digest 4ff07778...): 92 triggers, each byte-identical to
+	// a parent. The parents differ only in pr_cdc_update and pr_checks_cdc_update, which take
+	// upstream's. The 9 upstream-only triggers are conversation_turn_settings_cdc_update and the
+	// pr_comment, pr_details and pr_reviews CDC triggers: their update conditions watch no
+	// timestamp column, and repair never inserts or deletes rows in those tables.
+	const reviewed = "7065ae63c6322358ddbff045aeb82960d1f003d3f0ff68d775ea8c5906318eae"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}

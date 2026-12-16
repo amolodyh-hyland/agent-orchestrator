@@ -60,6 +60,11 @@ func createPreReceiptUpgradeReport(ctx context.Context, db *sql.DB, r domain.Rep
 	return r, nil
 }
 
+func createPreReceiptUpgradeProject(ctx context.Context, db *sql.DB, id, path string, registeredAt time.Time) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO projects (id, path, repo_origin_url, display_name, registered_at, kind) VALUES (?, ?, '', ?, ?, 'single_repo')`, id, path, id, registeredAt)
+	return err
+}
+
 func createPreReceiptUpgradeSession(ctx context.Context, db *sql.DB, rec domain.SessionRecord) (domain.SessionRecord, error) {
 	var num int64
 	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(num), 0) + 1 FROM sessions WHERE project_id = ?`, rec.ProjectID).Scan(&num); err != nil {
@@ -86,7 +91,7 @@ func TestReportUpgradeRecoversPreMigrationChatDelivery(t *testing.T) {
 			db := openMigratedDatabaseCopyAt(t, dir, 221, pragmas)
 			st := sqlitestore.NewStore(db, db)
 			now := time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC)
-			if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "upgrade", Path: dir, RegisteredAt: now}); err != nil {
+			if err := createPreReceiptUpgradeProject(ctx, db, "upgrade", dir, now); err != nil {
 				t.Fatal(err)
 			}
 			worker, err := createPreReceiptUpgradeSession(ctx, db, domain.SessionRecord{ProjectID: "upgrade", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now})
@@ -191,7 +196,7 @@ func TestReportUpgradeHoldsReleasedPendingPiggyback(t *testing.T) {
 			db := openMigratedDatabaseCopyAt(t, dir, 221, pragmas)
 			st := sqlitestore.NewStore(db, db)
 			now := time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC)
-			if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "upgrade", Path: dir, RegisteredAt: now}); err != nil {
+			if err := createPreReceiptUpgradeProject(ctx, db, "upgrade", dir, now); err != nil {
 				t.Fatal(err)
 			}
 			worker, err := createPreReceiptUpgradeSession(ctx, db, domain.SessionRecord{ProjectID: "upgrade", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now})
@@ -318,9 +323,8 @@ func TestReportUpgradeKeepsTUIAttemptEligibleWithOtherChatHistory(t *testing.T) 
 			ctx := context.Background()
 			dir := t.TempDir()
 			db := openMigratedDatabaseCopyAt(t, dir, 223, pragmas)
-			st := sqlitestore.NewStore(db, db)
 			now := time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC)
-			if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "upgrade", Path: dir, RegisteredAt: now}); err != nil {
+			if err := createPreReceiptUpgradeProject(ctx, db, "upgrade", dir, now); err != nil {
 				t.Fatal(err)
 			}
 			orch, err := createPreReceiptUpgradeSession(ctx, db, domain.SessionRecord{ProjectID: "upgrade", Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now})

@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"regexp"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -758,7 +759,7 @@ func (c *connState) handle(msg clientMsg) {
 func (c *connState) handleTerminal(msg clientMsg) {
 	switch msg.Type {
 	case msgOpen:
-		c.openTerminalAuthorized(msg.ID, msg.Rows, msg.Cols, msg.Role, msg.Authority)
+		c.openTerminalAuthorized(msg.ID, msg.Rows, msg.Cols, msg.Role, msg.Authority, msg.Attach)
 	case msgData:
 		raw, err := base64.StdEncoding.DecodeString(msg.Data)
 		if err != nil {
@@ -797,7 +798,7 @@ func (c *connState) handleTerminal(msg clientMsg) {
 // are the client's grid from the open frame; the manager arbitrates the shared
 // PTY size from it (see joinTerminal) and applies it to the Stream. role marks
 // the client primary/secondary for that arbitration (empty = primary).
-func (c *connState) openTerminalAuthorized(id string, rows, cols uint16, role, credential string) {
+func (c *connState) openTerminalAuthorized(id string, rows, cols uint16, role, credential string, attach uint64) {
 	if id == "" {
 		c.enqueue(serverMsg{Ch: chTerminal, Type: msgError, Error: "missing terminal id"})
 		return
@@ -813,7 +814,7 @@ func (c *connState) openTerminalAuthorized(id string, rows, cols uint16, role, c
 	var a *attachment
 	a = newAttachment(id, ports.RuntimeHandle{ID: id}, c.mgr.src,
 		func() {
-			c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgOpened})
+			c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgOpened, ReplayBoundary: a.reportsReplayBoundary(), Attach: attach})
 		},
 		func(data []byte) {
 			c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgData, raw: data})
@@ -838,6 +839,17 @@ func (c *connState) openTerminalAuthorized(id string, rows, cols uint16, role, c
 	a.inputCredential = credential
 	a.inputAllowed = func() bool {
 		return c.mgr.revalidateTerminalInput(id, credential)
+	}
+	// A closed view's attachment can outlive its close; its boundary must not end a reopened view's replay.
+	a.onReplayEnd = func() {
+		if c.lookup(id) != a {
+			return
+		}
+		c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgReplayEnd, Attach: attach})
+	}
+	if err := c.mgr.track(a); err != nil {
+		c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgError, Error: err.Error()})
+		return
 	}
 	c.mu.Lock()
 	c.terms[id] = a

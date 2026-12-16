@@ -2,8 +2,6 @@ package claudecode
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"path"
 	"sort"
 	"strings"
@@ -12,6 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -37,13 +36,13 @@ func prepareTaskLibrary(ctx context.Context, cfg ports.TaskLibraryConfig, eviden
 		return result, err
 	}
 	if cfg.Snapshot.SchemaVersion != 1 {
-		return result, fmt.Errorf("library: unsupported_schema")
+		return result, errors.Errorf("library: unsupported_schema")
 	}
 	if err := cfg.Snapshot.VerifyDigest(); err != nil {
-		return result, fmt.Errorf("library: snapshot_digest_mismatch")
+		return result, errors.Errorf("library: snapshot_digest_mismatch")
 	}
 	if cfg.Snapshot.Channel != domain.SessionModeTUI || cfg.Snapshot.ProviderID != "claude-code" {
-		return result, fmt.Errorf("library: unsupported_provider")
+		return result, errors.Errorf("library: unsupported_provider")
 	}
 	names := map[string][]int{}
 	files := map[int][]taskLibraryFile{}
@@ -56,7 +55,7 @@ func prepareTaskLibrary(ctx context.Context, cfg ports.TaskLibraryConfig, eviden
 			continue
 		}
 		if err := (domain.LibraryStagedEntry{Entry: e, Content: selected.Content}).Verify(); err != nil {
-			return result, fmt.Errorf("library: digest_mismatch")
+			return result, errors.Errorf("library: digest_mismatch")
 		}
 		b.Status, b.ReasonCode = "unsupported_format", "unsupported_behavior"
 		if len(e.Requirements) == 0 && e.Status != "unsupported_format" && declarativeTaskContent(selected) {
@@ -76,7 +75,7 @@ func prepareTaskLibrary(ctx context.Context, cfg ports.TaskLibraryConfig, eviden
 							relative = strings.TrimPrefix(f.Path, dir+"/")
 						}
 						if f.Path != e.EntryPoint && (dir != "." && relative == f.Path) {
-							return result, fmt.Errorf("library: external_include")
+							return result, errors.Errorf("library: external_include")
 						}
 						files[len(result.Bindings)] = append(files[len(result.Bindings)], taskLibraryFile{path.Join(".claude/skills", name, relative), selected.Content[f.Path]})
 					}
@@ -130,7 +129,7 @@ func prepareTaskLibrary(ctx context.Context, cfg ports.TaskLibraryConfig, eviden
 		}
 	}
 	if evidence.maxBytes <= 0 || evidence.maxGuidance <= 0 || total > evidence.maxBytes || guidance > evidence.maxGuidance {
-		return result, fmt.Errorf("library: runtime_limit")
+		return result, errors.Errorf("library: runtime_limit")
 	}
 	sort.Slice(selectedFiles, func(i, j int) bool { return selectedFiles[i].path < selectedFiles[j].path })
 	cleanup, err := materializeTaskLibrary(ctx, cfg.WorkspacePath, selectedFiles)

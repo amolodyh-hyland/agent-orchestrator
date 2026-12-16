@@ -88,7 +88,7 @@ func newMulticaStatusCommand(ctx *commandContext) *cobra.Command {
 			return writeMulticaStatus(cmd.OutOrStdout(), response.Daemon, opts.json)
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output the daemon status as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -106,7 +106,7 @@ func newMulticaActionCommand(ctx *commandContext, action string) *cobra.Command 
 			return writeMulticaStatus(cmd.OutOrStdout(), response.Daemon, opts.json)
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output the daemon status as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 

@@ -267,7 +267,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told
 FROM sessions WHERE id = ?
 `
 
@@ -362,6 +362,8 @@ type GetSessionRow struct {
 	ParentSessionID                  *domain.SessionID
 	OwnerID                          string
 	OwnerName                        string
+	WorkspaceLayout                  string
+	IdentityRevisionTold             int64
 }
 
 func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessionRow, error) {
@@ -458,6 +460,8 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.ParentSessionID,
 		&i.OwnerID,
 		&i.OwnerName,
+		&i.WorkspaceLayout,
+		&i.IdentityRevisionTold,
 	)
 	return i, err
 }
@@ -482,7 +486,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told
 FROM sessions WHERE automation_run_id = ?
 `
 
@@ -577,6 +581,8 @@ type GetSessionByAutomationRunIDRow struct {
 	ParentSessionID                  *domain.SessionID
 	OwnerID                          string
 	OwnerName                        string
+	WorkspaceLayout                  string
+	IdentityRevisionTold             int64
 }
 
 func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRunID *domain.AutomationRunID) (GetSessionByAutomationRunIDRow, error) {
@@ -673,6 +679,8 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.ParentSessionID,
 		&i.OwnerID,
 		&i.OwnerName,
+		&i.WorkspaceLayout,
+		&i.IdentityRevisionTold,
 	)
 	return i, err
 }
@@ -705,7 +713,7 @@ INSERT INTO sessions (
     created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci,
     provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
     client_request_id, client_request_hash, import_source, display_name_explicit, role_agent,
-    bot_id, bot_repo_id, parent_session_id
+    bot_id, bot_repo_id, parent_session_id, workspace_layout
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -713,7 +721,7 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
 `
 
@@ -788,6 +796,7 @@ type InsertSessionParams struct {
 	BotID                            *domain.BotID
 	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	WorkspaceLayout                  string
 }
 
 func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
@@ -862,6 +871,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.BotID,
 		arg.BotRepoID,
 		arg.ParentSessionID,
+		arg.WorkspaceLayout,
 	)
 	return err
 }
@@ -886,7 +896,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told
 FROM sessions ORDER BY project_id, num
 `
 
@@ -981,6 +991,8 @@ type ListAllSessionsRow struct {
 	ParentSessionID                  *domain.SessionID
 	OwnerID                          string
 	OwnerName                        string
+	WorkspaceLayout                  string
+	IdentityRevisionTold             int64
 }
 
 func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, error) {
@@ -1083,6 +1095,8 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.ParentSessionID,
 			&i.OwnerID,
 			&i.OwnerName,
+			&i.WorkspaceLayout,
+			&i.IdentityRevisionTold,
 		); err != nil {
 			return nil, err
 		}
@@ -1120,6 +1134,46 @@ func (q *Queries) ListChatHibernationCandidates(ctx context.Context) ([]domain.S
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLiveSubagents = `-- name: ListLiveSubagents :many
+SELECT id, parent_session_id, activity_state, provision_state FROM sessions
+WHERE kind = 'subagent' AND is_terminated = 0
+`
+
+type ListLiveSubagentsRow struct {
+	ID              domain.SessionID
+	ParentSessionID *domain.SessionID
+	ActivityState   domain.ActivityState
+	ProvisionState  domain.SessionProvisionState
+}
+
+func (q *Queries) ListLiveSubagents(ctx context.Context) ([]ListLiveSubagentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listLiveSubagents)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLiveSubagentsRow{}
+	for rows.Next() {
+		var i ListLiveSubagentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ParentSessionID,
+			&i.ActivityState,
+			&i.ProvisionState,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1252,7 +1306,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told
 FROM sessions
 WHERE bot_id = ?1 AND is_task_preparation = 0
 ORDER BY created_at, id
@@ -1349,6 +1403,8 @@ type ListSessionsByBotRow struct {
 	ParentSessionID                  *domain.SessionID
 	OwnerID                          string
 	OwnerName                        string
+	WorkspaceLayout                  string
+	IdentityRevisionTold             int64
 }
 
 // Every session one bot started, including its home session, oldest first.
@@ -1453,6 +1509,8 @@ func (q *Queries) ListSessionsByBot(ctx context.Context, botID *domain.BotID) ([
 			&i.ParentSessionID,
 			&i.OwnerID,
 			&i.OwnerName,
+			&i.WorkspaceLayout,
+			&i.IdentityRevisionTold,
 		); err != nil {
 			return nil, err
 		}
@@ -1487,7 +1545,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told
 FROM sessions WHERE project_id IS ? ORDER BY num
 `
 
@@ -1582,6 +1640,8 @@ type ListSessionsByProjectRow struct {
 	ParentSessionID                  *domain.SessionID
 	OwnerID                          string
 	OwnerName                        string
+	WorkspaceLayout                  string
+	IdentityRevisionTold             int64
 }
 
 func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.ProjectID) ([]ListSessionsByProjectRow, error) {
@@ -1684,6 +1744,8 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.ParentSessionID,
 			&i.OwnerID,
 			&i.OwnerName,
+			&i.WorkspaceLayout,
+			&i.IdentityRevisionTold,
 		); err != nil {
 			return nil, err
 		}

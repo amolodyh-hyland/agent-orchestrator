@@ -43,7 +43,11 @@ type skillsListResponse struct {
 	} `json:"data"`
 }
 
-// ListSkills preserves enabled native entries and their backend path identities.
+// ListSkills asks the provider which named skills this agent can be pointed at.
+//
+// Disabled skills are dropped. `enabled: false` is a skill the user switched off
+// in their Codex config; offering it would put a command in the menu that the
+// provider will not run.
 func (c *conversation) ListSkills(ctx context.Context) ([]ports.ChatSkill, error) {
 	return c.listSkills(ctx, false)
 }
@@ -55,7 +59,10 @@ func (c *conversation) ReloadSkills(ctx context.Context) ([]ports.ChatSkill, err
 
 func (c *conversation) listSkills(ctx context.Context, reload bool) ([]ports.ChatSkill, error) {
 	var resp skillsListResponse
-	params := map[string]any{"cwds": []string{c.workdir}, "forceReload": reload}
+	params := map[string]any{"forceReload": reload}
+	if c.workspace != "" {
+		params["cwds"] = []string{c.workspace}
+	}
 	if err := c.conn.request(ctx, "skills/list", params, &resp); err != nil {
 		return nil, errors.Errorf("skills/list: %w", err)
 	}

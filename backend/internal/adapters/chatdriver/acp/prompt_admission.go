@@ -2,12 +2,13 @@ package acp
 
 import (
 	"context"
-	"errors"
 	"io"
 	"sync/atomic"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // The SDK's Prompt waits for the whole turn. Its writer is the submission

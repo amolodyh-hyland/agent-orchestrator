@@ -19,6 +19,7 @@ type reportDeliverySession struct {
 	sentKey     string
 	interrupted domain.SessionID
 	sendErr     error
+	turnID      string
 }
 
 func TestSessionStopTurnRoutesByMode(t *testing.T) {
@@ -72,9 +73,12 @@ func TestSessionStopTurnReportsTUIRefusals(t *testing.T) {
 	}
 }
 
-func (s *reportDeliverySession) SendSemantic(_ context.Context, id domain.SessionID, message, key string) error {
+func (s *reportDeliverySession) SendSemantic(_ context.Context, id domain.SessionID, message, key string) (string, error) {
 	s.sentID, s.sentMessage, s.sentKey = id, message, key
-	return s.sendErr
+	if s.sendErr != nil {
+		return "", s.sendErr
+	}
+	return s.turnID, nil
 }
 
 func (s *reportDeliverySession) InterruptTUI(_ context.Context, id domain.SessionID) error {
@@ -89,15 +93,19 @@ func (s reportDeliveryStore) GetSession(context.Context, domain.SessionID) (doma
 }
 
 func TestReportSemanticDeliveryUsesAcceptedTUIBoundary(t *testing.T) {
-	sessions := &reportDeliverySession{}
+	sessions := &reportDeliverySession{turnID: "turn-7"}
 	delivery := reportSemanticDelivery{
 		sessions: sessions,
 		store: reportDeliveryStore{rec: domain.SessionRecord{
 			ID: "ao-1", Mode: domain.SessionModeTUI,
 		}},
 	}
-	if receipt, err := delivery.Submit(context.Background(), "ao-1", "report context", reportsvc.PreparedBatch{ID: "report-batch:abc123"}); err != nil || receipt.State != domain.ReportReceiptPromptSubmitted {
+	receipt, err := delivery.Submit(context.Background(), "ao-1", "report context", reportsvc.PreparedBatch{ID: "report-batch:abc123"})
+	if err != nil || receipt.State != domain.ReportReceiptPromptSubmitted {
 		t.Fatal(err)
+	}
+	if receipt.TurnID != "turn-7" {
+		t.Fatalf("turn id = %q, want the accepted turn", receipt.TurnID)
 	}
 	if sessions.sentID != "ao-1" || sessions.sentMessage != "report context" || sessions.sentKey != "report-batch:abc123" {
 		t.Fatalf("semantic send = %+v", sessions)

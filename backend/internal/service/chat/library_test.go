@@ -123,7 +123,7 @@ func TestLibraryDeferredMainDispatchRejectsCompletedRevocation(t *testing.T) {
 	controller.libraryInput = svc.acquireLibraryInput
 	done := make(chan error, 1)
 	go func() {
-		_, err := controller.dispatch(context.Background(), "turn", ports.ChatUserMessage{Text: "continue"}, time.Now(), false, nil, false)
+		_, err := controller.dispatch(context.Background(), "turn", ports.ChatUserMessage{Text: "continue"}, time.Now(), false, nil, false, nil)
 		done <- err
 	}()
 	select {

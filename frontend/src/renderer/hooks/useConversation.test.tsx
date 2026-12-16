@@ -2464,12 +2464,12 @@ it("loads a small initial page and keeps older history through refreshes and rev
 	});
 	const first = renderHook(() => useConversation("ao-1"), { wrapper: local });
 	await waitFor(() => expect(first.result.current.snapshot?.items).toHaveLength(2));
-	expect(getMock.mock.calls[0][1].params.query).toEqual({ limit: 30, beforeSequence: undefined });
+	expect(getMock.mock.calls[0][1].params.query).toEqual({ limit: 30, beforeSequence: undefined, outputLimit: 512 });
 	expect(first.result.current.hasOlder).toBe(true);
 
 	act(() => first.result.current.loadOlder());
 	await waitFor(() => expect(first.result.current.snapshot?.items.map((item) => item.id)).toEqual(["m1", "m2", "m31", "m32"]));
-	expect(getMock.mock.calls[1][1].params.query).toEqual({ limit: 200, beforeSequence: 31 });
+	expect(getMock.mock.calls[1][1].params.query).toEqual({ limit: 200, beforeSequence: 31, outputLimit: 512 });
 	expect(first.result.current.hasOlder).toBe(false);
 
 	latest = [message(31), message(32, "Updated answer", 2)];
@@ -2549,7 +2549,7 @@ describe("library catalog isolation", () => {
 it.each(["unchanged", "changed", "failed"])("waits for an unresolved catalog refresh before submitting a selected draft (%s)", async (outcome) => {
 	const catalog = { status: "ready", canList: true, canReloadSameSnapshot: true, projectRevision: 1, trustEpoch: 1,
 		providerId: "codex", sessionId: "refresh-session", snapshotId: "snapshot", controllerGeneration: "controller", catalogRevision: "catalog",
-		skills: [{ name: "review", displayName: "Review", token: "$review", canInvoke: true, status: "native_passthrough", transport: "native_skill", trustState: "native_unverified", bindingRef: "binding", controllerGeneration: "controller", catalogRevision: "catalog", entryId: "entry", snapshotId: "snapshot" }] };
+		skills: [{ name: "triage", displayName: "Triage", token: "$triage", canInvoke: true, status: "native_passthrough", transport: "native_skill", trustState: "native_unverified", bindingRef: "binding", controllerGeneration: "controller", catalogRevision: "catalog", entryId: "entry", snapshotId: "snapshot" }] };
 	getMock.mockResolvedValue({ data: catalog });
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const send = vi.fn();
@@ -2560,10 +2560,10 @@ it.each(["unchanged", "changed", "failed"])("waits for an unresolved catalog ref
 	render(<QueryClientProvider client={queryClient}><TooltipProvider><Surface /></TooltipProvider></QueryClientProvider>);
 	const field = screen.getByLabelText("Message the agent");
 	await waitFor(() => expect(queryClient.getQueryData([...conversationSkillsQueryKey("refresh-session"), "codex", 0])).toBeDefined());
-	await typeInLexicalEditor(field, "$rev");
+	await typeInLexicalEditor(field, "$tri");
 	await screen.findByRole("option");
 	await userEvent.keyboard("{Tab}");
-	expect(lexicalEditorText(field)).toBe("$review ");
+	expect(lexicalEditorText(field)).toBe("$triage ");
 	await typeInLexicalEditor(field, "argument");
 	const refresh = deferred<{ data?: typeof catalog; error?: { code: string } }>();
 	getMock.mockReturnValue(refresh.promise);
@@ -2578,11 +2578,11 @@ it.each(["unchanged", "changed", "failed"])("waits for an unresolved catalog ref
 		await refreshing;
 	});
 	if (outcome === "unchanged") {
-		await waitFor(() => expect(send).toHaveBeenCalledWith("$review argument", undefined, undefined, undefined, undefined, undefined, expect.objectContaining({ entryId: "entry", snapshotId: "snapshot" })));
+		await waitFor(() => expect(send).toHaveBeenCalledWith("$triage argument", undefined, undefined, undefined, undefined, undefined, expect.objectContaining({ entryId: "entry", snapshotId: "snapshot" })));
 	} else {
 		await screen.findByRole("alert");
 		expect(send).not.toHaveBeenCalled();
-		expect(field).toHaveTextContent("$review argument");
+		expect(field).toHaveTextContent("$triage argument");
 	}
 });
 

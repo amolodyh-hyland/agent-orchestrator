@@ -24,6 +24,7 @@ import {
 } from "../hooks/useSessionWorkspaceFiles";
 import { usePierreFileHighlightReady } from "../hooks/usePierreFileHighlight";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { subscribeArtifactFileChanges } from "../lib/artifact-file-events";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
 import { clearFileDraftIfRevision, getFileDraft, rebaseFileDraft, setFileDraft, UNKNOWN_FILE_BASE, unstoredFileDraftReasonFor } from "../lib/file-draft-store";
 import { sessionUiKey } from "../lib/hosts";
@@ -215,6 +216,12 @@ export function FileContentPane({
 		if (!path || source.kind !== "workspace" || commitSha) return;
 		return subscribeWorkspaceFileChanges(sessionId, queryClient, hostId);
 	}, [path, source.kind, commitSha, sessionId, queryClient, hostId]);
+	const mediaArtifact = source.kind === "artifact" && Boolean(fileMediaKind(path ?? ""));
+	const followsArtifactEvents = mediaArtifact && !source.cloud && !hostId;
+	useEffect(() => {
+		if (!followsArtifactEvents || !active) return;
+		return subscribeArtifactFileChanges(sessionId, queryClient);
+	}, [active, followsArtifactEvents, queryClient, sessionId]);
 	// A background refetch mid-selection would re-render the pane out from under
 	// an active native text selection.
 	const [selectionOrMenuActive, setSelectionOrMenuActive] = useState(false);
@@ -226,7 +233,8 @@ export function FileContentPane({
 	const outsideWorkspace = source.kind === "workspace" && isAbsoluteFileReference(path ?? "");
 	const queryResult = useQuery({
 		...sessionSourceFileQueryOptions(sessionId, source, path ?? "", t(source.kind === "artifact" ? "files.error.loadArtifact" : "files.error.loadWorkspaceFile"), scope, commitSha, previousPath, hostId),
-		refetchOnWindowFocus: true,
+		// Remote hosts send no artifact events, so focus still refreshes their media.
+		refetchOnWindowFocus: !mediaArtifact || Boolean(hostId),
 		enabled: Boolean(path) && !outsideWorkspace && !selectionOrMenuActive,
 	});
 	const query = { ...queryResult, data: useSelectionSnapshot(selectionPane, queryResult.data, selectionIdentity) };

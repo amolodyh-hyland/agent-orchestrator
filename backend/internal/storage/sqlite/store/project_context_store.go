@@ -118,10 +118,6 @@ func (s *Store) UpsertProjectWithContextSources(ctx context.Context, r domain.Pr
 	if err != nil {
 		return err
 	}
-	instructions, err := marshalProjectInstructions(r.Instructions)
-	if err != nil {
-		return err
-	}
 	sources, err = normalizeProjectContextLocalSources(sources)
 	if err != nil {
 		return err
@@ -132,7 +128,7 @@ func (s *Store) UpsertProjectWithContextSources(ctx context.Context, r domain.Pr
 		if err := upsertProjectContextLocalSources(ctx, q, sources); err != nil {
 			return err
 		}
-		return upsertProject(ctx, q, r, config, instructions)
+		return upsertProject(ctx, q, r, config)
 	})
 }
 
