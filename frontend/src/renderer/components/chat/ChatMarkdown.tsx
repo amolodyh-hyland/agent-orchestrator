@@ -773,7 +773,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			: unavailable;
 	}
 	// A pull request link keeps its chip below; the address chip is for everything else.
-	if (href && addressKind && !parsePullRequestLink(href)) {
+	if (href && addressKind && !sessionLink && !parsePullRequestLink(href)) {
 		const reference = addressFileOpenReference(href);
 		return <ChatAddress key={href} target={href} kind={addressKind} markdownFindContent={children} onBrowserOpen={onLinkOpen} onFileOpen={openInFiles && onFileOpen ? () => onFileOpen(addressKind === "path" ? reference : openInFiles, workspaceFileReferenceLine(href)) : undefined} />;
 	}
