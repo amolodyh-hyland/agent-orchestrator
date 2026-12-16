@@ -4,6 +4,7 @@ import { chmod, mkdir, readdir, realpath, rename, rm, stat, writeFile } from "no
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { DaemonStatus } from "../shared/multica-daemon";
+import { readScopedMulticaState, type MulticaProfileRoot } from "./multica-profile-root";
 
 export const MULTICA_DEFAULT_HEALTH_PORT = 19514;
 export const MULTICA_HEALTH_TIMEOUT_MS = 1000;
@@ -29,6 +30,7 @@ export type RunningMulticaDaemon = {
 export type MulticaDaemonScanResult = { state: "known"; daemons: RunningMulticaDaemon[] } | { state: "unknown" };
 
 export type MulticaDaemonGuardOptions = {
+	profileRoot?: MulticaProfileRoot;
 	homeDirectory: string;
 	probeHealth: (port: number, timeoutMs: number) => Promise<unknown | null>;
 	readFile: (file: string) => Promise<string | null>;
@@ -289,24 +291,25 @@ function isMulticaDaemonProcess(pid: number, platform: NodeJS.Platform): Promise
 }
 
 export async function listRunningMulticaDaemons(options: MulticaDaemonGuardOptions): Promise<MulticaDaemonScanResult> {
-	const multicaDirectory = path.join(options.homeDirectory, ".multica");
-	const profileDirectory = path.join(multicaDirectory, "profiles");
 	try {
-		const namedProfiles = await discoverMulticaProfiles(profileDirectory, options.profileFs);
-		const profiles = ["", ...namedProfiles];
+		await options.profileRoot?.validate();
+		const multicaDirectory = options.profileRoot?.directory ?? path.join(options.homeDirectory, ".multica");
+		const profileDirectory = path.join(multicaDirectory, "profiles");
+		const profiles = options.profileRoot ? [options.profileRoot.profile] : ["", ...await discoverMulticaProfiles(profileDirectory, options.profileFs)];
 		const byPort = new Map<number, { profiles: string[]; pids: Array<{ profile: string; pid: number | undefined }> }>();
 		for (const profile of profiles) {
 			const port = healthPortForProfile(profile);
 			const profilePath = profile === "" ? multicaDirectory : path.join(profileDirectory, profile);
 			const group = byPort.get(port) ?? { profiles: [], pids: [] };
 			group.profiles.push(profile);
-			group.pids.push({ profile, pid: parsePid(await options.readFile(path.join(profilePath, "daemon.pid"))) });
+			group.pids.push({ profile, pid: parsePid(await (options.profileRoot ? readScopedMulticaState(options.profileRoot, "daemon.pid") : options.readFile(path.join(profilePath, "daemon.pid")))) });
 			byPort.set(port, group);
 		}
 		const results = await Promise.all(
 			[...byPort.entries()].map(async ([port, group]): Promise<RunningMulticaDaemon | null> => {
 				const health = parseHealthPayload(await options.probeHealth(port, MULTICA_HEALTH_TIMEOUT_MS));
 				if (health) {
+					if (options.profileRoot && health.profile !== options.profileRoot.profile) throw new Error("multica_profile_root_unavailable");
 					const profile = typeof health.profile === "string" ? health.profile : group.profiles[0] ?? "";
 					const daemon: RunningMulticaDaemon = { profiles: [profile], profile, port };
 					if (isValidPid(health.pid)) daemon.pid = health.pid;

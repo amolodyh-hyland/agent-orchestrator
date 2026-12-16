@@ -97,6 +97,18 @@ describe("shared confirmed delegation coordinator", () => {
 		await (await restart()).projectOrchestrator.process(r.requestId, () => true);
 		expect(calls).toEqual([`lookup:${r.requestId}`, `submit:${r.requestId}`]);
 	});
+	it("preserves the normalized admission diagnostic without authorizing another send", async () => {
+		const service = coordinator().taskOrchestrator;
+		const record = await service.confirm(intent, approved);
+		client.delegate.mockResolvedValueOnce({ ok: false, code: "not_found", status: 404, detail: "PRIVATE_REMOTE_DETAIL" } as never);
+		const result = await service.process(record.requestId, () => true);
+		expect(result).toMatchObject({ requestId: record.requestId, state: "submission_unknown", attempted: true, remote: null, failureCode: "not_found" });
+		expect(await readFile(file, "utf8")).not.toContain("PRIVATE_REMOTE_DETAIL");
+		await (await restart()).projectOrchestrator.processTask("project-1", "task-1");
+		expect(await journal.get(record.requestId)).toMatchObject({ requestId: record.requestId, intent, state: "submission_unknown", failureCode: "not_found" });
+		expect(client.delegate).toHaveBeenCalledOnce();
+		expect(rows.size).toBe(1);
+	});
 	it.each(["remote accepted", "local acceptance recording"])("recovers a crash at %s without a duplicate admission", async (window) => {
 		const service = coordinator().taskOrchestrator;
 		const r = await service.confirm(intent, approved);

@@ -80,8 +80,10 @@ describe("coordinators against the real daemon SQLite journal", () => {
 		["task", "cancel_credentials", "disable"], ["project", "cancel_credentials", "dispose"],
 		["task", "credentials", "disable"],
 		["task", "retry", "none"], ["project", "retry", "none"],
+		["task", "not_found", "none"], ["project", "not_found", "none"],
 	] as const)("desktop %s confirmation at %s wait with %s uses the production dispatch path", async (orchestrator, waitAt, revoke) => {
 		const payload = fixture.intent.payload;
+		const recovery = waitAt === "retry" || waitAt === "not_found";
 		const posts: string[] = [];
 		const attempts: { key: string; body: string }[] = [];
 		const reservations: { proposed: string; returned: string }[] = [];
@@ -93,7 +95,7 @@ describe("coordinators against the real daemon SQLite journal", () => {
 				invocation_targets: [], archived: false, availability: "online" };
 			if (req.method === "POST") posts.push(req.url!);
 			if (req.url?.endsWith("/cancel")) cancelled = true;
-			const data = waitAt === "retry" && req.url?.startsWith("/api/v1/delegations?") ? { delegations: [] } : req.url?.startsWith("/api/v1/agents/") ? profile : req.url?.startsWith("/api/v1/runtimes/") ? {
+			const data = recovery && req.url?.startsWith("/api/v1/delegations?") ? { delegations: [] } : req.url?.startsWith("/api/v1/agents/") ? profile : req.url?.startsWith("/api/v1/runtimes/") ? {
 				runtime_id: payload.expected_runtime_id, workspace_id: fixture.intent.binding.workspaceId, availability: "online",
 			} : { delegation_id: delegationId, task_id: remoteTaskId, workspace_id: fixture.intent.binding.workspaceId,
 				agent_id: payload.agent_id, runtime_id: payload.expected_runtime_id, status: cancelled ? "cancelled" : "queued", terminal: cancelled,
@@ -103,12 +105,19 @@ describe("coordinators against the real daemon SQLite journal", () => {
 				res.writeHead(req.method === "POST" && !req.url?.endsWith("/cancel") ? 202 : 200, { "content-type": "application/json" });
 				res.end(JSON.stringify(data));
 			};
-			if (waitAt === "retry" && req.method === "POST" && req.url === "/api/v1/delegations") {
+			if (recovery && req.method === "POST" && req.url === "/api/v1/delegations") {
 				let body = "";
 				req.on("data", (chunk) => { body += String(chunk); });
 				req.on("end", () => {
 					attempts.push({ key: String(req.headers["idempotency-key"]), body });
-					if (attempts.length === 1) { req.socket.destroy(); return; }
+					if (attempts.length === 1) {
+						if (waitAt === "not_found") {
+							res.writeHead(404, { "content-type": "application/problem+json" });
+							res.end(JSON.stringify({ type: "urn:multica:problem:not_found", title: "Not Found", status: 404, code: "not_found",
+								detail: "PRIVATE_REMOTE_DETAIL", request_id: "private-request-id", error: "private-error" }));
+						} else req.socket.destroy();
+						return;
+					}
 					respond();
 				});
 			} else respond();
@@ -153,7 +162,7 @@ describe("coordinators against the real daemon SQLite journal", () => {
 					const request = JSON.parse(String(init.body)) as { operation: string; record?: DelegationRecord };
 					if (request.operation === "save" && request.record?.attempted) armed = true;
 					const response = await fetch(input, init);
-					if (waitAt === "retry" && request.operation === "reserve" && request.record) {
+					if (recovery && request.operation === "reserve" && request.record) {
 						const value = await response.clone().json() as { record: DelegationRecord };
 						reservations.push({ proposed: request.record.requestId, returned: value.record.requestId });
 					}
@@ -193,10 +202,12 @@ describe("coordinators against the real daemon SQLite journal", () => {
 				release();
 			}
 			await processing;
-			if (waitAt === "retry") {
+			if (recovery) {
 				const journal = createDaemonDelegationJournal(() => origin, authority);
 				const unknown = await journal.find(draft.projectId, draft.taskId);
-				expect(unknown).toMatchObject({ state: "submission_unknown", attempted: true, remote: null });
+				const failureCode = waitAt === "not_found" ? "not_found" : "unreachable";
+				expect(unknown).toMatchObject({ state: "submission_unknown", attempted: true, remote: null, failureCode });
+				for (const value of ["PRIVATE_REMOTE_DETAIL", "private-request-id", "private-error"]) expect(JSON.stringify(unknown)).not.toContain(value);
 				expect(results).toEqual([{ ok: true, requestId: unknown!.requestId, state: "submission_unknown" }]);
 				await handlers.get(DELEGATION_CONFIRM_CLICK)!(event, { id: value.preview.id, hash: value.preview.hash });
 				expect(results.at(-1)).toEqual({ ok: false, code: "confirmation_required" });
@@ -204,7 +215,7 @@ describe("coordinators against the real daemon SQLite journal", () => {
 				desktop.dispose(); desktop = register();
 				expect(await handlers.get(DELEGATION_SETTINGS)!(event)).toEqual({ enabled: true });
 				expect(confirmEnable).toHaveBeenCalledOnce();
-				expect(await handlers.get(DELEGATION_STATUS)!(event, draft.projectId, draft.taskId)).toMatchObject({ status: { requestId: unknown!.requestId, state: "submission_unknown" } });
+				expect(await handlers.get(DELEGATION_STATUS)!(event, draft.projectId, draft.taskId)).toMatchObject({ status: { requestId: unknown!.requestId, state: "submission_unknown", failureCode } });
 				expect(posts).toHaveLength(1);
 				const retryPreview = async () => {
 					const next = await handlers.get(DELEGATION_PREVIEW)!(event, draft) as DelegationConfirmationResult;
@@ -227,7 +238,7 @@ describe("coordinators against the real daemon SQLite journal", () => {
 				expect(reservations).toHaveLength(2);
 				expect(reservations[1].proposed).not.toBe(unknown!.requestId);
 				expect(reservations.map((entry) => entry.returned)).toEqual([unknown!.requestId, unknown!.requestId]);
-				expect(await journal.find(draft.projectId, draft.taskId)).toMatchObject({ requestId: unknown!.requestId, confirmationId: unknown!.confirmationId, state: "accepted", remote: { delegation_id: delegationId, task_id: remoteTaskId } });
+				expect(await journal.find(draft.projectId, draft.taskId)).toMatchObject({ requestId: unknown!.requestId, confirmationId: unknown!.confirmationId, state: "accepted", failureCode: null, remote: { delegation_id: delegationId, task_id: remoteTaskId } });
 				return;
 			}
 			if (revoke === "none" || waitAt === "cancel_credentials") {

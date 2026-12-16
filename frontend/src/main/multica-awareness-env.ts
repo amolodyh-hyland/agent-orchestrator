@@ -3,6 +3,7 @@ import path from "node:path";
 import type { SecretVault } from "./multica-credentials";
 import { credentialAccess } from "./desktop-startup";
 import { protectedStorageBackend, requireProtectedCiphertext } from "./safe-storage-policy";
+import { readScopedMulticaProfile, type MulticaProfileRoot } from "./multica-profile-root";
 
 type SafeStorageLike = {
 	isAsyncEncryptionAvailable: () => Promise<boolean>;
@@ -36,8 +37,9 @@ export function multicaProfileConfigPath(home: string, profile: string | null): 
 }
 
 /** Reads a profile's config text, or null when the file does not exist. Called only after the user consented for that server. */
-export function createProfileConfigReader(home: () => string): (profile: string | null) => Promise<string | null> {
+export function createProfileConfigReader(home: () => string, profileRoot?: MulticaProfileRoot): (profile: string | null) => Promise<string | null> {
 	return async (profile) => {
+		if (profileRoot) return readScopedMulticaProfile(profileRoot, profile);
 		try {
 			return await readFile(multicaProfileConfigPath(home(), profile), "utf8");
 		} catch (error) {
