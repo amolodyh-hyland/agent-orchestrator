@@ -861,6 +861,10 @@ type fakeAgent struct {
 	// loadEmitFirst streams loadUpdates before a failing or blocking load
 	// answers, the way a provider dies partway through a replay.
 	loadEmitFirst bool
+	// dieOnLoad closes the provider's output instead of answering a session/load,
+	// the way a provider process exits mid-request: the SDK then builds its own
+	// -32603 ("peer disconnected before response") while AO's context is live.
+	dieOnLoad bool
 	// rejectReload answers a session/load of an already loaded, unclosed
 	// session with Copilot's "already loaded" error.
 	rejectReload        bool
@@ -1221,6 +1225,12 @@ func (a *fakeAgent) LoadSession(ctx context.Context, params acpsdk.LoadSessionRe
 				return acpsdk.LoadSessionResponse{}, err
 			}
 		}
+	}
+	if a.dieOnLoad {
+		if closer, ok := a.wire.(io.Closer); ok {
+			_ = closer.Close()
+		}
+		return acpsdk.LoadSessionResponse{}, errors.New("provider exited")
 	}
 	if failLoad {
 		return acpsdk.LoadSessionResponse{}, failLoadErr
@@ -3070,25 +3080,6 @@ func TestACPDriverReplayOverBudgetFailsClosedWhenReplayRequired(t *testing.T) {
 	agent.mu.Unlock()
 	if resumes != 0 {
 		t.Fatalf("session/resume calls = %d, want none when the replay is required", resumes)
-	}
-}
-
-// After a failed load is replaced by session/resume, a straggling replay frame
-// must not read as live work; session metadata still flows, and the guard ends
-// with the first live turn.
-func TestACPSkippedReplayDropsStaleReplayContentUntilFirstTurn(t *testing.T) {
-	conv := replayConversation()
-	conv.skipHistoryReplay()
-	stale := replayAgentChunk("session-1", "late", "stale replay")
-	if !conv.captureReplayUpdate(stale) {
-		t.Fatal("stale replay content was not dropped")
-	}
-	if conv.captureReplayUpdate(acpsdk.SessionNotification{SessionId: "session-1"}) {
-		t.Fatal("a non-replay update was swallowed")
-	}
-	conv.endStaleReplayDiscard()
-	if conv.captureReplayUpdate(stale) {
-		t.Fatal("updates are still swallowed after the first live turn")
 	}
 }
 
@@ -8877,4 +8868,119 @@ func TestACPRefreshHistoryProviderErrorDoesNotFallBack(t *testing.T) {
 		t.Fatal("a refresh failure marked the live conversation as replay-skipped")
 	}
 	refreshLiveTurn(t, conv, "STALE-REFRESH")
+}
+
+// A -32603 with a live AO context is not proof that the provider answered this
+// session/load: the SDK builds the same code when the peer disconnects before a
+// response, and a provider handler can return it with the same error field. The
+// fallback needs a response frame for THIS load, so a provider that exits
+// mid-load fails closed with the load's own error and nothing is resumed.
+func TestACPDriverResumeDoesNotFallBackWhenProviderExitsBeforeAnsweringLoad(t *testing.T) {
+	agent := resumableLoadAgent()
+	agent.dieOnLoad = true
+	var logs lockedBuffer
+	driver := newHistoryFallbackDriver(agent)
+	driver.log = slog.New(slog.NewTextHandler(&logs, nil))
+
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+		HistoryOptional:        true,
+	})
+	if err == nil {
+		_ = conv.Close()
+		t.Fatal("Resume after the provider exited mid-load succeeded")
+	}
+	if !errors.Is(err, ports.ErrChatResumeFailed) {
+		t.Fatalf("Resume error = %v, want ErrChatResumeFailed", err)
+	}
+	if strings.Contains(logs.String(), "resuming without transcript replay") {
+		t.Fatalf("fell back to session/resume for a load the provider never answered:\n%s", logs.String())
+	}
+	if !strings.Contains(err.Error(), "peer disconnected") {
+		t.Fatalf("Resume error %q replaced the load's original failure", err)
+	}
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// After a settled load failure the SDK has processed every frame of the failed
+// replay, so nothing further can be a stale replay frame. Live output the
+// provider reports after session/resume but before AO's first prompt (a
+// background-task result, a tool update) must be projected, not dropped.
+func TestACPDriverProjectsLiveOutputAfterFallbackResumeBeforeFirstTurn(t *testing.T) {
+	agent := resumableLoadAgent()
+	agent.loadUpdates = []acpsdk.SessionUpdate{replayAgentChunk("provider-session-1", "a1", "STALE-ANSWER").Update}
+	agent.loadEmitFirst = true
+	agent.failLoadFrom = 1
+	agent.failLoadErr = errors.New("provider died during replay")
+	driver := newHistoryFallbackDriver(agent)
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+		HistoryOptional:        true,
+	})
+	if err != nil {
+		t.Fatalf("Resume = %v", err)
+	}
+	defer conv.Close()
+
+	if err := agent.conn.SessionUpdate(context.Background(), acpsdk.SessionNotification{
+		SessionId: "provider-session-1",
+		Update:    acpsdk.UpdateAgentMessageText("BACKGROUND-RESULT"),
+	}); err != nil {
+		t.Fatalf("provider update: %v", err)
+	}
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case event := <-conv.Events():
+			if strings.Contains(event.Text+event.Delta, "STALE-") {
+				t.Fatalf("a frame of the failed replay surfaced as live work: %#v", event)
+			}
+			if strings.Contains(event.Text+event.Delta, "BACKGROUND-RESULT") {
+				return
+			}
+		case <-deadline:
+			t.Fatal("live output after session/resume and before the first turn was dropped")
+		}
+	}
+}
+
+// The replay budget guards ACP session/load and its refreshes. A native replay
+// (prepared by the harness after a successful session/resume) is not a load and
+// is not capped: a long local history must keep restoring.
+func TestNativeHistoryReplayIsNotSubjectToTheLoadBudget(t *testing.T) {
+	tinyReplayBudget(t, 64, 1)
+	d := &Driver{cfg: Config{NativeHistoryReplay: func(_ context.Context, _ LaunchConfig, id string) ([]acpsdk.SessionNotification, bool, error) {
+		return []acpsdk.SessionNotification{
+			replayUserChunk(id, "u1", strings.Repeat("q", 200)),
+			replayAgentChunk(id, "a1", strings.Repeat("a", 200)),
+			replayUserChunk(id, "u2", strings.Repeat("q", 200)),
+			replayAgentChunk(id, "a2", strings.Repeat("a", 200)),
+		}, true, nil
+	}}}
+	c := replayConversation()
+	if err := d.replayNativeHistory(context.Background(), c, LaunchConfig{}, "native-id"); err != nil {
+		t.Fatalf("native replay over the load budget failed: %v", err)
+	}
+	history, err := c.ReadHistory(context.Background())
+	if err != nil || len(history) < 4 {
+		t.Fatalf("history = %d events, %v; want the whole native replay", len(history), err)
+	}
 }

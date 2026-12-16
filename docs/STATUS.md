@@ -299,21 +299,25 @@ surface (`npm run sqlc`, `npm run api`).
 - **Restore with an unreadable provider transcript**: a restore (daemon boot,
   Resume Agent) treats the provider's transcript replay as optional, because AO's
   own SQLite rows already hold the conversation. If ACP `session/load` is
-  *settled* by the provider with an error (or its replay is over budget, below),
+  *settled* by the provider with an error response (or its replay is over budget, below),
   and the agent also advertises `session/resume`, AO resumes the same provider
   conversation without the replay, logs `ACP session/load failed; resuming without
   transcript replay`, and skips the native-history reconcile and the durable
-  snapshot read. "Settled" matters: the ACP SDK returns a response only after
-  every frame that preceded it has been processed, so nothing of that replay is
-  still in flight. Nothing durable changes, and the next start tries the load
+  snapshot read. "Settled" matters, and AO requires evidence of it: a `-32603`
+  alone does not prove the provider answered (the SDK builds the same code when
+  the request cannot be sent or the peer disconnects first), so AO fails closed
+  unless the provider's own error response for that load was seen on the wire. The
+  ACP SDK returns a response only after every frame that preceded it has been
+  processed, so nothing of that replay is still in flight. Nothing durable changes, and the next start tries the load
   again. A load that is **cut** (the 60 s setup bound or the caller's context
   ends first) may still be streaming frames that nothing isolates from a live
   session, so it never falls back: the resume fails closed with an error saying
   the replay was cut, AO's history is intact, and to retry Resume or repair a copy
-  of the provider transcript. As a defense in depth after a fallback, replay-content
-  frames are dropped until the session's first live turn; this assumes a provider
-  writes no frames after answering a request.
-  **Replay budget:** the replay is held in memory while it loads, so it is capped at
+  of the provider transcript. Because the settled response is the boundary, nothing
+  is suppressed afterwards: output the provider reports once the session resumes
+  (such as a background-task result) is projected normally.
+  **Replay budget:** an ACP `session/load` replay (and its refreshes) is held in memory
+  while it loads, so it is capped at
   32 MiB of *decoded payload* or 50,000 updates (not wire bytes). A plain text
   chunk counts its decoded text bytes, its message id and a 160-byte envelope
   allowance; chunks with metadata or annotations, images, audio, resources, tool
@@ -322,7 +326,8 @@ surface (`npm run sqlc`, `npm run api`).
   replay is an explicit incomplete-load failure, never a partial history, and
   takes the settled fallback when replay is optional. Required replays (TUI→Chat
   handoff, import), login demands, a missing session, a health-check reconnect, and
-  agents with no `session/resume` still fail as before. A healthy replay under the
+  agents with no `session/resume` still fail as before. The budget does not apply
+  to a native replay a harness prepares after a successful `session/resume`. A healthy replay under the
   budget still loads the full durable snapshot and is held in memory.
   **Recovery when a session still will not resume** (never clear `~/.ao` or delete
   `ao.db`/`-wal`/`-shm`): (1) stop the daemon normally; (2) copy `ao.db`, `ao.db-wal`

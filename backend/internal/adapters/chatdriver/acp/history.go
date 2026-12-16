@@ -38,14 +38,6 @@ func replayOverflowError() error {
 		ports.ErrChatHistoryLoadFailed, maxReplayBytes, maxReplayUpdates)
 }
 
-// isReplayContentUpdate reports the update kinds a transcript replay carries.
-// Session metadata updates (commands, modes, config) are not replay content.
-func isReplayContentUpdate(update acpsdk.SessionUpdate) bool {
-	return update.UserMessageChunk != nil || update.AgentMessageChunk != nil ||
-		update.AgentThoughtChunk != nil || update.ToolCall != nil ||
-		update.ToolCallUpdate != nil || update.Plan != nil
-}
-
 // replayUpdateBytes sizes one replayed update for the replay budget. This is a
 // decoded-payload measure, not wire bytes: a plain text chunk (no metadata or
 // annotations) counts its decoded text bytes, its message id and a 160-byte
@@ -93,18 +85,14 @@ func (c *conversation) HistoryReplaySkipped() bool {
 }
 
 // skipHistoryReplay marks a conversation that resumed without its transcript
-// replay and drops any straggling replay content until its first live turn.
+// replay. Nothing needs discarding afterwards: the load that failed was settled,
+// and the SDK delivers every frame that precedes a response before it returns
+// that response, so no frame of the failed replay can arrive after it. Live
+// output the provider reports once the session resumes is projected normally.
 func (c *conversation) skipHistoryReplay() {
 	c.replayMu.Lock()
 	defer c.replayMu.Unlock()
 	c.replaySkipped = true
-	c.discardStaleReplay = true
-}
-
-func (c *conversation) endStaleReplayDiscard() {
-	c.replayMu.Lock()
-	c.discardStaleReplay = false
-	c.replayMu.Unlock()
 }
 
 func (d *Driver) replayNativeHistory(ctx context.Context, c *conversation, cfg LaunchConfig, id string) error {
@@ -176,7 +164,7 @@ func (c *refreshableConversation) loadHistory(ctx context.Context) (acpsdk.LoadS
 			return acpsdk.LoadSessionResponse{}, errors.Errorf("close ACP session before reload: %w", err)
 		}
 	}
-	c.beginHistoryReplay(string(c.loadRequest.SessionId))
+	c.beginHistoryReplayBudgeted(string(c.loadRequest.SessionId), true)
 	response, err := c.conn.LoadSession(ctx, c.loadRequest)
 	if err != nil {
 		c.abortHistoryReplay()
@@ -202,27 +190,32 @@ func (c *conversation) captureReplayUpdate(params acpsdk.SessionNotification) bo
 func (c *conversation) captureReplayUpdateFrom(params acpsdk.SessionNotification, eventIndex *int) bool {
 	c.replayMu.Lock()
 	if !c.replaying {
-		drop := c.discardStaleReplay && isReplayContentUpdate(params.Update)
 		c.replayMu.Unlock()
-		return drop
+		return false
 	}
+	budgeted := c.replayBudgeted
 	overflowed := c.replayOverflow
 	c.replayMu.Unlock()
 	if overflowed {
 		return true // already failed; keep swallowing until the load returns
 	}
-	size := replayUpdateBytes(params)
+	var size int64
+	if budgeted {
+		size = replayUpdateBytes(params)
+	}
 	c.replayMu.Lock()
 	defer c.replayMu.Unlock()
 	if !c.replaying {
 		return false
 	}
-	c.replayCount++
-	c.replayBytes += size
-	if c.replayBytes > maxReplayBytes || c.replayCount > maxReplayUpdates {
-		c.replayOverflow = true
-		c.replayUpdates = nil
-		return true
+	if budgeted {
+		c.replayCount++
+		c.replayBytes += size
+		if c.replayBytes > maxReplayBytes || c.replayCount > maxReplayUpdates {
+			c.replayOverflow = true
+			c.replayUpdates = nil
+			return true
+		}
 	}
 	c.replayUpdates = append(c.replayUpdates, replayUpdate{params: params, eventIndex: eventIndex})
 	return true
@@ -303,12 +296,20 @@ type historyCapture struct {
 // The controller has not started consuming yet, and a long transcript can be much
 // larger than that channel's bounded live-stream buffer.
 func (c *conversation) beginHistoryReplay(sessionID string) {
+	c.beginHistoryReplayBudgeted(sessionID, false)
+}
+
+// beginHistoryReplayBudgeted starts a capture. The replay budget guards ACP
+// session/load and its refreshes only (budgeted); a native replay prepared by
+// the harness after a successful session/resume is not a provider load and is
+// not capped.
+func (c *conversation) beginHistoryReplayBudgeted(sessionID string, budgeted bool) {
 	c.replayMu.Lock()
 	defer c.replayMu.Unlock()
 	c.replaying = true
+	c.replayBudgeted = budgeted
 	c.replayUpdates = nil
 	c.replayBytes, c.replayCount, c.replayOverflow = 0, 0, false
-	c.discardStaleReplay = false
 
 	c.mu.Lock()
 	c.sessionID = sessionID

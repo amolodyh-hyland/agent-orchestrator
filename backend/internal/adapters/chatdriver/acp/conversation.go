@@ -439,10 +439,9 @@ type conversation struct {
 	replayBytes    int64
 	replayCount    int
 	replayOverflow bool
-	// discardStaleReplay is set after a failed load is replaced by session/resume.
-	// A cut load's remaining replay can still arrive; until the first live turn
-	// starts, replay-content updates are dropped so they cannot read as live work.
-	discardStaleReplay bool
+	// replayBudgeted is set for an ACP session/load capture, the only capture the
+	// byte and update budget applies to.
+	replayBudgeted bool
 	// replaySkipped records that this conversation resumed without replaying the
 	// transcript, so the controller need not read typed history.
 	replaySkipped bool
@@ -756,7 +755,6 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if err := ctx.Err(); err != nil {
 		return ports.ChatTurnRef{}, err
 	}
-	c.endStaleReplayDiscard()
 	prompt, err := c.promptContent(msg)
 	if err != nil {
 		return ports.ChatTurnRef{}, err
