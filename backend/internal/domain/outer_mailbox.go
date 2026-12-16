@@ -5,11 +5,13 @@ import (
 	"time"
 )
 
+// OuterMailboxSpec is a mailbox message to append, or the id of one to receipt.
 type OuterMailboxSpec struct {
 	ID   string `json:"id"`
 	Text string `json:"text,omitempty"`
 }
 
+// OuterMailboxMessage is one stored coordinator mailbox message with its ordering and provenance.
 type OuterMailboxMessage struct {
 	Sequence        int64         `json:"sequence"`
 	ID              string        `json:"id"`
@@ -29,6 +31,7 @@ type OuterMailboxMessage struct {
 	AcknowledgedAt  time.Time     `json:"acknowledgedAt"`
 }
 
+// OuterMailboxFact summarizes a mailbox message and its sources as an outer fact.
 func OuterMailboxFact(m OuterMailboxMessage) OuterFact {
 	sources := []string{m.ProjectID}
 	unknown := false

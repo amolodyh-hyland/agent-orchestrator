@@ -3,13 +3,14 @@ package agentcreds
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"os"
 	"os/user"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 type delegationPolicyFiles struct {

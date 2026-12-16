@@ -23,6 +23,7 @@ func (s *Service) activeTaskLease(ctx context.Context, id domain.SessionID) (dom
 	return lease.snapshot, true
 }
 
+// AcquireTaskLaunch leases the library snapshot for a task launch, refusing while revocation is in progress.
 func (s *Service) AcquireTaskLaunch(ctx context.Context, id domain.SessionID) (context.Context, domain.LibrarySnapshot, func(), error) {
 	if snapshot, ok := s.activeTaskLease(ctx, id); ok {
 		return ctx, snapshot, func() {}, nil

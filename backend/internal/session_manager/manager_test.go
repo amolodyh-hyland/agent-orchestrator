@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/omp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/scratch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
@@ -31,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 var ctx = context.Background()
@@ -48,10 +50,30 @@ func TestSeedRecordPreservesAutomationRunIdentity(t *testing.T) {
 	}
 }
 
+func TestSeedRecordAutoInjectFollowsProjectDefaults(t *testing.T) {
+	now := time.Date(2026, time.November, 25, 9, 0, 0, 0, time.UTC)
+	cfg := ports.SpawnConfig{ProjectID: "app", Kind: domain.KindWorker}
+	rec := seedRecord(cfg, domain.ProjectConfig{}, now)
+	if !rec.AutoInjectCI || !rec.AutoInjectReview {
+		t.Fatalf("unset project defaults: autoInjectCI=%v autoInjectReview=%v, want both on", rec.AutoInjectCI, rec.AutoInjectReview)
+	}
+	off, on := false, true
+	rec = seedRecord(cfg, domain.ProjectConfig{AutoInjectCI: &off, AutoInjectReview: &on}, now)
+	if rec.AutoInjectCI || !rec.AutoInjectReview {
+		t.Fatalf("project defaults: autoInjectCI=%v autoInjectReview=%v, want off and on", rec.AutoInjectCI, rec.AutoInjectReview)
+	}
+	rec = seedRecord(cfg, domain.ProjectConfig{AutoInjectReview: &off}, now)
+	if !rec.AutoInjectCI || rec.AutoInjectReview {
+		t.Fatalf("project defaults: autoInjectCI=%v autoInjectReview=%v, want on and off", rec.AutoInjectCI, rec.AutoInjectReview)
+	}
+}
+
 type fakeStore struct {
 	cleanupMu                          sync.Mutex
 	cleanupFacts                       map[domain.SessionID]domain.SessionCleanupRecord
 	sessions                           map[domain.SessionID]domain.SessionRecord
+	createdRows                        []domain.SessionRecord
+	promotedRows                       []domain.SessionRecord
 	pr                                 map[domain.SessionID]domain.PRFacts
 	projects                           map[string]domain.ProjectRecord
 	projectContextSnapshots            map[domain.SessionID]domain.ProjectContextManifest
@@ -167,6 +189,7 @@ func (f *fakeStore) CreateSession(_ context.Context, rec domain.SessionRecord) (
 		prefix = "standalone"
 	}
 	rec.ID = domain.SessionID(fmt.Sprintf("%s-%d", prefix, f.num))
+	f.createdRows = append(f.createdRows, rec)
 	f.sessions[rec.ID] = rec
 	return rec, nil
 }
@@ -286,6 +309,18 @@ func (f *fakeStore) UpdateSessionModel(_ context.Context, id domain.SessionID, m
 	f.sessions[id] = rec
 	return true, nil
 }
+func (f *fakeStore) UpdateSessionEffort(_ context.Context, id domain.SessionID, effort string) (bool, error) {
+	if f.updateSessionErr != nil {
+		return false, f.updateSessionErr
+	}
+	rec, ok := f.sessions[id]
+	if !ok {
+		return false, nil
+	}
+	rec.Metadata.Effort = effort
+	f.sessions[id] = rec
+	return true, nil
+}
 
 func (f *fakeStore) SetSessionProvisionedWorkspace(_ context.Context, id domain.SessionID, branch, workspacePath, workspaceRepoPath string, now time.Time) (bool, error) {
 	rec, ok := f.sessions[id]
@@ -401,6 +436,7 @@ func (f *fakeStore) PromoteTaskPreparation(_ context.Context, id domain.SessionI
 	rec.Metadata.Branch = current.Metadata.Branch
 	rec.Metadata.WorkspacePath = current.Metadata.WorkspacePath
 	rec.Metadata.WorkspaceRepoPath = current.Metadata.WorkspaceRepoPath
+	f.promotedRows = append(f.promotedRows, rec)
 	f.sessions[id] = rec
 	return true, nil
 }
@@ -487,6 +523,7 @@ func (f *fakeStore) ListAllSessions(context.Context) ([]domain.SessionRecord, er
 	for _, r := range f.sessions {
 		out = append(out, r)
 	}
+	slices.SortFunc(out, func(a, b domain.SessionRecord) int { return strings.Compare(string(a.ID), string(b.ID)) })
 	return out, nil
 }
 func (f *fakeStore) ListChatHibernationCandidates(ctx context.Context) ([]domain.SessionID, error) {
@@ -1276,13 +1313,14 @@ func (a envAugmentingAgent) AugmentRuntimeEnv(env map[string]string, dataDir str
 	env[a.key] = filepath.Join(dataDir, a.value)
 }
 
-func blockedDataDir(t *testing.T) string {
+func dataDirWithBlockedPrompts(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "data")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "prompts")
 	if err := os.WriteFile(path, []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return path
+	return dir
 }
 
 func requireNoPromptDir(t *testing.T, dataDir string, id domain.SessionID) {
@@ -2359,6 +2397,75 @@ func TestSpawnAmpProjectDefaultModePersistsAsModel(t *testing.T) {
 	if rec.Metadata.Model != "high" {
 		t.Fatalf("persisted metadata model = %q, want high (project default mode should be reported)", rec.Metadata.Model)
 	}
+	if len(st.createdRows) != 1 || st.createdRows[0].Metadata.Model != "high" {
+		t.Fatalf("initial rows = %+v, want one row with model high", st.createdRows)
+	}
+}
+
+func TestSpawnOMPEffortInheritanceAndExplicitValidation(t *testing.T) {
+	name, contents := "omp", "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo omp/17.1.0; fi\n"
+	if runtime.GOOS == "windows" {
+		name, contents = "omp.cmd", "@echo off\r\nif \"%~1\"==\"--version\" echo omp/17.1.0\r\n"
+	}
+	dir := t.TempDir()
+	binary := filepath.Join(dir, name)
+	if err := os.WriteFile(binary, []byte(contents), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(filepath.ListSeparator)+os.Getenv("PATH"))
+
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{
+		Worker: domain.RoleOverride{Harness: domain.HarnessOMP, AgentConfig: domain.AgentConfig{Effort: "high"}},
+	}}
+	rt := &fakeRuntime{}
+	m := New(Deps{DataDir: t.TempDir(), Runtime: rt, Agents: singleAgent{agent: omp.New()}, Workspace: &fakeWorkspace{path: t.TempDir()}, Store: st,
+		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return binary, nil },
+		Executable: func() (string, error) { return binary, nil }, NewLaunchID: func() string { return "omp-launch" },
+	})
+	m.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "omp-model", IsDefault: true, Efforts: []string{"high"}},
+	}}})
+	rec, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, RequestedMode: domain.SessionModeTUI, Prompt: "do the work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := rt.lastCfg.Argv
+	index := slices.Index(args, "--thinking")
+	if index < 0 || index+1 >= len(args) {
+		t.Fatal("OMP launch is missing --thinking high")
+	}
+	if args[index+1] != "high" {
+		t.Fatalf("OMP --thinking = %q, want high", args[index+1])
+	}
+	initialEffort := ""
+	if len(st.createdRows) == 1 {
+		initialEffort = st.createdRows[0].Metadata.Effort
+	}
+	if rec.Metadata.Effort != "high" || initialEffort != "high" {
+		t.Fatalf("OMP effort final=%q initial=%q, want high in both", rec.Metadata.Effort, initialEffort)
+	}
+	explicitRec, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{
+		ProjectID: "mer", Kind: domain.KindWorker, RequestedMode: domain.SessionModeTUI,
+		AgentConfig: ports.AgentConfig{Effort: "high"}, EffortOverride: true, Prompt: "do the work",
+	})
+	if err != nil {
+		t.Fatalf("explicit OMP effort high: %v", err)
+	}
+	if explicitRec.Metadata.Effort != "high" {
+		t.Fatalf("explicit OMP effort final=%q, want high", explicitRec.Metadata.Effort)
+	}
+	beforeRows, beforeLaunches := len(st.createdRows), rt.created
+	_, _, _, err = m.Spawn(t.Context(), ports.SpawnConfig{
+		ProjectID: "mer", Kind: domain.KindWorker, RequestedMode: domain.SessionModeTUI,
+		AgentConfig: ports.AgentConfig{Effort: "bogus"}, EffortOverride: true, Prompt: "do the work",
+	})
+	if !errors.Is(err, ports.ErrUnsupportedEffort) {
+		t.Fatalf("explicit OMP effort bogus error = %v, want unsupported effort", err)
+	}
+	if len(st.createdRows) != beforeRows || rt.created != beforeLaunches {
+		t.Fatal("explicit OMP bogus effort created session row or runtime")
+	}
 }
 
 // TestSpawnModelPersisted asserts the resolved model is stored on the session
@@ -2367,7 +2474,7 @@ func TestSpawnModelPersisted(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{
 		AgentConfig: domain.AgentConfig{Model: "project-model"},
-		Worker:      domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "role-model"}},
+		Worker:      domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "role-model", Effort: "high"}},
 	}}
 	agent := &recordingAgent{}
 	rt := &fakeRuntime{}
@@ -2375,7 +2482,7 @@ func TestSpawnModelPersisted(t *testing.T) {
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
 
-	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AgentConfig: ports.AgentConfig{Model: "spawn-model"}})
+	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AgentConfig: ports.AgentConfig{Model: "spawn-model", Effort: "high"}, EffortOverride: true})
 	if err != nil {
 		t.Fatalf("spawn failed: %v", err)
 	}
@@ -2385,6 +2492,12 @@ func TestSpawnModelPersisted(t *testing.T) {
 	if agent.lastConfig.Model != "spawn-model" {
 		t.Fatalf("launch model = %q, want spawn-model", agent.lastConfig.Model)
 	}
+	if rec.Metadata.Effort != "high" || agent.lastConfig.Effort != "high" {
+		t.Fatalf("spawn effort = %q, launch effort = %q; want high", rec.Metadata.Effort, agent.lastConfig.Effort)
+	}
+	if len(st.createdRows) != 1 || st.createdRows[0].Metadata.Model != "spawn-model" || st.createdRows[0].Metadata.Effort != "high" {
+		t.Fatalf("initial rows = %+v, want one row with spawn-model/high", st.createdRows)
+	}
 
 	stored, ok, err := st.GetSession(ctx, rec.ID)
 	if err != nil {
@@ -2393,8 +2506,8 @@ func TestSpawnModelPersisted(t *testing.T) {
 	if !ok {
 		t.Fatalf("session %s not found", rec.ID)
 	}
-	if stored.Metadata.Model != "spawn-model" {
-		t.Fatalf("stored metadata model = %q, want spawn-model", stored.Metadata.Model)
+	if stored.Metadata.Model != rec.Metadata.Model || stored.Metadata.Effort != rec.Metadata.Effort {
+		t.Fatalf("stored selection = %q/%q, spawned selection = %q/%q", stored.Metadata.Model, stored.Metadata.Effort, rec.Metadata.Model, rec.Metadata.Effort)
 	}
 }
 
@@ -2708,7 +2821,7 @@ func newExitedResumeManager(t *testing.T, runtime runtimeController, agent ports
 		Harness:   domain.HarnessCodex,
 		Activity:  domain.Activity{State: domain.ActivityExited},
 		Metadata: domain.SessionMetadata{
-			WorkspacePath:   "/ws/mer-1",
+			WorkspacePath:   t.TempDir(),
 			Branch:          "ao/mer-1",
 			RuntimeHandleID: "tmux-mer-1",
 			RuntimeLaunchID: "launch-old",
@@ -2783,6 +2896,149 @@ func TestResumeAgent_RestartsRuntimeWithManagedGeneration(t *testing.T) {
 	if !reflect.DeepEqual(lcm.cancelled, []string{"mer-1:launch-new"}) {
 		t.Fatalf("launch cleanup = %v, want new generation released", lcm.cancelled)
 	}
+}
+
+func TestResumeAgent_RestoresMissingWorkspace(t *testing.T) {
+	t.Run("recreates missing TUI workspace before relaunch", func(t *testing.T) {
+		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+		runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
+		agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
+		m, st, ws := newExitedResumeManager(t, runtime, agent)
+		missingPath := filepath.Join(t.TempDir(), "missing-ws")
+		ws.path = missingPath
+		rec := st.sessions["mer-1"]
+		rec.Metadata.WorkspacePath = missingPath
+		st.sessions[rec.ID] = rec
+
+		if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err != nil {
+			t.Fatalf("ResumeAgentWithMode: %v", err)
+		}
+		if len(ws.restoreConfigs) != 1 || ws.restoreConfigs[0].Path != missingPath || ws.restoreConfigs[0].Branch != "ao/mer-1" {
+			t.Fatalf("restore configs = %+v, want restore for %q on ao/mer-1", ws.restoreConfigs, missingPath)
+		}
+		if runtime.restarted != 1 {
+			t.Fatalf("restarted = %d, want 1", runtime.restarted)
+		}
+	})
+
+	t.Run("recreates missing Chat workspace before relaunch", func(t *testing.T) {
+		launcher := &recordingLauncher{}
+		m, st, _ := newChatManager(t, launcher)
+		hooks := &hookRecordingAgent{}
+		m.agents = testAgentRegistry{domain.HarnessClaudeCode: hooks}
+		seedChatResumeSession(st, domain.ActivityExited)
+		missingPath := filepath.Join(t.TempDir(), "missing-chat-ws")
+		ws := m.workspace.(*fakeWorkspace)
+		ws.path = missingPath
+		rec := st.sessions["mer-1"]
+		rec.Harness = domain.HarnessClaudeCode
+		rec.Metadata.WorkspacePath = missingPath
+		st.sessions[rec.ID] = rec
+		hooksAtStart := -1
+		launcher.beforeStart = func(ChatStart) {
+			hooksAtStart = len(hooks.hookCalls)
+		}
+
+		if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err != nil {
+			t.Fatalf("ResumeAgentWithMode: %v", err)
+		}
+		if len(ws.restoreConfigs) != 1 || ws.restoreConfigs[0].Path != missingPath || ws.restoreConfigs[0].Branch != "ao/mer-1" {
+			t.Fatalf("restore configs = %+v, want restore for %q on ao/mer-1", ws.restoreConfigs, missingPath)
+		}
+		if hooksAtStart != 1 || len(hooks.hookCalls) != 1 || hooks.hookCalls[0].WorkspacePath != missingPath {
+			t.Fatalf("hook installs at start=%d total=%+v, want 1 in %q", hooksAtStart, hooks.hookCalls, missingPath)
+		}
+		if len(launcher.started) != 1 || launcher.started[0].WorkspacePath != missingPath {
+			t.Fatalf("chat starts = %+v, want one start in %q", launcher.started, missingPath)
+		}
+	})
+
+	t.Run("retries owed Chat workspace hooks after hook installation failure", func(t *testing.T) {
+		launcher := &recordingLauncher{}
+		m, st, _ := newChatManager(t, launcher)
+		hooks := &hookRecordingAgent{hookErr: errors.New("hooks failed")}
+		m.agents = testAgentRegistry{domain.HarnessClaudeCode: hooks}
+		seedChatResumeSession(st, domain.ActivityExited)
+		missingPath := filepath.Join(t.TempDir(), "recreated-chat-ws")
+		ws := m.workspace.(*fakeWorkspace)
+		ws.path = missingPath
+		rec := st.sessions["mer-1"]
+		rec.Harness = domain.HarnessClaudeCode
+		rec.Metadata.WorkspacePath = missingPath
+		st.sessions[rec.ID] = rec
+
+		if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err == nil || !strings.Contains(err.Error(), "hooks failed") {
+			t.Fatalf("first resume error = %v, want hooks failed", err)
+		}
+		if len(ws.restoreConfigs) != 1 || len(hooks.hookCalls) != 1 || len(launcher.started) != 0 {
+			t.Fatalf("after failed hooks: restores=%d hooks=%d starts=%d", len(ws.restoreConfigs), len(hooks.hookCalls), len(launcher.started))
+		}
+		if owed, err := m.workspacePrepOwed("mer-1"); err != nil || !owed {
+			t.Fatalf("workspacePrepOwed after failure = %v, %v; want owed", owed, err)
+		}
+
+		if err := os.MkdirAll(missingPath, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		hooks.hookErr = nil
+		if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err != nil {
+			t.Fatalf("retry ResumeAgentWithMode: %v", err)
+		}
+		if len(ws.restoreConfigs) != 1 {
+			t.Fatalf("retry restored workspace again: %d", len(ws.restoreConfigs))
+		}
+		if len(hooks.hookCalls) != 2 || len(launcher.started) != 1 {
+			t.Fatalf("after retry: hooks=%d starts=%d, want 2 and 1", len(hooks.hookCalls), len(launcher.started))
+		}
+		if owed, err := m.workspacePrepOwed("mer-1"); err != nil || owed {
+			t.Fatalf("workspacePrepOwed after retry = %v, %v; want cleared", owed, err)
+		}
+	})
+
+	t.Run("reruns owed setup when a prior resume recreated the workspace", func(t *testing.T) {
+		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+		runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
+		agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
+		m, st, ws := newExitedResumeManager(t, runtime, agent)
+		workspacePath := st.sessions["mer-1"].Metadata.WorkspacePath
+		ws.path = workspacePath
+		project := st.projects["mer"]
+		project.Config.PostCreate = []string{"echo setup >> setup-runs"}
+		st.projects["mer"] = project
+		if err := m.noteSetupOwed("mer-1"); err != nil {
+			t.Fatalf("noteSetupOwed: %v", err)
+		}
+
+		if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err != nil {
+			t.Fatalf("ResumeAgentWithMode: %v", err)
+		}
+		output, err := os.ReadFile(filepath.Join(workspacePath, "setup-runs"))
+		if err != nil || strings.Count(string(output), "setup") != 1 {
+			t.Fatalf("setup runs = %q, err = %v", output, err)
+		}
+		if owed, err := m.setupOwed("mer-1", false); err != nil || owed {
+			t.Fatalf("setupOwed after completion = %v, %v; want cleared", owed, err)
+		}
+	})
+
+	t.Run("aborts relaunch when workspace restore fails", func(t *testing.T) {
+		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+		runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
+		agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
+		m, st, ws := newExitedResumeManager(t, runtime, agent)
+		missingPath := filepath.Join(t.TempDir(), "missing-ws")
+		ws.createErr = errors.New("branch missing")
+		rec := st.sessions["mer-1"]
+		rec.Metadata.WorkspacePath = missingPath
+		st.sessions[rec.ID] = rec
+
+		if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err == nil || !strings.Contains(err.Error(), "branch missing") {
+			t.Fatalf("ResumeAgentWithMode error = %v, want workspace restore error", err)
+		}
+		if runtime.restarted != 0 || baseRuntime.created != 0 {
+			t.Fatalf("failed workspace restore still relaunched runtime: restarted=%d created=%d", runtime.restarted, baseRuntime.created)
+		}
+	})
 }
 
 func TestResumeAgent_FallsBackToRuntimeRecreateWithoutRestartCapability(t *testing.T) {
@@ -3549,6 +3805,9 @@ func TestSpawnMemcodeCustomEndpointClearsOnlyInheritedModels(t *testing.T) {
 				}
 				if err != nil {
 					t.Fatal(err)
+				}
+				if len(st.createdRows) != 1 || st.createdRows[0].Metadata.Model != "" {
+					t.Fatalf("Memcode initial row must wait for endpoint discovery: %+v", st.createdRows)
 				}
 				want := ""
 				if source == "no endpoint" {
@@ -5367,6 +5626,143 @@ func TestRestoreRecreatedWorkspaceRunsSetupOnce(t *testing.T) {
 	}
 }
 
+// A Setup that fails (or is killed when the client hangs up) after the
+// worktree was recreated must run again on the next restore, even though the
+// worktree now exists; otherwise the agent starts in an unprovisioned tree.
+func TestRestoreRerunsSetupThatNeverFinished(t *testing.T) {
+	m, _, _, _ := newManager()
+	m.dataDir = t.TempDir()
+	managed := filepath.Join(t.TempDir(), "workspaces")
+	adapter, err := scratch.New(scratch.Options{ManagedRoot: managed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.workspace = adapter
+	workspace := filepath.Join(managed, "scratch", "workers", "scratch-1")
+	allow := filepath.Join(t.TempDir(), "setup-may-finish")
+	project := domain.ProjectRecord{ID: "scratch", Kind: domain.ProjectKindScratch, Path: t.TempDir(), Config: domain.ProjectConfig{
+		PostCreate: []string{"test -f '" + allow + "' && echo setup >> setup-runs"},
+	}}
+	rec := domain.SessionRecord{ID: "scratch-1", ProjectID: "scratch", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: workspace}}
+
+	if _, err := m.restoreSessionWorkspace(context.Background(), project, rec); err == nil {
+		t.Fatal("first restore succeeded, want its Setup to fail")
+	}
+	if _, err := os.Stat(workspace); err != nil {
+		t.Fatalf("recreated worktree is gone after the failed Setup: %v", err)
+	}
+	if err := os.WriteFile(allow, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := m.restoreSessionWorkspace(context.Background(), project, rec); err != nil {
+			t.Fatalf("retry %d: %v", i+1, err)
+		}
+	}
+	output, err := os.ReadFile(filepath.Join(workspace, "setup-runs"))
+	if err != nil || strings.Count(string(output), "setup") != 1 {
+		t.Fatalf("setup runs = %q, err = %v; want the retry to finish Setup exactly once", output, err)
+	}
+}
+
+// recreateThenFailWorkspace recreates the worktree and then reports a failure
+// once, standing in for a restore cut off after the worktree exists but before
+// Setup starts (a canceled request, an attachment that cannot be copied back).
+type recreateThenFailWorkspace struct {
+	ports.Workspace
+	failed bool
+}
+
+func (w *recreateThenFailWorkspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, error) {
+	info, err := w.Workspace.Restore(ctx, cfg)
+	if err == nil && !w.failed {
+		w.failed = true
+		return ports.WorkspaceInfo{}, errors.New("restore canceled after recreating the worktree")
+	}
+	return info, err
+}
+
+func TestRestoreOwesSetupWhenItFailsBeforeSetupStarts(t *testing.T) {
+	m, _, _, _ := newManager()
+	m.dataDir = t.TempDir()
+	managed := filepath.Join(t.TempDir(), "workspaces")
+	adapter, err := scratch.New(scratch.Options{ManagedRoot: managed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.workspace = &recreateThenFailWorkspace{Workspace: adapter}
+	workspace := filepath.Join(managed, "scratch", "workers", "scratch-1")
+	project := domain.ProjectRecord{ID: "scratch", Kind: domain.ProjectKindScratch, Path: t.TempDir(), Config: domain.ProjectConfig{PostCreate: []string{"echo setup >> setup-runs"}}}
+	rec := domain.SessionRecord{ID: "scratch-1", ProjectID: "scratch", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: workspace}}
+
+	if _, err := m.restoreSessionWorkspace(context.Background(), project, rec); err == nil {
+		t.Fatal("first restore succeeded, want it to fail after recreating the worktree")
+	}
+	if _, err := os.Stat(workspace); err != nil {
+		t.Fatalf("worktree was not recreated before the failure: %v", err)
+	}
+	if _, err := m.restoreSessionWorkspace(context.Background(), project, rec); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	output, err := os.ReadFile(filepath.Join(workspace, "setup-runs"))
+	if err != nil || strings.Count(string(output), "setup") != 1 {
+		t.Fatalf("setup runs = %q, err = %v; want the retry to run Setup on the existing worktree", output, err)
+	}
+}
+
+func newOwedSetupRestore(t *testing.T) (*Manager, domain.ProjectRecord, domain.SessionRecord, string) {
+	t.Helper()
+	m, _, _, _ := newManager()
+	m.dataDir = t.TempDir()
+	managed := filepath.Join(t.TempDir(), "workspaces")
+	adapter, err := scratch.New(scratch.Options{ManagedRoot: managed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.workspace = adapter
+	workspace := filepath.Join(managed, "scratch", "workers", "scratch-1")
+	project := domain.ProjectRecord{ID: "scratch", Kind: domain.ProjectKindScratch, Path: t.TempDir(), Config: domain.ProjectConfig{PostCreate: []string{"echo setup >> setup-runs"}}}
+	rec := domain.SessionRecord{ID: "scratch-1", ProjectID: "scratch", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: workspace}}
+	return m, project, rec, workspace
+}
+
+// A debt that cannot be recorded must stop the restore before the worktree is
+// recreated: otherwise a failed Setup would leave nothing saying it is owed.
+func TestRestoreDoesNotRecreateWhenOwedSetupCannotBeRecorded(t *testing.T) {
+	m, project, rec, workspace := newOwedSetupRestore(t)
+	if err := os.WriteFile(filepath.Join(m.dataDir, "setup-owed"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.restoreSessionWorkspace(context.Background(), project, rec); err == nil {
+		t.Fatal("restore succeeded, want the unrecordable debt to fail it")
+	}
+	if _, err := os.Stat(workspace); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("worktree stat err = %v, want it never recreated", err)
+	}
+}
+
+// A marker that cannot be inspected is not "nothing owed".
+func TestRestoreFailsWhenOwedSetupCannotBeInspected(t *testing.T) {
+	m, project, rec, _ := newOwedSetupRestore(t)
+	if _, err := m.restoreSessionWorkspace(context.Background(), project, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.noteSetupOwed(rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(m.dataDir, "setup-owed")
+	if err := os.Chmod(dir, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o750) })
+	if _, err := os.Stat(filepath.Join(dir, string(rec.ID))); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Skipf("cannot make the marker uninspectable here (running as root?): %v", err)
+	}
+	if _, err := m.restoreSessionWorkspace(context.Background(), project, rec); err == nil {
+		t.Fatal("restore succeeded, want the uninspectable debt to fail it")
+	}
+}
+
 func TestRestore_WorkspaceProjectRestoresChildrenAndRecordsInventory(t *testing.T) {
 	m, st, rt, ws := newManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
@@ -5542,6 +5938,18 @@ func TestPersistChatModel(t *testing.T) {
 	}
 	if st.sessions["mer-1"].Metadata.Model != "" {
 		t.Fatalf("cleared model = %q, want provider default", st.sessions["mer-1"].Metadata.Model)
+	}
+	if err := m.PersistChatEffort(ctx, "mer-1", "high"); err != nil {
+		t.Fatalf("PersistChatEffort: %v", err)
+	}
+	if got := st.sessions["mer-1"].Metadata.Effort; got != "high" {
+		t.Fatalf("persisted effort = %q, want high", got)
+	}
+	if err := m.PersistChatEffort(ctx, "mer-1", ""); err != nil {
+		t.Fatalf("PersistChatEffort(empty): %v", err)
+	}
+	if got := st.sessions["mer-1"].Metadata.Effort; got != "" {
+		t.Fatalf("cleared effort = %q, want provider default", got)
 	}
 }
 
@@ -6979,6 +7387,24 @@ func TestSpawnWorker_AppendsActiveOrchestratorContact(t *testing.T) {
 	}
 }
 
+func TestSpawnWorker_StartedByAWorkerReportsToThatWorker(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	st.num = 2
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator}
+	st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Kind: domain.KindWorker}
+	agent := &recordingAgent{}
+	lookPath := func(string) (string, error) { return "/bin/true", nil }
+	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
+
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Prompt: "review it", ParentSessionID: "mer-2"}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "persist meaningful progress for the session that started you (`mer-2`)"; !strings.Contains(agent.lastLaunch.SystemPrompt, want) {
+		t.Fatalf("system prompt missing %q:\n%s", want, agent.lastLaunch.SystemPrompt)
+	}
+}
+
 func TestSpawnWorker_WritesSystemPromptFile(t *testing.T) {
 	st := newFakeStore()
 	st.num = 1
@@ -7019,7 +7445,7 @@ func TestSpawnWorker_WritesSystemPromptFile(t *testing.T) {
 func TestSpawnWorker_FallsBackToInlineWhenPromptFileUnavailable(t *testing.T) {
 	st := newFakeStore()
 	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
+	dataDir := dataDirWithBlockedPrompts(t)
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{
 		Runtime:   &fakeRuntime{},
@@ -7047,7 +7473,7 @@ func TestSpawnWorker_FallsBackToInlineWhenPromptFileUnavailable(t *testing.T) {
 func TestSpawnWorker_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
 	st := newFakeStore()
 	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
+	dataDir := dataDirWithBlockedPrompts(t)
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{
 		Runtime:   &fakeRuntime{},
@@ -7075,7 +7501,7 @@ func TestSpawnWorker_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
 func TestSpawnWorker_PromptFileFailureBlocksCommandCode(t *testing.T) {
 	st := newFakeStore()
 	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
+	dataDir := dataDirWithBlockedPrompts(t)
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{
 		Runtime:   &fakeRuntime{},
@@ -7171,14 +7597,16 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 	}
 	chatPointer := m.aoSkillPointer(true)
 	for _, want := range []string{
-		"When a chart, table, diagram, or mockup is clearer than text, call `html_preview`, then `html_render`. If you cannot see them, search your tools for them. If you find nothing, read `",
-		"` and use `ao render`. Do not use a built-in visualize skill.",
+		"For charts, tables, diagrams, mockups, or UI/styling options, render directly in chat instead of asking text questions: " +
+			"call `html_preview` then `html_render` (search tools if hidden; else read `",
+		"` and run `ao render`). Do not use a built-in visualize skill.",
+		"To post a photo or video inline, call `media_post` (or run `ao media <file>`; see `",
 	} {
 		if !strings.Contains(chatPointer, want) {
 			t.Fatalf("chat pointer missing %q:\n%s", want, chatPointer)
 		}
 	}
-	if words := len(strings.Fields(chatPointer)); words > 260 {
+	if words := len(strings.Fields(chatPointer)); words > 280 {
 		t.Fatalf("always-on AO skill pointer grew to %d words; keep details in routed command guides:\n%s", words, chatPointer)
 	}
 	if strings.Contains(agent.lastLaunch.Prompt, "You are the human-facing orchestrator") {
@@ -7409,6 +7837,12 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 		"If a file is neither opened on its own nor needed by a deliverable, it is working material.",
 		"does not authorize external publishing",
 		"`ao session get mer-7` lists each artifact with its public link",
+		// A feedback round revises the artifact it already made.
+		"A later round on the same thread or topic is a revision, not a new deliverable",
+		"to retitle it for the latest state, rename it with `mv` to an unused name",
+		// A terminal session has no thread, so a requested before/after goes on the page.
+		"When the user asks to see or keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it.",
+		"Review visuals nobody asked to see go in the system temp directory, not here.",
 	} {
 		if !strings.Contains(sp, want) {
 			t.Fatalf("system prompt missing artifact boundary %q", want)
@@ -7433,6 +7867,14 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 	const keptRender = "`ao render --artifact` or `artifact: true` in `html_render`, so run `ao artifact add` on the path it returns"
 	if !strings.Contains(chatPrompt, keptRender) {
 		t.Fatalf("chat session prompt missing %q", keptRender)
+	}
+	for _, want := range []string{
+		"When the user asks to keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it.",
+		"Other review visuals go in the thread with `html_render`, or in the system temp directory when nobody asked to see them, not here.",
+	} {
+		if !strings.Contains(chatPrompt, want) {
+			t.Fatalf("chat session prompt missing %q", want)
+		}
 	}
 	if strings.Contains(sp, "ao render --artifact") {
 		t.Fatalf("terminal session prompt names ao render:\n%s", sp)
@@ -7628,7 +8070,7 @@ func TestRestore_FallsBackToInlineWhenPromptFileUnavailable(t *testing.T) {
 		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "b", AgentSessionID: "agent-x"},
 	}
 	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
+	dataDir := dataDirWithBlockedPrompts(t)
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{
 		Runtime:   &fakeRuntime{},
@@ -7660,7 +8102,7 @@ func TestRestore_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
 		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "b", AgentSessionID: "agent-x", Prompt: "do it"},
 	}
 	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
+	dataDir := dataDirWithBlockedPrompts(t)
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{
 		Runtime:   &fakeRuntime{},
@@ -8881,32 +9323,86 @@ func TestSpawn_TUICodexEffortIsResolvedAndPersisted(t *testing.T) {
 	}
 }
 
-// TestSpawn_TUIPiInheritedEffortIsValidated asserts a Pi or Prime Agent TUI
+// TestSpawn_TUIInheritedEffortIsValidated asserts a Pi, Prime Agent, OMP, or Open Interpreter TUI
 // spawn validates an effort inherited from role settings: a level the model
 // advertises reaches the adapter, and a stale one is cleared before --thinking.
-func TestSpawn_TUIPiInheritedEffortIsValidated(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessPi, domain.HarnessPrimeAgent} {
-		for inherited, want := range map[string]string{"high": "high", "max": ""} {
+func TestSpawn_TUIInheritedEffortIsValidated(t *testing.T) {
+	for _, harness := range []domain.AgentHarness{domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessOMP, domain.HarnessOpenInterpreter} {
+		for _, tc := range []struct {
+			inherited string
+			efforts   []string
+			want      string
+		}{
+			{inherited: "high", efforts: []string{"low", "high"}, want: "high"},
+			{inherited: "max", efforts: []string{"low", "high"}},
+			{inherited: "high"},
+		} {
 			m, st, _, _ := newManager()
 			agent := &recordingAgent{}
 			m.agents = singleAgent{agent: agent}
 			m.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
-				{ID: "openai/gpt-6.1-sol", IsDefault: true, Efforts: []string{"low", "high"}},
+				{ID: "openai/gpt-6.1-sol", IsDefault: true, Efforts: tc.efforts},
 			}}})
 			project := st.projects["mer"]
-			project.Config.Worker = domain.RoleOverride{AgentConfig: domain.AgentConfig{Model: "openai/gpt-6.1-sol", Effort: inherited}}
+			project.Config.Worker = domain.RoleOverride{AgentConfig: domain.AgentConfig{Model: "openai/gpt-6.1-sol", Effort: tc.inherited}}
 			st.projects["mer"] = project
 
-			if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+			rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
 				ProjectID: "mer", Kind: domain.KindWorker, Harness: harness,
 				RequestedMode: domain.SessionModeTUI, Prompt: "do the work",
-			}); err != nil {
-				t.Fatalf("harness %q inherited %q spawn: %v", harness, inherited, err)
+			})
+			if err != nil {
+				t.Fatalf("harness %q inherited %q spawn: %v", harness, tc.inherited, err)
 			}
-			if agent.lastConfig.Effort != want {
-				t.Fatalf("harness %q inherited %q launch effort = %q, want %q", harness, inherited, agent.lastConfig.Effort, want)
+			if agent.lastConfig.Effort != tc.want {
+				t.Fatalf("harness %q inherited %q launch effort = %q, want %q", harness, tc.inherited, agent.lastConfig.Effort, tc.want)
+			}
+			if got := st.sessions[rec.ID].Metadata.Effort; got != tc.want {
+				t.Fatalf("harness %q inherited %q saved effort = %q, want %q", harness, tc.inherited, got, tc.want)
 			}
 		}
+	}
+}
+
+// TestSpawn_ChatOMPInheritedEffortIsCleared asserts that an OMP Chat spawn
+// clears an inherited effort that the selected model does not advertise.
+// When the model does advertise it, the effort is forwarded to the ACP driver's
+// session options (option id "thinking"). Chat clears only unsupported inherited
+// levels; it never silently fails the spawn.
+func TestSpawn_ChatOMPInheritedEffortIsCleared(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		efforts []string
+		want    string
+	}{
+		{name: "supported effort is forwarded", efforts: []string{"low", "high"}, want: "high"},
+		{name: "unsupported inherited effort is cleared", efforts: []string{"low"}},
+		{name: "no catalog listing clears inherited", efforts: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, _, _ := newManager()
+			m.chat = &recordingLauncher{}
+			m.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+				{ID: "openai/gpt-6.1-sol", IsDefault: true, Efforts: tc.efforts},
+			}}})
+			project := st.projects["mer"]
+			project.Config.Worker = domain.RoleOverride{
+				Harness:     domain.HarnessOMP,
+				AgentConfig: domain.AgentConfig{Model: "openai/gpt-6.1-sol", Effort: "high"},
+			}
+			st.projects["mer"] = project
+
+			rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+				ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessOMP,
+				RequestedMode: domain.SessionModeChat, Prompt: "do the work",
+			})
+			if err != nil {
+				t.Fatalf("OMP Chat spawn: %v", err)
+			}
+			if got := st.sessions[rec.ID].Metadata.Effort; got != tc.want {
+				t.Fatalf("OMP Chat inherited effort = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -11755,7 +12251,7 @@ func TestReconcileLive_ScratchChatReattachesPersistentController(t *testing.T) {
 		Messenger: &fakeMessenger{},
 		Lifecycle: lcm,
 		Chat:      launcher,
-		DataDir:   "/ao-test-data",
+		DataDir:   t.TempDir(),
 		LookPath:  func(string) (string, error) { return "/bin/true", nil },
 	})
 	rec := domain.SessionRecord{
@@ -12374,7 +12870,7 @@ func TestSend_PaneFallbackCannotPairLostPromptHookWithPriorTrustedAssistant(t *t
 	dataDir := t.TempDir()
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	st, err := sqlite.Open(dataDir)
+	st, err := sqlitetest.Open(dataDir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -12517,7 +13013,7 @@ func TestActivitySignal_CASRetryPreservesCorrelatedPermissionPost(t *testing.T) 
 	dataDir := t.TempDir()
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	baseStore, err := sqlite.Open(dataDir)
+	baseStore, err := sqlitetest.Open(dataDir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -12616,7 +13112,7 @@ func TestSend_PaneFallbackWinsAgainstStaleLifecycleProjection(t *testing.T) {
 	dataDir := t.TempDir()
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	baseStore, err := sqlite.Open(dataDir)
+	baseStore, err := sqlitetest.Open(dataDir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -13302,22 +13798,28 @@ func TestSpawn_PersistsArtifactDirOnSessionRow(t *testing.T) {
 	}
 }
 
-func TestSpawn_PreparedSessionPersistsArtifactDir(t *testing.T) {
+func TestSpawn_PreparedSessionPersistsArtifactDirAndSelection(t *testing.T) {
 	m, st, _, _ := newManager()
 	m.runBackground = func(work func()) { work() }
 	dataDir := t.TempDir()
 	m.dataDir = dataDir
-	token, err := m.PrepareTaskWorkspace(ctx, st.projects["mer"])
+	project := st.projects["mer"]
+	project.Config.Worker = domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "gpt-5.6-sol", Effort: "high"}}
+	st.projects["mer"] = project
+	token, err := m.PrepareTaskWorkspace(ctx, project)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Prompt: "go", TaskPreparation: token})
+	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeTUI, Prompt: "go", TaskPreparation: token})
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
 	want := filepath.Join(dataDir, "artifacts", string(rec.ID))
 	if got := st.sessions[rec.ID].Metadata.ArtifactDir; got != want {
 		t.Fatalf("persisted ArtifactDir = %q, want %q", got, want)
+	}
+	if len(st.promotedRows) != 1 || st.promotedRows[0].Metadata.Model != "gpt-5.6-sol" || st.promotedRows[0].Metadata.Effort != "high" {
+		t.Fatalf("promoted selection = %+v, want model gpt-5.6-sol and effort high", st.promotedRows)
 	}
 }
 

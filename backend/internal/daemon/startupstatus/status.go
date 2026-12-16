@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// Record is the startup-status document the daemon writes beside its run file.
 type Record struct {
 	LaunchID       string `json:"launchId"`
 	PID            int    `json:"pid"`
@@ -26,6 +27,7 @@ type Record struct {
 	ElapsedMS      int64  `json:"elapsedMs"`
 }
 
+// Status keeps the startup record current and mirrors it to disk and the log until the daemon is ready.
 type Status struct {
 	mu         sync.Mutex
 	record     Record
@@ -38,6 +40,7 @@ type Status struct {
 	done       chan struct{}
 }
 
+// New starts tracking startup for the daemon whose run file is runFile and writes the first record.
 func New(runFile string, log *slog.Logger) (*Status, error) {
 	dir := filepath.Join(filepath.Dir(runFile), "startup")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -100,6 +103,7 @@ func (s *Status) write() error {
 	return os.Rename(temporary, s.file)
 }
 
+// Set records the current startup phase, stage and migration and logs the stage that just finished.
 func (s *Status) Set(phase, stage, migration string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -123,6 +127,7 @@ func (s *Status) Set(phase, stage, migration string) {
 	}
 }
 
+// Close finishes startup tracking, recording a failed state when err is non-nil, and stops the heartbeat.
 func (s *Status) Close(err error) {
 	if err != nil {
 		s.Set("failed", "startup-failed", s.record.MigrationID)

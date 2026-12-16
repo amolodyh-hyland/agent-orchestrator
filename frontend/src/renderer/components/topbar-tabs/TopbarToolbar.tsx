@@ -9,6 +9,8 @@ import { topbarDragStyle, topbarNoDragStyle } from "./topbar-drag-region";
 
 export type TopbarToolbarProps = {
 	actions: ReactNode;
+	/** Leads the tab row, before the tabs (a bot session's breadcrumb). */
+	leading?: ReactNode;
 	className?: string;
 	fullscreen?: boolean;
 	subTabs?: ReactNode;
@@ -28,6 +30,7 @@ export type TopbarToolbarProps = {
 
 export function TopbarToolbar({
 	actions,
+	leading,
 	className,
 	fullscreen,
 	subTabs,
@@ -65,6 +68,7 @@ export function TopbarToolbar({
 	return (
 		<div className={["topbar-toolbar flex w-full shrink-0 flex-col bg-sidebar", className].filter(Boolean).join(" ")} data-density={density} data-testid="session-topbar-toolbar">
 			<SessionTabsTopbar
+				leading={leading}
 				fullscreen={fullscreen}
 				className="relative h-auto! min-h-(--topbar-row-h) [&_.session-topbar-actions]:absolute [&_.session-topbar-actions]:right-0 [&_.session-topbar-actions]:top-0"
 				clearanceClassName={clearanceClassName}

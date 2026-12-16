@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatFixture } from "../../lib/chat-fixture";
 import type { ConversationPlan, ConversationSnapshot } from "../../types/conversation";
 import { InlineTurnPlan, SessionTodoLayout, SessionTodoPanel } from "./SessionTodoPanel";
+import { resetTurnPlanChoicesForTests } from "./TurnPlan";
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("../../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: get }) }));
@@ -18,6 +19,7 @@ const observed = new Map<Element, ResizeObserverCallback>();
 
 beforeEach(() => {
 	localStorage.clear();
+	resetTurnPlanChoicesForTests();
 	get.mockReset();
 	vi.stubGlobal("ResizeObserver", class {
 		constructor(private callback: ResizeObserverCallback) {}

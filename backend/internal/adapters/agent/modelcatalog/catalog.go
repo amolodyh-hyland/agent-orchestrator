@@ -39,9 +39,12 @@ const (
 	// bounded allowance for every command-backed adapter.
 	commandTimeout = 20 * time.Second
 
-	// Some CLIs leave descendants holding stdout/stderr open after the parent is
-	// canceled. Bound that pipe-drain wait so a timed-out discovery request does
-	// not linger well beyond commandTimeout.
+	// Give short-lived descendants time to release stdout/stderr after the
+	// parent exits, while bounding the extra wait for a stuck output pipe.
+	commandOutputWait = 5 * time.Second
+
+	// Keep the interrupt grace short for CLIs that must release profile locks
+	// before cancellation escalates to a forced kill.
 	commandTerminationWait = 2 * time.Second
 )
 
@@ -319,6 +322,7 @@ type ACPOptionListFunc func(context.Context, ports.AgentModelDiscoveryRequest) (
 // matching cached catalog instead of replacing it with guessed models.
 type ClaudeModelListFunc func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error)
 
+// ClaudeModelPolicyFunc resolves the Claude model policy that applies to one model-discovery request.
 type ClaudeModelPolicyFunc func(context.Context, ports.AgentModelDiscoveryRequest) agentcreds.ClaudeModelPolicy
 
 var defaultClaudeModelPolicy ClaudeModelPolicyFunc = func(ctx context.Context, request ports.AgentModelDiscoveryRequest) agentcreds.ClaudeModelPolicy {
@@ -358,9 +362,37 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 		return Base(request.AgentID), nil
 	}
 	if request.AgentID == "codex" {
+		if _, _, _, ok := codexEndpoint(request.Env); ok {
+			return discoverCodexEndpointCatalog(ctx, request)
+		}
 		return discoverCodexCatalog(ctx, request, d.CodexModels)
 	}
-	if list := d.ACPOptions[request.AgentID]; list != nil {
+	openCode := request.AgentID == "opencode" || request.AgentID == "opencode-v2"
+	if openCode && request.CredentialType == "" {
+		// The CLI and native provider cache include models ACP rejects. Only
+		// session/new's choices are valid for the sessions this picker starts.
+		list := d.ACPOptions[request.AgentID]
+		if list == nil {
+			return Base(request.AgentID), fmt.Errorf("%s ACP model discovery is unavailable", request.AgentID)
+		}
+		catalog, err := discoverACPOptionCatalog(ctx, request, list)
+		if err != nil {
+			return catalog, err
+		}
+		for _, model := range catalog.Models {
+			catalog.RunnableModels = append(catalog.RunnableModels, model.ID)
+		}
+		// Keep the native cache available for Settings browsing, while task
+		// pickers use only the ACP choices recorded above as runnable.
+		reported := localProviderCatalog(ctx, request.AgentID, request.Binary, request.WorkingDir, request.Env)
+		for i := range reported.Models {
+			reported.Models[i].IsDefault = false
+		}
+		catalog.Models = normalizeModels(append(catalog.Models, reported.Models...), false)
+		catalog.Providers = reported.Providers
+		return catalog, nil
+	}
+	if list := d.ACPOptions[request.AgentID]; list != nil && !openCode {
 		catalog, err := discoverACPOptionCatalog(ctx, request, list)
 		if err == nil {
 			return catalog, nil
@@ -566,7 +598,7 @@ func (d Discoverer) CatalogFingerprint(ctx context.Context, request ports.AgentM
 			// Snapshots from before RunnableModels lack it.
 			return fingerprint + ":shared-providers-v1:runnable-v1"
 		}
-		if request.AgentID == "pi" || request.AgentID == "kimchi" || request.AgentID == "prime-agent" {
+		if request.AgentID == "pi" || request.AgentID == "kimchi" || request.AgentID == "prime-agent" || request.AgentID == "omp" {
 			// Snapshots from before discovery kept Pi's thinking metadata and
 			// matched Pi's level rules lack those levels.
 			return fingerprint + ":shared-providers-v1:thinking-v3"
@@ -875,7 +907,10 @@ func discoverACPOptionCatalog(
 			})
 		}
 	}
-	models = normalize(models)
+	// OpenCode reports the selected model explicitly. Choice names are display
+	// labels, even when they say "Default" or end in " (default)".
+	openCode := request.AgentID == "opencode" || request.AgentID == "opencode-v2"
+	models = normalizeModels(models, !openCode)
 	if len(models) == 0 {
 		return base, fmt.Errorf("%s ACP model discovery returned no models", request.AgentID)
 	}
@@ -902,7 +937,7 @@ func hasDiscoverySource(agentID string) bool {
 
 func modelCommand(ctx context.Context, binary string, args []string, workingDir string, env map[string]string) *exec.Cmd {
 	cmd := aoprocess.CommandContext(ctx, binary, args...) //nolint:gosec // binary is adapter-resolved, args are static
-	cmd.WaitDelay = commandTerminationWait
+	cmd.WaitDelay = commandOutputWait
 	if strings.TrimSpace(workingDir) != "" {
 		cmd.Dir = workingDir
 	}
@@ -932,6 +967,19 @@ func mergedEnvironment(base []string, overrides map[string]string) []string {
 	return out
 }
 
+// modelDiscoveryPipeError keeps command diagnostics available through Unwrap
+// while Error supplies the warning shown by model-picker API clients.
+type modelDiscoveryPipeError struct {
+	agentID string
+	cause   error
+}
+
+func (e modelDiscoveryPipeError) Error() string {
+	return fmt.Sprintf("Could not load %s models: a background process kept the agent's output open after the command exited. Retry model refresh; if it keeps failing, restart or update the agent CLI.", e.agentID)
+}
+
+func (e modelDiscoveryPipeError) Unwrap() error { return e.cause }
+
 func modelDiscoveryError(runCtx context.Context, agentID string, commandErr error, output []byte) error {
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("%s model discovery timed out after %s", agentID, commandTimeout)
@@ -943,10 +991,14 @@ func modelDiscoveryError(runCtx context.Context, agentID string, commandErr erro
 	// config, a missing provider, a parse failure). Discarding it turns every
 	// failure into an opaque "exit status 1"; surfacing a bounded tail makes the
 	// cause visible in the cached RefreshError and the logs.
+	diagnostic := fmt.Errorf("%s model discovery: %w", agentID, commandErr)
 	if detail := discoveryErrorDetail(output); detail != "" {
-		return fmt.Errorf("%s model discovery: %w: %s", agentID, commandErr, detail)
+		diagnostic = fmt.Errorf("%w: %s", diagnostic, detail)
 	}
-	return fmt.Errorf("%s model discovery: %w", agentID, commandErr)
+	if errors.Is(commandErr, exec.ErrWaitDelay) {
+		return modelDiscoveryPipeError{agentID: agentID, cause: diagnostic}
+	}
+	return diagnostic
 }
 
 // discoveryErrorDetailMax bounds how much command output a discovery error
@@ -1030,8 +1082,8 @@ var catalogSchemaVersions = map[string]string{
 	"crush":       "path-labels-v1",
 	"kilocode":    "path-labels-v1",
 	"mimo-code":   "path-labels-v1",
-	"opencode":    "path-labels-v1",
-	"opencode-v2": "path-labels-v1",
+	"opencode":    "acp-model-options-v1",
+	"opencode-v2": "acp-model-options-v1",
 }
 
 // CatalogFingerprint hashes every stable discovery input for an agent: the
@@ -1099,6 +1151,13 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 	}
 	if agentID == "claude-code" {
 		return "config=" + claudeCodeDiscoveryFingerprint(ctx, workingDir, env)
+	}
+	if agentID == "codex" {
+		// A custom endpoint replaces Codex's catalog with the endpoint's own
+		// list, so the endpoint, its key and its default model name the catalog.
+		if endpoint := codexEndpointFingerprint(env); endpoint != "" {
+			return endpoint
+		}
 	}
 	if agentID == "docker-agent" {
 		return "config=" + dockerAgentDiscoveryFingerprint(env)
@@ -1762,6 +1821,10 @@ func firstBool(node map[string]any, keys ...string) bool {
 }
 
 func normalize(models []ports.AgentModelInfo) []ports.AgentModelInfo {
+	return normalizeModels(models, true)
+}
+
+func normalizeModels(models []ports.AgentModelInfo, inferDefaults bool) []ports.AgentModelInfo {
 	byID := make(map[string]ports.AgentModelInfo, len(models))
 	for _, item := range models {
 		item.ID = strings.TrimSpace(item.ID)
@@ -1771,10 +1834,10 @@ func normalize(models []ports.AgentModelInfo) []ports.AgentModelInfo {
 		if strings.TrimSpace(item.Label) == "" {
 			item.Label = item.ID
 		}
-		if strings.HasSuffix(strings.ToLower(item.Label), " (default)") {
+		if inferDefaults && strings.HasSuffix(strings.ToLower(item.Label), " (default)") {
 			item.Label = strings.TrimSpace(item.Label[:len(item.Label)-len(" (default)")])
 			item.IsDefault = true
-		} else if strings.EqualFold(item.Label, "default") || strings.EqualFold(item.Label, "default (recommended)") {
+		} else if inferDefaults && (strings.EqualFold(item.Label, "default") || strings.EqualFold(item.Label, "default (recommended)")) {
 			item.Label = item.ID
 			item.IsDefault = true
 		}

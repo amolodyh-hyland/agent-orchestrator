@@ -94,7 +94,7 @@ export function AttachmentPathChip({ path, display, folder, actions, composer = 
 			>
 				<span className="relative flex size-3 shrink-0">
 					<Icon aria-hidden="true" className={onRemove ? "size-3 group-focus-within/attachment:opacity-0 group-hover/attachment:opacity-0" : "size-3"} />
-					{onRemove ? <span className="absolute -inset-[5px] flex opacity-0 group-focus-within/attachment:opacity-100 group-hover/attachment:opacity-100"><Button type="button" variant="destructive-ghost" size="icon-xs" onClick={(event) => { event.stopPropagation(); onRemove(); }} aria-label={t("chat.attachment.remove", { name: attachmentName(path) })}><X aria-hidden="true" className="size-3" /></Button></span> : null}
+					{onRemove ? <span className="absolute -inset-[5px] flex opacity-0 group-focus-within/attachment:opacity-100 group-hover/attachment:opacity-100"><Button type="button" variant="destructive-ghost" size="icon-xs" onClick={(event) => { event.stopPropagation(); onRemove(); }} aria-label={t("chat.attachment.remove", { name: attachmentName(path) })}><X aria-hidden="true" className="size-icon-xs" /></Button></span> : null}
 				</span>
 				<span className="truncate">{display ?? attachmentName(path)}</span>
 			</span>

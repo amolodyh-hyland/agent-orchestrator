@@ -221,7 +221,7 @@ function CodeControls({ nodeKey, dom, source }: { nodeKey: string; dom: HTMLElem
 						aria-label={copied ? t("chat.composer.codeCopied") : t("chat.composer.copyCode")}
 						className="size-7 focus-visible:ring-1 focus-visible:ring-ring"
 					>
-						{copied ? <Check aria-hidden="true" className="size-3" /> : <Copy aria-hidden="true" className="size-3" />}
+						{copied ? <Check aria-hidden="true" className="size-icon-xs" /> : <Copy aria-hidden="true" className="size-icon-xs" />}
 					</Button>
 					<span className="sr-only" role="status">
 						{copied ? t("chat.composer.codeCopied") : ""}

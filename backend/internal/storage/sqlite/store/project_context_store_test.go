@@ -20,7 +20,7 @@ func TestProjectContextSnapshotAndLocalSourceSurviveRestart(t *testing.T) {
 	if err := store.UpsertProject(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
-	session := sampleRecord(string(project.ID))
+	session := sampleRecord(project.ID)
 	session.ID = "context-session"
 	createdSession, err := store.CreateSession(ctx, session)
 	if err != nil {

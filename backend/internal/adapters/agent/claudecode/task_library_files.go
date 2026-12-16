@@ -118,10 +118,10 @@ func materializeTaskLibrary(ctx context.Context, workspace string, files []taskL
 	}()
 	sort.Slice(files, func(i, j int) bool { return files[i].path < files[j].path })
 	for _, f := range files {
-		if err = ctx.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return cleanup, err
 		}
-		if domain.ValidateLibraryPath(f.path) != nil || !(strings.HasPrefix(f.path, ".claude/skills/") || strings.HasPrefix(f.path, ".claude/commands/")) {
+		if domain.ValidateLibraryPath(f.path) != nil || (!strings.HasPrefix(f.path, ".claude/skills/") && !strings.HasPrefix(f.path, ".claude/commands/")) {
 			return cleanup, errors.New("library: invalid_path")
 		}
 		parts := strings.Split(path.Dir(f.path), "/")
@@ -133,7 +133,7 @@ func materializeTaskLibrary(ctx context.Context, workspace string, files []taskL
 				return cleanup, errors.New("library: native_path_conflict")
 			}
 			if os.IsNotExist(e) {
-				if e = parent.Mkdir(path.Base(dir), 0700); e != nil {
+				if e = parent.Mkdir(path.Base(dir), 0o700); e != nil {
 					return cleanup, errors.New("library: materialization_conflict")
 				}
 				info, e = parent.Lstat(path.Base(dir))
@@ -162,7 +162,7 @@ func materializeTaskLibrary(ctx context.Context, workspace string, files []taskL
 			}
 			parents[dir] = info
 		}
-		handle, e := handles[path.Dir(f.path)].OpenFile(path.Base(f.path), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0400)
+		handle, e := handles[path.Dir(f.path)].OpenFile(path.Base(f.path), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o400)
 		if e != nil {
 			return cleanup, errors.New("library: native_path_conflict")
 		}
@@ -172,7 +172,7 @@ func materializeTaskLibrary(ctx context.Context, workspace string, files []taskL
 			return cleanup, errors.New("library: materialization_failed")
 		}
 		owned = append(owned, ownedTaskLibraryPath{path: f.path, info: info, hash: domain.LibraryBytesHash([]byte(f.text))})
-		written, writeErr := io.WriteString(handle, f.text)
+		written, writeErr := handle.WriteString(f.text)
 		owned[len(owned)-1].hash = domain.LibraryBytesHash([]byte(f.text[:written]))
 		closeErr := handle.Close()
 		if writeErr != nil || closeErr != nil {

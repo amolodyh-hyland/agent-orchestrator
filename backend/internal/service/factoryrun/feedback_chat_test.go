@@ -3,11 +3,12 @@ package factoryrun_test
 import (
 	"context"
 	"errors"
-	"github.com/google/uuid"
 	"log/slog"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"

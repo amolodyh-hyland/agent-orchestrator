@@ -109,13 +109,13 @@ func TestReportDeliveryStatusAndExplicitResolution(t *testing.T) {
 			return
 		}
 		switch r.Method {
-		case "GET":
+		case http.MethodGet:
 			reads++
 			if r.URL.Query().Get("projectId") != "project" {
 				t.Error(r.URL.String())
 			}
 			_, _ = io.WriteString(w, `{"reports":[{"id":"rpt","deliveryStatus":"unknown","lastError":"receipt missing"}]}`)
-		case "POST":
+		case http.MethodPost:
 			writes++
 			if r.URL.Path != "/api/v1/reports/rpt/resolve" {
 				t.Error(r.URL.Path)

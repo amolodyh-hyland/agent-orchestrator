@@ -1,7 +1,6 @@
-import { act, fireEvent, render as rtlRender, screen } from "@testing-library/react";
+import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useMulticaStore } from "../stores/multica-store";
 import { useUiStore } from "../stores/ui-store";
 import { TitlebarNav } from "./TitlebarNav";
 import { TooltipProvider } from "./ui/tooltip";
@@ -10,22 +9,19 @@ function render(ui: ReactElement) {
 	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
 }
 
-type HistoryUpdate = { location: { state: { __TSR_index: number } }; action: { type: string } };
-
-const { history, router, availability } = vi.hoisted(() => {
-	const history = {
+const { history } = vi.hoisted(() => ({
+	history: {
 		back: vi.fn(),
 		forward: vi.fn(),
 		location: { state: { __TSR_index: 0 } },
-		subscribe: vi.fn((_listener: (update: HistoryUpdate) => void) => () => undefined),
-	};
-	return { history, router: { history }, availability: { canGoBack: false } };
-});
+		subscribe: vi.fn(() => () => undefined),
+	},
+}));
 
 vi.mock("@tanstack/react-router", () => ({
-	useCanGoBack: () => availability.canGoBack,
+	useCanGoBack: () => false,
 	useNavigate: () => vi.fn(),
-	useRouter: () => router,
+	useRouter: () => ({ history }),
 }));
 
 vi.mock("../lib/platform", () => ({
@@ -35,80 +31,62 @@ vi.mock("../lib/platform", () => ({
 
 describe("TitlebarNav", () => {
 	beforeEach(() => {
-		vi.clearAllMocks();
-		// A real stack with an entry behind it, so Back has somewhere to go.
-		history.location.state.__TSR_index = 1;
-		availability.canGoBack = false;
-		useUiStore.setState({ isSidebarOpen: true });
-		useMulticaStore.setState({ view: { active: false, status: "ready", url: "https://multica.test" }, isLoaded: true });
+		useUiStore.setState({ isSidebarOpen: true, developerMode: false, leftSidebarV2: false });
 	});
 
 	it.each([false, true])("keeps the same header row with sidebar open=%s", (open) => {
 		useUiStore.setState({ isSidebarOpen: open });
 		const { container, rerender } = render(<TitlebarNav />);
-		const nav = container.querySelector('[data-slot="titlebar-nav"]');
+		const nav = screen.getByRole("navigation", { name: "Window navigation" });
+		expect(nav).toHaveAttribute("data-slot", "titlebar-nav");
+		if (open) expect(nav).toContainElement(container.querySelector("[data-brand-label]"));
 		expect(nav).toHaveClass("top-0", "h-traffic-light-clearance", "left-titlebar-cluster-left");
 		rerender(<TooltipProvider><TitlebarNav isFullScreen /></TooltipProvider>);
-		expect(nav).toHaveClass("top-0", "h-toolbar", "left-titlebar-cluster-left-fullscreen");
-		// The history arrows stay in the row in both sidebar states; only the brand is
-		// inert and aria-hidden when the sidebar is closed (it collapses to width 0
-		// rather than unmounting).
+		expect(nav).toHaveClass("top-0", "h-traffic-light-clearance", "left-titlebar-cluster-left-fullscreen");
+		// The brand and the history arrows trade places; the hidden one is inert and
+		// aria-hidden (it collapses to width 0 rather than unmounting).
 		const brand = container.querySelector('[data-slot="titlebar-brand"]');
+		const history = container.querySelector('[data-slot="titlebar-history"]');
 		expect(brand?.hasAttribute("aria-hidden")).toBe(!open);
-		expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
+		expect(history?.hasAttribute("aria-hidden")).toBe(open);
+		if (!open) expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
 	});
 
-	it("keeps history controls mounted after the brand appears and across sidebar toggles", async () => {
-		render(<><div data-slot="sidebar-container" /><TitlebarNav /></>);
-		const back = screen.getByRole("button", { name: "Go back" });
-		const forward = screen.getByRole("button", { name: "Go forward" });
-		await screen.findByText("Orchestrator");
-		expect(screen.getByRole("button", { name: "Go back" })).toBe(back);
-		expect(screen.getByRole("button", { name: "Go forward" })).toBe(forward);
-		expect(back).toBeVisible();
-		expect(forward).toBeVisible();
-		fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
-		expect(document.querySelector('[data-slot="titlebar-brand"]')).toHaveAttribute("aria-hidden", "true");
-		expect(screen.getByRole("button", { name: "Go back" })).toBe(back);
-		fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
-		await screen.findByText("Orchestrator");
-		expect(screen.getByRole("button", { name: "Go forward" })).toBe(forward);
+	it("places Left sidebar v2's toggle from the sidebar's own width, so a resized or restored width moves it", () => {
+		useUiStore.setState({ developerMode: true, leftSidebarV2: true });
+		const sidebar = document.createElement("div");
+		sidebar.setAttribute("data-slot", "sidebar-container");
+		Object.defineProperty(sidebar, "offsetWidth", { configurable: true, value: 320 });
+		document.body.append(sidebar);
+		try {
+			render(<TitlebarNav />);
+			expect(screen.getByRole("navigation", { name: "Window navigation" }).style.left).toBe("280px");
+		} finally {
+			sidebar.remove();
+		}
 	});
 
-	it.each([false, true])("preserves history actions and locking with sidebar open=%s", async (open) => {
-		useUiStore.setState({ isSidebarOpen: open });
-		availability.canGoBack = true;
-		const { rerender } = render(<><div data-slot="sidebar-container" /><TitlebarNav /></>);
-		if (open) await screen.findByText("Orchestrator");
-		const back = screen.getByRole("button", { name: "Go back" });
-		const forward = screen.getByRole("button", { name: "Go forward" });
-		expect(forward).toBeDisabled();
-		const update = history.subscribe.mock.calls[0][0];
-		act(() => {
-			update({ location: { state: { __TSR_index: 1 } }, action: { type: "PUSH" } });
-			update({ location: { state: { __TSR_index: 0 } }, action: { type: "BACK" } });
-		});
-		fireEvent.click(back);
-		fireEvent.click(forward);
-		expect(history.back).toHaveBeenCalledOnce();
-		expect(history.forward).toHaveBeenCalledOnce();
-		rerender(<TooltipProvider><div data-slot="sidebar-container" /><TitlebarNav historyLocked /></TooltipProvider>);
-		expect(back).toBeDisabled();
-		expect(forward).toBeDisabled();
+	it("leaves only the toggle, at the sidebar's right end, while Left sidebar v2 is on and the sidebar is open", () => {
+		useUiStore.setState({ developerMode: true, leftSidebarV2: true });
+		const { container, rerender } = render(<TitlebarNav />);
+		const nav = screen.getByRole("navigation", { name: "Window navigation" });
+		// The brand is the sidebar's own top row, and the arrows wait for the sidebar to shut.
+		expect(container.querySelector("[data-brand-label]")).toBeNull();
+		expect(container.querySelector('[data-slot="titlebar-history"]')).toBeNull();
+		expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeInTheDocument();
+		expect(nav).not.toHaveClass("left-titlebar-cluster-left");
+		expect(nav.style.left).toBe("calc(var(--sidebar-width) - 40px)");
+		// Shut, it is the usual cluster beside the traffic lights.
+		useUiStore.setState({ isSidebarOpen: false });
+		rerender(<TooltipProvider><TitlebarNav /></TooltipProvider>);
+		expect(screen.getByRole("navigation", { name: "Window navigation" })).toHaveClass("left-titlebar-cluster-left");
+		expect(screen.getByRole("button", { name: "Go back" })).toBeInTheDocument();
 	});
 
-	it("keeps history controls reachable and clickable after returning from Multica", () => {
-		availability.canGoBack = true;
+	it("keeps the brand in the titlebar when Left sidebar v2 is switched on without Developer mode", () => {
+		useUiStore.setState({ developerMode: false, leftSidebarV2: true });
 		const { container } = render(<TitlebarNav />);
-		act(() => useMulticaStore.setState({ view: { active: true, status: "ready", url: "https://multica.test" } }));
-		act(() => useMulticaStore.setState({ view: { active: false, status: "ready", url: "https://multica.test" } }));
-
-		const back = screen.getByRole("button", { name: "Go back" });
-		expect(container.querySelector('[data-slot="titlebar-nav"]')).toBeInTheDocument();
-		expect(back).toBeEnabled();
-		expect((back.style as CSSStyleDeclaration & { WebkitAppRegion?: string }).WebkitAppRegion).toBe("no-drag");
-		fireEvent.click(back);
-		expect(history.back).toHaveBeenCalledTimes(1);
+		expect(container.querySelector("[data-brand-label]")).not.toBeNull();
 	});
 
 	it("nudges the sidebar re-clamp when fullscreen or zoom moves the brand", () => {

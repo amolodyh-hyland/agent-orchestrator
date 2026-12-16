@@ -1198,6 +1198,7 @@ func (c *connState) cleanup() {
 	_ = c.conn.Close("server: connection closed")
 }
 
+// FenceLibraryInput blocks input to a terminal and returns a function that lifts the fence.
 func (m *Manager) FenceLibraryInput(ctx context.Context, terminalID string) (func(), error) {
 	if terminalID == "" {
 		return func() {}, nil

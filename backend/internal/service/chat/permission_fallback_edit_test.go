@@ -218,7 +218,7 @@ func steppedDownEditHarness(t *testing.T) (*harness, *editDriverState, string) {
 	t.Helper()
 	h, source, driver := newEditHarnessWithOptions(t, false,
 		func(st *store.Store) chatsvc.Store { return st },
-		func(reader chatsvc.SnapshotReader) chatsvc.SnapshotReader { return reader }, nil,
+		func(reader chatsvc.SnapshotReader) chatsvc.SnapshotReader { return reader }, nil, nil,
 		func(cfg *chatsvc.StartConfig) { cfg.Permissions = ports.PermissionModeBypassPermissions })
 	source.mu.Lock()
 	source.refuseApproval = map[ports.PermissionMode]error{

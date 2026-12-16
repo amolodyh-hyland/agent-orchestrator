@@ -19,6 +19,7 @@ type reportOptions struct {
 	noteSet                             bool
 	artifacts, prsCreated, prsReviewed  []string
 	checkpoint, needsInput, stuck, done bool
+	json                                bool
 }
 
 type reportAPIOutput struct {
@@ -53,6 +54,7 @@ func newReportCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&o.needsInput, "needs-input", false, "Report that input is needed")
 	f.BoolVar(&o.stuck, "stuck", false, "Report that work is stuck")
 	f.BoolVar(&o.done, "done", false, "Report that work is done")
+	f.BoolVar(&o.json, "json", false, "Output as JSON")
 	cmd.AddCommand(newReportStatusCommand(ctx), newReportResolveCommand(ctx))
 	return cmd
 }
@@ -124,7 +126,10 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 		apiOutputs[i] = reportAPIOutput{Kind: string(output.Kind), Reference: output.Reference}
 	}
 	var response reportAPIResponse
-	return c.postJSON(ctx, "reports", reportAPIRequest{SessionID: sessionID, State: string(selected), Note: o.note, Message: message, Outputs: apiOutputs}, &response)
+	if err := c.postJSON(ctx, "reports", reportAPIRequest{SessionID: sessionID, State: string(selected), Note: o.note, Message: message, Outputs: apiOutputs}, &response); err != nil || !o.json {
+		return err
+	}
+	return writeJSON(c.deps.Out, response)
 }
 
 func legacyReportStatus(value string) bool {

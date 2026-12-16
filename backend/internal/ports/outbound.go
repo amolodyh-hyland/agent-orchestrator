@@ -2,10 +2,11 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -206,6 +207,12 @@ type RuntimeEffectError interface {
 // evidence for this contract. Callers must fail closed when unavailable.
 type StyledTerminalOutputReader interface {
 	GetStyledOutput(ctx context.Context, handle RuntimeHandle, lines int) (string, error)
+}
+
+// StyledTerminalViewportReader is implemented by runtimes that need a separate
+// method to guarantee the rendered viewport excludes scrollback.
+type StyledTerminalViewportReader interface {
+	GetStyledViewport(ctx context.Context, handle RuntimeHandle, lines int) (string, error)
 }
 
 // ErrStyledTerminalOutputUnavailable reports that a runtime implementation can
@@ -514,7 +521,7 @@ type WorkspaceProject interface {
 
 // Workspace-level sentinels surfaced through Create/Restore/Destroy so callers
 // can map them to typed errors rather than collapsing every adapter failure
-// into an opaque 500. Adapters wrap these via fmt.Errorf("...: %w", sentinel).
+// into an opaque 500. Adapters wrap these via errors.Errorf("...: %w", sentinel).
 var (
 	// ErrWorkspaceBranchCheckedOutElsewhere reports the requested branch is
 	// already checked out in another worktree of the same repo.
@@ -686,6 +693,11 @@ type WorkspaceInfo struct {
 	// when the normal workspace lifecycle primitives operate on one child repo
 	// inside a workspace project.
 	RepoPath string
+	// ReleaseAgentState is set when the session is being deleted, so it can no
+	// longer be restored. Teardown may then remove an agent's restorable
+	// conversation kept in the workspace (see hookutil.IsRestorableStateDir),
+	// which an archive keeps so a later restore can resume it.
+	ReleaseAgentState bool
 }
 
 // WorkspaceProjectConfig describes a multi-repo workspace session. RootRepoPath

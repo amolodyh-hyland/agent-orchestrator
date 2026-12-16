@@ -4,10 +4,11 @@ package agentcreds
 
 import (
 	"context"
-	"errors"
 	"os"
 
 	"golang.org/x/sys/windows/registry"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 func readClaudeRegistryValue(ctx context.Context, hive string) (claudeRegistryValue, error) {

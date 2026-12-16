@@ -4,14 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"time"
 
 	moderncsqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -50,7 +49,7 @@ func (s *Store) CreateNotification(ctx context.Context, rec domain.NotificationR
 				return existing, false, nil
 			}
 		}
-		return domain.NotificationRecord{}, false, fmt.Errorf("create notification %s: %w", rec.ID, err)
+		return domain.NotificationRecord{}, false, errors.Errorf("create notification %s: %w", rec.ID, err)
 	}
 	return notificationFromGen(row), true, nil
 }
@@ -62,7 +61,7 @@ func (s *Store) getNotificationByDedupe(ctx context.Context, rec domain.Notifica
 			return domain.NotificationRecord{}, false, nil
 		}
 		if err != nil {
-			return domain.NotificationRecord{}, false, fmt.Errorf("lookup notification source dedupe: %w", err)
+			return domain.NotificationRecord{}, false, errors.Errorf("lookup notification source dedupe: %w", err)
 		}
 		return notificationFromGen(row), true, nil
 	}
@@ -102,7 +101,7 @@ func (s *Store) ListNotifications(
 		})
 	}
 	if err != nil {
-		return nil, fmt.Errorf("list notifications: %w", err)
+		return nil, errors.Errorf("list notifications: %w", err)
 	}
 	return notificationsFromGen(rows), nil
 }
@@ -112,7 +111,7 @@ func (s *Store) ListNotifications(
 func (s *Store) CountUnreadNotifications(ctx context.Context) (int64, error) {
 	count, err := s.qr.CountUnreadNotifications(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("count unread notifications: %w", err)
+		return 0, errors.Errorf("count unread notifications: %w", err)
 	}
 	return count, nil
 }
@@ -122,7 +121,7 @@ func (s *Store) CountUnreadNotifications(ctx context.Context) (int64, error) {
 func (s *Store) CountUnresolvedNotifications(ctx context.Context) (int64, error) {
 	count, err := s.qr.CountUnresolvedNotifications(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("count unresolved notifications: %w", err)
+		return 0, errors.Errorf("count unresolved notifications: %w", err)
 	}
 	return count, nil
 }
@@ -155,7 +154,7 @@ func (s *Store) ResolveSessionNotifications(
 		return err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("resolve session notifications %s/%s: %w", id, typ, err)
+		return nil, errors.Errorf("resolve session notifications %s/%s: %w", id, typ, err)
 	}
 	return notificationsFromGen(rows), nil
 }
@@ -188,7 +187,31 @@ func (s *Store) ResolvePRNotifications(
 		return err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("resolve pr notifications %s/%s: %w", prURL, typ, err)
+		return nil, errors.Errorf("resolve pr notifications %s/%s: %w", prURL, typ, err)
+	}
+	return notificationsFromGen(rows), nil
+}
+
+// ResolveNotificationBySourceKey marks the open notification with this source
+// key resolved and returns the rows it changed (none when it already was).
+func (s *Store) ResolveNotificationBySourceKey(ctx context.Context, sourceKey string, at time.Time) ([]domain.NotificationRecord, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var rows []gen.Notification
+	err := s.inTx(ctx, "resolve notification by source key", func(q *gen.Queries) error {
+		var err error
+		rows, err = q.ResolveNotificationBySourceKey(ctx, gen.ResolveNotificationBySourceKeyParams{
+			ResolvedAt: nullTime(at),
+			SourceKey:  sourceKey,
+		})
+		if err != nil {
+			return err
+		}
+		_, err = q.DeleteDismissedNotificationBySourceKey(ctx, sourceKey)
+		return err
+	})
+	if err != nil {
+		return nil, errors.Errorf("resolve notification %s: %w", sourceKey, err)
 	}
 	return notificationsFromGen(rows), nil
 }
@@ -196,7 +219,8 @@ func (s *Store) ResolvePRNotifications(
 // ReconcileResolvedNotifications closes open notifications whose resolving
 // transition happened while the daemon was down, by re-reading the durable
 // session and PR facts. Without it a restart can strand a needs-input row in
-// the unresolved list forever.
+// the unresolved list forever. Browser approvals never outlive the daemon, so
+// every one still open is closed.
 //
 // Ready-to-merge is judged in Go rather than SQL: readiness is more than
 // open/closed, and the SCM observer persists PR facts before it asks lifecycle
@@ -205,7 +229,7 @@ func (s *Store) ResolvePRNotifications(
 func (s *Store) ReconcileResolvedNotifications(ctx context.Context, at time.Time) ([]domain.NotificationRecord, error) {
 	candidates, err := s.qr.ListOpenReadyToMergeNotifications(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list open ready-to-merge notifications: %w", err)
+		return nil, errors.Errorf("list open ready-to-merge notifications: %w", err)
 	}
 	seen := map[string]bool{}
 	stalePRs := make([]string, 0, len(candidates))
@@ -216,7 +240,7 @@ func (s *Store) ReconcileResolvedNotifications(ctx context.Context, at time.Time
 		seen[row.PRURL] = true
 		pr, ok, err := s.GetPR(ctx, row.PRURL)
 		if err != nil {
-			return nil, fmt.Errorf("reconcile read pr %s: %w", row.PRURL, err)
+			return nil, errors.Errorf("reconcile read pr %s: %w", row.PRURL, err)
 		}
 		if !ok {
 			// No durable PR facts to judge against. Leave it for the next SCM
@@ -225,7 +249,7 @@ func (s *Store) ReconcileResolvedNotifications(ctx context.Context, at time.Time
 		}
 		comments, err := s.ListPRComments(ctx, row.PRURL)
 		if err != nil {
-			return nil, fmt.Errorf("reconcile read pr comments %s: %w", row.PRURL, err)
+			return nil, errors.Errorf("reconcile read pr comments %s: %w", row.PRURL, err)
 		}
 		unresolved := false
 		for _, c := range comments {
@@ -245,12 +269,20 @@ func (s *Store) ReconcileResolvedNotifications(ctx context.Context, at time.Time
 	err = s.inTx(ctx, "reconcile resolved notifications", func(q *gen.Queries) error {
 		needsInput, err := q.ResolveStaleNeedsInputNotifications(ctx, nullTime(at))
 		if err != nil {
-			return fmt.Errorf("reconcile needs-input notifications: %w", err)
+			return errors.Errorf("reconcile needs-input notifications: %w", err)
 		}
 		if _, err := q.DeleteStaleDismissedNeedsInputNotifications(ctx); err != nil {
-			return fmt.Errorf("delete dismissed needs-input notifications: %w", err)
+			return errors.Errorf("delete dismissed needs-input notifications: %w", err)
 		}
 		resolved = notificationsFromGen(needsInput)
+		approvals, err := q.ResolveOpenBrowserApprovalNotifications(ctx, nullTime(at))
+		if err != nil {
+			return errors.Errorf("reconcile browser approval notifications: %w", err)
+		}
+		if _, err := q.DeleteOpenDismissedBrowserApprovalNotifications(ctx); err != nil {
+			return errors.Errorf("delete dismissed browser approval notifications: %w", err)
+		}
+		resolved = append(resolved, notificationsFromGen(approvals)...)
 		for _, prURL := range stalePRs {
 			rows, err := q.ResolvePRNotificationsByType(ctx, gen.ResolvePRNotificationsByTypeParams{
 				ResolvedAt: nullTime(at),
@@ -258,13 +290,13 @@ func (s *Store) ReconcileResolvedNotifications(ctx context.Context, at time.Time
 				Type:       domain.NotificationReadyToMerge,
 			})
 			if err != nil {
-				return fmt.Errorf("reconcile ready-to-merge notifications %s: %w", prURL, err)
+				return errors.Errorf("reconcile ready-to-merge notifications %s: %w", prURL, err)
 			}
 			if _, err := q.DeleteDismissedPRNotificationsByType(ctx, gen.DeleteDismissedPRNotificationsByTypeParams{
 				PRURL: prURL,
 				Type:  domain.NotificationReadyToMerge,
 			}); err != nil {
-				return fmt.Errorf("delete dismissed ready-to-merge notifications %s: %w", prURL, err)
+				return errors.Errorf("delete dismissed ready-to-merge notifications %s: %w", prURL, err)
 			}
 			resolved = append(resolved, notificationsFromGen(rows)...)
 		}
@@ -289,7 +321,7 @@ func (s *Store) MarkNotificationsRead(ctx context.Context, ids []string) (int64,
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
-			return updated, fmt.Errorf("mark notification read %s: %w", id, err)
+			return updated, errors.Errorf("mark notification read %s: %w", id, err)
 		}
 		updated++
 	}
@@ -305,7 +337,7 @@ func (s *Store) MarkNotificationRead(ctx context.Context, id string) (domain.Not
 		return domain.NotificationRecord{}, false, nil
 	}
 	if err != nil {
-		return domain.NotificationRecord{}, false, fmt.Errorf("mark notification read %s: %w", id, err)
+		return domain.NotificationRecord{}, false, errors.Errorf("mark notification read %s: %w", id, err)
 	}
 	return notificationFromGen(row), true, nil
 }
@@ -316,7 +348,7 @@ func (s *Store) MarkAllNotificationsRead(ctx context.Context) (int64, error) {
 	defer s.writeMu.Unlock()
 	count, err := s.qw.MarkAllNotificationsRead(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("mark all notifications read: %w", err)
+		return 0, errors.Errorf("mark all notifications read: %w", err)
 	}
 	return count, nil
 }
@@ -337,7 +369,7 @@ func (s *Store) ClearAllNotifications(ctx context.Context) (int64, error) {
 		return err
 	})
 	if err != nil {
-		return 0, fmt.Errorf("clear all notifications: %w", err)
+		return 0, errors.Errorf("clear all notifications: %w", err)
 	}
 	return count, nil
 }
@@ -352,11 +384,11 @@ func (s *Store) DeleteNotification(ctx context.Context, id string) (domain.Notif
 		return domain.NotificationRecord{}, false, nil
 	}
 	if err != nil {
-		return domain.NotificationRecord{}, false, fmt.Errorf("read notification for delete %s: %w", id, err)
+		return domain.NotificationRecord{}, false, errors.Errorf("read notification for delete %s: %w", id, err)
 	}
 	updated, err := s.qw.DismissNotification(ctx, id)
 	if err != nil {
-		return domain.NotificationRecord{}, false, fmt.Errorf("delete notification %s: %w", id, err)
+		return domain.NotificationRecord{}, false, errors.Errorf("delete notification %s: %w", id, err)
 	}
 	if updated != 1 {
 		return domain.NotificationRecord{}, false, nil
@@ -374,7 +406,7 @@ func (s *Store) getOpenNotificationByDedupe(ctx context.Context, rec domain.Noti
 		return domain.NotificationRecord{}, false, nil
 	}
 	if err != nil {
-		return domain.NotificationRecord{}, false, fmt.Errorf("lookup open notification dedupe: %w", err)
+		return domain.NotificationRecord{}, false, errors.Errorf("lookup open notification dedupe: %w", err)
 	}
 	return notificationFromGen(row), true, nil
 }
@@ -382,6 +414,11 @@ func (s *Store) getOpenNotificationByDedupe(ctx context.Context, rec domain.Noti
 func isSQLiteUnique(err error) bool {
 	var sqliteErr *moderncsqlite.Error
 	return errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+}
+
+func isSQLiteForeignKey(err error) bool {
+	var sqliteErr *moderncsqlite.Error
+	return errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY
 }
 
 func notificationFromGen(row gen.Notification) domain.NotificationRecord {
@@ -408,6 +445,7 @@ func notificationsFromGen(rows []gen.Notification) []domain.NotificationRecord {
 	return out
 }
 
+// CountUnreadNotificationsSince counts unread notifications created after at, excluding the ids already seen at it.
 func (s *Store) CountUnreadNotificationsSince(ctx context.Context, at time.Time, ids []string) (int64, error) {
 	if ids == nil {
 		ids = []string{}
@@ -419,6 +457,7 @@ func (s *Store) CountUnreadNotificationsSince(ctx context.Context, at time.Time,
 	return s.qr.CountUnreadNotificationsSince(ctx, gen.CountUnreadNotificationsSinceParams{SinceAt: at, SeenIds: string(raw)})
 }
 
+// ClearNotificationsThrough dismisses notifications through the boundary and reports how many changed.
 func (s *Store) ClearNotificationsThrough(ctx context.Context, boundary domain.NotificationBoundary) (int64, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

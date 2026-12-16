@@ -47,7 +47,7 @@ func (s *m2ManagerStore) EnrollOuterParticipant(_ context.Context, _, _ string, 
 
 func TestOuterM2ManagerSpawnHasNoUnapprovedOpeningPrompt(t *testing.T) {
 	launcher := &recordingLauncher{}
-	m, st, runtime := newChatManager(launcher)
+	m, st, runtime := newChatManager(t, launcher)
 	m.dataDir = t.TempDir()
 	policy := &m2ManagerStore{fakeStore: st, participants: map[domain.SessionID]bool{}, plan: domain.OuterPlanReceipt{Plan: domain.OuterActionPlan{ID: "plan", Actions: []domain.OuterPlannedAction{{ID: "spawn", Spec: domain.OuterActionSpec{Operation: "spawn", ProjectID: string(chatTestProject)}}}}}}
 	m.store = policy
@@ -80,7 +80,7 @@ func TestOuterM2ManagerSpawnDistinguishesNoStartFromUncertainLaunch(t *testing.T
 	for _, launching := range []bool{false, true} {
 		t.Run(map[bool]string{false: "preflight_failed", true: "launch_failed"}[launching], func(t *testing.T) {
 			launcher := &recordingLauncher{}
-			m, st, _ := newChatManager(launcher)
+			m, st, _ := newChatManager(t, launcher)
 			m.dataDir = t.TempDir()
 			m.store = &m2ManagerStore{fakeStore: st, participants: map[domain.SessionID]bool{}, plan: domain.OuterPlanReceipt{Plan: domain.OuterActionPlan{ID: "plan", Actions: []domain.OuterPlannedAction{{ID: "spawn", Spec: domain.OuterActionSpec{Operation: "spawn", ProjectID: string(chatTestProject)}}}}}}
 			ctx := domain.WithOuterExecution(context.Background(), domain.OuterExecution{PlanID: "plan", ActionID: "spawn"})
@@ -106,7 +106,7 @@ func TestOuterM2ManagerStopPreservesWorktreeAndArtifacts(t *testing.T) {
 	for _, op := range []string{"kill", "retire"} {
 		t.Run(op, func(t *testing.T) {
 			launcher := &recordingLauncher{}
-			m, st, runtime := newChatManager(launcher)
+			m, st, runtime := newChatManager(t, launcher)
 			m.dataDir = t.TempDir()
 			id := domain.SessionID("mer-1")
 			st.sessions[id] = domain.SessionRecord{ID: id, ProjectID: chatTestProject, Kind: domain.KindWorker, Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{WorkspacePath: "/owned/worktree", Branch: "feat/owned", ArtifactDir: "/owned/artifacts", ControllerGeneration: "exact-native"}}

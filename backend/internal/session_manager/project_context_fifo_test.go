@@ -4,6 +4,7 @@ package sessionmanager
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -57,7 +58,7 @@ func TestProjectContextFIFOSourceIsRejectedWithoutBlocking(t *testing.T) {
 func TestProjectContextOpenHonoursCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := openProjectContextFile(ctx, t.TempDir(), "a.md", 10); err != context.Canceled {
+	if _, _, err := openProjectContextFile(ctx, t.TempDir(), "a.md", 10); !errors.Is(err, context.Canceled) {
 		t.Fatalf("open with cancelled context = %v, want context.Canceled", err)
 	}
 }

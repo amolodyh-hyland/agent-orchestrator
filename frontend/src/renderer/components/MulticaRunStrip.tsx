@@ -79,7 +79,7 @@ export function MulticaRunStrip() {
 				) : null}
 				<div className="min-w-0 flex-1" />
 				<Button size="sm" type="button" variant="ghost" onClick={() => setWhoOpen(true)}>
-					<Users className="size-3.5" aria-hidden="true" />
+					<Users className="size-icon-sm" aria-hidden="true" />
 					{t("multica.awareness.strip.who")}
 				</Button>
 			</div>
@@ -122,7 +122,7 @@ export function MulticaRunStrip() {
 											setOpenFailedKey(opened ? null : card.key);
 										}}
 									>
-										<ExternalLink className="size-3" aria-hidden="true" />
+										<ExternalLink className="size-icon-xs" aria-hidden="true" />
 										{t("multica.awareness.card.open")}
 									</button>
 									{card.sessions[0] ? (

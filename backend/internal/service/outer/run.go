@@ -8,6 +8,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/factoryrun"
 )
 
+// Runs creates, records and previews factory runs on behalf of planned outer actions.
 type Runs interface {
 	Create(context.Context, factoryrun.CreateInput) (domain.RunDetail, error)
 	Record(context.Context, string, factoryrun.RecordInput) (domain.RunDetail, error)
@@ -15,6 +16,7 @@ type Runs interface {
 	Preview(context.Context, string, string) (factoryrun.ConfirmationPreview, error)
 }
 
+// SetRuns installs the factory run backend.
 func (s *Service) SetRuns(r Runs) { s.runs = r }
 
 func (s *Service) prepareRun(ctx context.Context, a *domain.OuterPlannedAction) error {

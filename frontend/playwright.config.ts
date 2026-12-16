@@ -18,13 +18,18 @@ export default defineConfig({
 	webServer: {
 		// Serve only the renderer. The normal API mode uses an injected preload
 		// while keeping lifecycle effects active; neither mode launches Electron.
+		// In CI, AO_SMOKE_BUILT=1 builds once and serves the static bundle over vite
+		// preview instead of transforming thousands of ESM modules per page load.
 		command: realRenderer
 			? `node node_modules/vite/bin/vite.js --config vite.renderer.config.ts --port ${port} --host 127.0.0.1`
 			: process.env.AO_PERF_PRODUCTION === "1"
 				? "node scripts/performance-web.mjs"
-				: `npm run dev:web -- --port ${port} --host 127.0.0.1`,
+				: process.env.AO_SMOKE_BUILT === "1"
+					? "node scripts/smoke-web.mjs"
+					: `npm run dev:web -- --port ${port} --host 127.0.0.1`,
 		env: realRenderer ? { VITE_NO_ELECTRON: "0" } : undefined,
 		port,
+		timeout: process.env.AO_SMOKE_BUILT === "1" ? 120_000 : 60_000,
 		reuseExistingServer: !realRenderer && !process.env.CI,
 	},
 });

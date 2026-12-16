@@ -18,7 +18,7 @@ function MulticaMessage({ title, body, detail, action }: { title: ReactNode; bod
 		<div className="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center">
 			<p className="text-sm font-medium text-foreground">{title}</p>
 			{body ? <p className="max-w-[420px] text-xs leading-relaxed text-muted-foreground">{body}</p> : null}
-			{detail ? <p className="max-w-[420px] break-words font-mono text-2xs text-muted-foreground">{detail}</p> : null}
+			{detail ? <p className="max-w-[420px] break-words font-mono text-caption text-muted-foreground">{detail}</p> : null}
 			{action}
 		</div>
 	);

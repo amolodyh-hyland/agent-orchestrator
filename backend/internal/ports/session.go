@@ -2,8 +2,9 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -27,6 +28,14 @@ type SpawnConfig struct {
 	// AutomationRunID makes one scheduled occurrence idempotent across daemon
 	// restarts. Ordinary interactive spawns leave this unset.
 	AutomationRunID *domain.AutomationRunID
+	// AutomationID is the schedule behind AutomationRunID. It keeps one
+	// automation's failures from pausing another's automatic starts.
+	AutomationID domain.AutomationID
+	// ManualStart marks an automation run a person started just now (Run
+	// now). The automatic-start pause neither refuses it nor counts its
+	// failure, as for any other manual start, and telemetry reports it as
+	// created by the user rather than the schedule.
+	ManualStart bool
 	// ClientRequestID and hash identify one optional interactive create request.
 	ClientRequestID   string
 	ClientRequestHash string
@@ -34,6 +43,10 @@ type SpawnConfig struct {
 	// through `ao spawn`. The daemon validates this reference and derives any
 	// inherited settings itself; callers never supply an inherited policy.
 	ParentSessionID domain.SessionID
+	// BotID binds the spawn to a local bot. Callers never choose it: the bot
+	// service sets it for a bot's home session, and Spawn derives it from a
+	// bot-owned parent session for everything a bot starts.
+	BotID domain.BotID
 	// CreatedBy names an unattended source the daemon cannot infer from the
 	// other fields (tracker intake sets automation). Empty derives it: an
 	// AutomationRunID is scheduled, a parent orchestrator is orchestrator, any
@@ -114,6 +127,9 @@ type SpawnConfig struct {
 	TaskPreparation domain.TaskPreparationToken
 	// Fork makes this spawn a copy of another session. Nil for ordinary spawns.
 	Fork *SpawnFork
+	// Transfer, when set, continues a session moved from another machine
+	// instead of starting a new conversation.
+	Transfer *SpawnTransfer
 	// FastMode and AutoCompactWindow are a Chat session's starting Fast mode
 	// and auto-compaction ("200k", "500k", "1m" or "off"), saved with its new
 	// conversation. They are chat settings, not launch options: a spawn that
@@ -183,6 +199,20 @@ type ForkTerminalLaunch struct {
 	Argv []string
 	// AgentSessionID is the fork's own native session, when known before launch.
 	AgentSessionID string
+}
+
+// SpawnTransfer is the moved state a spawn continues. Prompt is delivered as
+// the first new turn of the resumed conversation.
+type SpawnTransfer struct {
+	// NativeArchive is a nativetransfer archive of the agent's conversation.
+	NativeArchive string
+	// FallbackPrompt starts the agent on a new conversation when the moved
+	// one cannot be resumed here.
+	FallbackPrompt string
+	// SystemNote is added to the launch's system prompt: what the agent must
+	// know about the move, such as the WIP commit it made, without a turn
+	// being sent to the resumed conversation.
+	SystemNote string
 }
 
 // SpawnAttachment is a single file attached to a spawn request. Data holds the
