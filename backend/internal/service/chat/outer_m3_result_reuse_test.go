@@ -240,9 +240,9 @@ func TestOuterM3ReviewResultRotatesThroughNotify(t *testing.T) {
 		} else {
 			cancel := spec
 			cancel.Operation = "review.cancel"
-			copy := *spec.Review
-			copy.RunID = run.ID
-			cancel.Review = &copy
+			review := *spec.Review
+			review.RunID = run.ID
+			cancel.Review = &review
 			f.approve(f.propose(cancel))
 			submit(token, run, 409)
 			if _, err := f.st.AuthenticateOuterCaller(ctx, token); !errors.Is(err, domain.ErrOuterHeld) {

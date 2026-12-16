@@ -131,10 +131,10 @@ func TestFactoryFeedbackFinalBoundaryRejectsDrift(t *testing.T) {
 			case "expiry":
 				*now = now.Add(3 * time.Minute)
 			case "pause":
-				d = f.confirm(d, "pause_feedback")
+				_ = f.confirm(d, "pause_feedback")
 			case "unpause":
 				d = f.confirm(d, "pause_feedback")
-				d = f.confirm(d, "resume_feedback")
+				_ = f.confirm(d, "resume_feedback")
 			case "settings":
 				f.session.Metadata.Model = "different"
 				if err := f.db.UpdateSession(f.ctx, f.session); err != nil {

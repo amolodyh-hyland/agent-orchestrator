@@ -19,6 +19,11 @@ import { renderChat as render } from "../../test/render-chat";
 import { useUiStore } from "../../stores/ui-store";
 import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
+import type { DictationMessage } from "../../../shared/dictation";
+
+vi.mock("../topbar-tabs/TopbarToolbar", () => ({
+	TopbarToolbar: ({ actions, subTabs }: { actions?: import("react").ReactNode; subTabs?: import("react").ReactNode }) => <div data-testid="session-topbar-toolbar">{subTabs}{actions}</div>,
+}));
 
 const CLI_ADVICE = "Not logged in · Please run /login";
 
@@ -64,7 +69,8 @@ describe("ChatWorkspace refused login", () => {
 		const box = screen.getByLabelText("Message the agent");
 		expect(box).toHaveAttribute("aria-readonly", "true");
 		expect(box).not.toHaveAttribute("aria-disabled");
-		expect(box).toHaveAttribute("aria-placeholder", "Message the agent");
+		expect(box).toHaveAccessibleDescription("Ask anything, / for skills, @ for context");
+		expect(box).not.toHaveAttribute("aria-placeholder");
 		expect(box).not.toHaveClass("opacity-50");
 		expect(within(band()).getByRole("button", { name: "Log in" })).toBeInTheDocument();
 		// The status is the message's own: it leads one row under the bubble, with the
@@ -427,6 +433,8 @@ describe("ChatWorkspace refused login", () => {
 			};
 		});
 		const cancel = vi.spyOn(aoBridge.dictation, "cancel");
+		const start = vi.spyOn(aoBridge.dictation, "start").mockResolvedValue(true);
+		const available = vi.spyOn(aoBridge.dictation, "availability").mockResolvedValue({ available: true });
 		act(() => useUiStore.setState({ developerMode: true }));
 		try {
 			const signedOut = signedOutSnapshot({ didWork: false });
@@ -437,17 +445,69 @@ describe("ChatWorkspace refused login", () => {
 				account: undefined,
 			};
 			const { rerender } = render(<ChatWorkspace snapshot={answered} retryControl={{ retry: vi.fn() }} />);
-			await userEvent.click(screen.getByRole("button", { name: "Dictate" }));
+			await waitFor(() => expect(screen.getByRole("button", { name: "Dictate on this device" })).toBeEnabled());
+			await userEvent.click(screen.getByRole("button", { name: "Dictate on this device" }));
 			expect(emit).toBeDefined();
 
 			rerender(<ChatWorkspace snapshot={signedOut} retryControl={{ retry: vi.fn() }} />);
 			// Locked while the user spoke: it stops listening, so no later words reach the box.
 			expect(cancel).toHaveBeenCalled();
 			expect(emit).toBeUndefined();
-			expect(screen.getByRole("button", { name: "Dictate" })).toBeDisabled();
+			expect(screen.getByRole("button", { name: "Dictate on this device" })).toBeDisabled();
 		} finally {
 			onEvent.mockRestore();
 			cancel.mockRestore();
+			start.mockRestore();
+			available.mockRestore();
+			act(() => useUiStore.setState({ developerMode: false }));
+			if (platform) Object.defineProperty(window.navigator, "platform", platform);
+			else Reflect.deleteProperty(window.navigator, "platform");
+		}
+	});
+
+	it("stops dictation from the pill's stop button and keeps the words", async () => {
+		const platform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
+		Object.defineProperty(window.navigator, "platform", { configurable: true, get: () => "MacIntel" });
+		// The composer and its level meter each listen.
+		const listeners = new Set<(event: DictationMessage) => void>();
+		const emit = (event: DictationMessage) => {
+			for (const listener of [...listeners]) listener(event);
+		};
+		const onEvent = vi.spyOn(aoBridge.dictation, "onEvent").mockImplementation((listener) => {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		});
+		const start = vi.spyOn(aoBridge.dictation, "start").mockResolvedValue(true);
+		const stop = vi.spyOn(aoBridge.dictation, "stop").mockResolvedValue(undefined);
+		const available = vi.spyOn(aoBridge.dictation, "availability").mockResolvedValue({ available: true });
+		act(() => useUiStore.setState({ developerMode: true }));
+		try {
+			const signedOut = signedOutSnapshot({ didWork: false });
+			const answered: ConversationSnapshot = {
+				...signedOut,
+				turns: [{ ...signedOut.turns[0]!, state: "completed", failureCode: undefined, errorMessage: undefined }],
+				account: undefined,
+			};
+			render(<ChatWorkspace snapshot={answered} retryControl={{ retry: vi.fn() }} />);
+			await waitFor(() => expect(screen.getByRole("button", { name: "Dictate on this device" })).toBeEnabled());
+			await userEvent.click(screen.getByRole("button", { name: "Dictate on this device" }));
+			const run = start.mock.calls[0]?.[0] as number;
+			act(() => {
+				emit({ type: "listening", run });
+				emit({ type: "text", text: "hello there", run });
+			});
+
+			await userEvent.click(screen.getByRole("button", { name: "Stop dictation and insert text" }));
+			expect(stop).toHaveBeenCalledTimes(1);
+
+			act(() => emit({ type: "end", text: "hello there", run }));
+			expect(screen.getByRole("button", { name: "Dictate on this device" })).toBeEnabled();
+			expect(screen.getByLabelText("Message the agent")).toHaveTextContent("hello there");
+		} finally {
+			onEvent.mockRestore();
+			start.mockRestore();
+			available.mockRestore();
+			stop.mockRestore();
 			act(() => useUiStore.setState({ developerMode: false }));
 			if (platform) Object.defineProperty(window.navigator, "platform", platform);
 			else Reflect.deleteProperty(window.navigator, "platform");
@@ -542,7 +602,7 @@ describe("ChatWorkspace refused login", () => {
 		expect(retry).toHaveBeenCalledWith("turn-1");
 	});
 
-	it("keeps a cloud chat open, since nothing here watches its login", () => {
+	it("holds a cloud chat's composer while its agent's Cloud login is refused, and offers the login", async () => {
 		const session = {
 			id: chatFixture.sessionId, workspaceId: "project-1", workspaceName: "agent-orchestrator", title: "Cloud chat",
 			provider: "claude-code", kind: "worker", mode: "chat", status: "working", updatedAt: "2026-08-15T00:00:00Z",
@@ -552,7 +612,9 @@ describe("ChatWorkspace refused login", () => {
 		render(<ChatWorkspace snapshot={signedOutSnapshot({ didWork: false })} session={session} retryControl={{ retry: vi.fn() }} />);
 
 		expect(band()).toHaveTextContent("Claude Code is signed out · send your message again once you’re in");
-		expect(screen.getByLabelText("Message the agent")).not.toHaveAttribute("aria-readonly");
+		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("aria-readonly", "true");
+		await userEvent.click(within(band()).getByRole("button", { name: "Log in" }));
+		expect(useUiStore.getState().settingsModal).toMatchObject({ harnessView: "cloud", focusAgentId: "claude-code" });
 	});
 
 	it("waits for the login on the session's own host", async () => {

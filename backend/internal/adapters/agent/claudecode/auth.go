@@ -6,8 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
@@ -734,7 +735,7 @@ func providerModelsFor(probeCtx context.Context, resolved claudeProviderContext)
 		return nil, modelDiscoveryAuthError{kind: ports.ErrAgentModelDiscoveryCredentialRejected, message: "Claude Code reports signed out"}
 	}
 	if resolved.cliManaged && !resolved.found {
-		return nil, errors.New("Claude Code reports signed in and manages the credential; AO cannot directly list this account's models")
+		return nil, errors.New("the Claude Code CLI reports signed in and manages the credential; AO cannot directly list this account's models")
 	}
 	if !resolved.providerOK {
 		return nil, errors.New("configured provider is unsupported")
@@ -743,7 +744,7 @@ func providerModelsFor(probeCtx context.Context, resolved claudeProviderContext)
 	// and asking would only earn a 401 that reads like a sign-out.
 	if resolved.found && resolved.credential.ExpiredButRenewable(claudeNow()) {
 		if resolved.cliManaged {
-			return nil, errors.New("Claude Code reports signed in; account model listing awaits native token renewal")
+			return nil, errors.New("the Claude Code CLI reports signed in; account model listing awaits native token renewal")
 		}
 		return nil, modelDiscoveryAuthError{
 			kind:    ports.ErrAgentModelDiscoveryCredentialExpired,
@@ -765,16 +766,21 @@ func providerModelsFor(probeCtx context.Context, resolved claudeProviderContext)
 	}
 	if result.State != agentcreds.StateValid && len(result.Models) == 0 {
 		if resolved.cliManaged {
-			return nil, errors.New("Claude Code reports signed in; AO could not list this account's models using the legacy credential store")
+			return nil, errors.New("the Claude Code CLI reports signed in; AO could not list this account's models using the legacy credential store")
 		}
 		message := result.Detail
 		if result.State == agentcreds.StateInvalid {
 			return nil, modelDiscoveryAuthError{kind: ports.ErrAgentModelDiscoveryCredentialRejected, message: message}
 		}
+		// A gateway without a models endpoint still serves requests; the
+		// catalog can fall back to the model configured for it.
+		if result.HTTPStatus == http.StatusNotFound || result.HTTPStatus == http.StatusMethodNotAllowed {
+			return nil, modelDiscoveryAuthError{kind: ports.ErrAgentModelDiscoveryNoListing, message: message}
+		}
 		return nil, errors.New(message)
 	}
 	if len(result.Models) == 0 {
-		return nil, errors.New("provider reported no Claude models")
+		return nil, modelDiscoveryAuthError{kind: ports.ErrAgentModelDiscoveryNoListing, message: "provider reported no Claude models"}
 	}
 
 	models := make([]ports.AgentModelInfo, 0, len(result.Models))

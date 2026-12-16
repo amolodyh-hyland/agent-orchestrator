@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -14,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	librarysvc "github.com/aoagents/agent-orchestrator/backend/internal/service/library"
@@ -67,7 +67,7 @@ func (s *Service) Skills(ctx context.Context, id domain.SessionID) ([]ports.Chat
 	if err != nil {
 		return nil, err
 	}
-	if catalog.Status == "unsupported_provider" {
+	if catalog.Status == "unsupported_provider" && len(catalog.Skills) == 0 {
 		return nil, ErrSkillsUnsupported
 	}
 	if catalog.Status == "controller_not_ready" {
@@ -163,6 +163,8 @@ func (c *Controller) loadSkillCatalogLocked(ctx context.Context, reload bool, re
 	if !c.skillIsCurrent(ctx) {
 		return ports.ChatSkillCatalog{}, skillError("stale_controller")
 	}
+	// Skills other agents share with this session sit beside the provider's own.
+	native = withSharedSkills(native, sharedSkillIndex(ctx, c.skillSharing, c.dataDir, c.sessionID))
 	home, _ := os.UserHomeDir()
 	native = withSkillMetadata(native, skillRoots(c.workspacePath, home))
 	for i, row := range native {

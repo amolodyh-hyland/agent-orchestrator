@@ -1,9 +1,9 @@
 package codexappserver
 
 import (
-	"errors"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
@@ -45,7 +46,7 @@ func TestQueuedSelectionFrontendRegression(t *testing.T) {
 	controller := &controllers.ConversationsController{Svc: h.svc}
 	router.Route("/api/v1", controller.Register)
 	snapshot := httptest.NewRecorder()
-	router.ServeHTTP(snapshot, httptest.NewRequest("GET", "/api/v1/sessions/"+string(testSession)+"/conversation", nil))
+	router.ServeHTTP(snapshot, httptest.NewRequest(http.MethodGet, "/api/v1/sessions/"+string(testSession)+"/conversation", nil))
 	if snapshot.Code != 200 {
 		t.Fatalf("snapshot: %d %s", snapshot.Code, snapshot.Body)
 	}
@@ -55,7 +56,7 @@ func TestQueuedSelectionFrontendRegression(t *testing.T) {
 		t.Fatal(err)
 	}
 	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest("POST", "/api/v1/sessions/"+string(testSession)+"/conversation/turns/"+queued.ID+"/queue/edit", bytes.NewReader(payload)))
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+string(testSession)+"/conversation/turns/"+queued.ID+"/queue/edit", bytes.NewReader(payload)))
 	if response.Code != 204 {
 		t.Fatalf("edit: %d %s", response.Code, response.Body)
 	}

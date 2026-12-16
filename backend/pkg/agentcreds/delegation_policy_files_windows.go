@@ -4,12 +4,13 @@ package agentcreds
 
 import (
 	"context"
-	"errors"
 	"os"
 	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 func protectedPolicyOwner(path string, _ os.FileInfo) bool {

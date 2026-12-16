@@ -195,3 +195,15 @@ it("formats after blur without stealing focus from another control", async () =>
 	expect(button).toHaveFocus();
 	expect(ref.current!.getSnapshot().text).toBe("https://blur.example.test/path");
 });
+
+it("keeps pull request URLs as link chips in compact display while ordinary URLs become compact address chips", () => {
+	useUiStore.setState({ chatUrlDisplay: "compact", chatPathDisplay: "compact" });
+	const { ref, field } = setup();
+	const pr = "https://github.com/org/repo/pull/42";
+	const raw = `Review ${pr} and https://example.test/docs after`;
+	act(() => ref.current!.setText(raw));
+	expect(field.querySelector(`a[data-composer-token="link"][href="${pr}"]`)).not.toBeNull();
+	expect(field.querySelector('[data-composer-token="address-url"]')).toHaveTextContent("example.test");
+	expect(field.querySelector('[data-composer-token="address-url"] a')).toHaveAttribute("aria-label", "https://example.test/docs");
+	expect(ref.current!.getSnapshot().text).toBe(raw);
+});

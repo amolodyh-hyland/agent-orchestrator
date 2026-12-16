@@ -57,7 +57,7 @@ export function MulticaIssueLinkChip({ projectId, sessionId }: { projectId: stri
 							type="button"
 						>
 							{sessionLinks.length === 0 ? (
-								<Link2 aria-hidden="true" className="size-3" />
+								<Link2 aria-hidden="true" className="size-icon-xs" />
 							) : (
 							<>
 								<span>{sessionLinks[0].issueIdentifier}</span>
@@ -96,7 +96,7 @@ export function MulticaIssueLinkChip({ projectId, sessionId }: { projectId: stri
 										})}
 										type="button"
 									>
-										<Unlink aria-hidden="true" className="size-3.5" />
+										<Unlink aria-hidden="true" className="size-icon-sm" />
 									</button>
 								</div>
 								<MulticaLinkSyncControls link={link} />

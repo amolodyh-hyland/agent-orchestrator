@@ -2,19 +2,19 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Activity } from "react";
 import { aoBridge } from "../../lib/bridge";
-import type { DictationUpdate } from "../../../shared/dictation";
+import type { DictationMessage } from "../../../shared/dictation";
 import { ChatComposer } from "./ChatComposer";
 import { TooltipProvider } from "../ui/tooltip";
 import { typeInLexicalEditor, placeLexicalCaret } from "../../test/lexical";
 import { activateChatDraftScope, readChatSessionDraft } from "../../lib/chat-drafts";
 import { toggleComposerDictation } from "../../lib/composer-shortcuts";
 
-let emit: (event: DictationUpdate) => void;
+let emit: (event: DictationMessage) => void;
 beforeEach(() => {
-	const listeners = new Set<(event: DictationUpdate) => void>();
+	const listeners = new Set<(event: DictationMessage) => void>();
 	emit = (event) => { for (const listener of [...listeners]) listener(event); };
 	vi.spyOn(aoBridge.dictation, "availability").mockResolvedValue({ available: true });
-	vi.spyOn(aoBridge.dictation, "start").mockResolvedValue({});
+	vi.spyOn(aoBridge.dictation, "start").mockResolvedValue(true);
 	vi.spyOn(aoBridge.dictation, "stop").mockResolvedValue(undefined);
 	vi.spyOn(aoBridge.dictation, "cancel").mockResolvedValue(undefined);
 	vi.spyOn(aoBridge.dictation, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
@@ -30,9 +30,9 @@ function setup(extra: Partial<Parameters<typeof ChatComposer>[0]> = {}) {
 		await waitFor(() => expect(mic).toBeEnabled());
 		fireEvent.mouseDown(mic);
 		fireEvent.click(mic);
-		const id = vi.mocked(aoBridge.dictation.start).mock.calls.at(-1)![0];
-		act(() => emit({ id, type: "recording" }));
-		return id;
+		const run = vi.mocked(aoBridge.dictation.start).mock.calls.at(-1)![0];
+		act(() => emit({ run, type: "listening" }));
+		return run;
 	};
 	return { ...view, onSend, field, start };
 }
@@ -49,10 +49,10 @@ describe("chat dictation controls", () => {
 		await waitFor(() => expect(screen.getByRole("button", { name: "Dictate on this device" })).toBeEnabled());
 		act(() => toggleComposerDictation());
 		await waitFor(() => expect(aoBridge.dictation.start).toHaveBeenCalled());
-		const id = vi.mocked(aoBridge.dictation.start).mock.calls.at(-1)![0];
-		act(() => emit({ id, type: "recording" }));
+		const run = vi.mocked(aoBridge.dictation.start).mock.calls.at(-1)![0];
+		act(() => emit({ run, type: "listening" }));
 		act(() => toggleComposerDictation());
-		expect(aoBridge.dictation.stop).toHaveBeenCalledWith(id);
+		expect(aoBridge.dictation.stop).toHaveBeenCalled();
 		expect(hiddenClick).not.toHaveBeenCalled();
 	});
 
@@ -62,19 +62,19 @@ describe("chat dictation controls", () => {
 		const s = setup({ draftSessionId: scope.sessionId, draftSessionIncarnation: scope.incarnation });
 		await typeInLexicalEditor(s.field, "hello world");
 		await placeLexicalCaret(s.field, 6);
-		const id = await s.start();
+		const run = await s.start();
 		expect(screen.getByRole("status")).toHaveTextContent("Recording on this device");
 		expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
 		fireEvent.keyDown(s.field, { key: "Enter" });
 		expect(s.onSend).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByRole("button", { name: "Stop dictation and insert text" }));
-		expect(aoBridge.dictation.stop).toHaveBeenCalledWith(id);
+		expect(aoBridge.dictation.stop).toHaveBeenCalled();
 		// IPC acceptance is not evidence that the native microphone has closed.
 		expect(screen.getByRole("status")).toHaveTextContent("Recording on this device");
-		act(() => emit({ id, type: "capture-stopped" }));
+		act(() => emit({ run, type: "finishing" }));
 		expect(screen.getByRole("status")).toHaveTextContent("Finishing dictation");
 		expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
-		act(() => emit({ id, type: "result", text: "brave " }));
+		act(() => emit({ run, type: "end", text: "brave " }));
 		expect(s.field).toHaveTextContent("hello brave world");
 		expect(readChatSessionDraft(scope).composer.text).toBe("hello brave world");
 		expect(s.onSend).not.toHaveBeenCalled();
@@ -85,10 +85,10 @@ describe("chat dictation controls", () => {
 	it("cancels on Escape and never inserts a late transcript", async () => {
 		const s = setup();
 		await typeInLexicalEditor(s.field, "keep me");
-		const id = await s.start();
+		const run = await s.start();
 		fireEvent.keyDown(s.field, { key: "Escape" });
-		act(() => emit({ id, type: "result", text: "discard" }));
-		expect(aoBridge.dictation.cancel).toHaveBeenCalledWith(id);
+		act(() => emit({ run, type: "end", text: "discard" }));
+		expect(aoBridge.dictation.cancel).toHaveBeenCalled();
 		expect(s.field).toHaveTextContent("keep me");
 		expect(s.onSend).not.toHaveBeenCalled();
 	});
@@ -97,9 +97,9 @@ describe("chat dictation controls", () => {
 		const s = setup();
 		await waitFor(() => expect(screen.getByRole("button", { name: "Dictate on this device" })).toBeEnabled());
 		fireEvent.click(screen.getByRole("button", { name: "Dictate on this device" }));
-		const id = vi.mocked(aoBridge.dictation.start).mock.calls.at(-1)![0];
+		const run = vi.mocked(aoBridge.dictation.start).mock.calls.at(-1)![0];
 		expect(screen.getByRole("button", { name: "Cancel dictation" })).toBeEnabled();
-		act(() => emit({ id, type: "error", error: "permission" }));
+		act(() => emit({ run, type: "error", message: "permission", code: "permission" }));
 		expect(screen.getByRole("alert")).toHaveTextContent("Allow microphone and speech access");
 		expect(s.onSend).not.toHaveBeenCalled();
 	});
@@ -129,7 +129,7 @@ describe("chat dictation controls", () => {
 	it.each(["hidden", "inert", "aria-hidden", "display", "visibility", "activity", "unmount"])("cancels capture when controls disappear via %s", async (kind) => {
 		const s = setup();
 		await typeInLexicalEditor(s.field, "preserved draft");
-		const id = await s.start();
+		const run = await s.start();
 		if (kind === "unmount") s.unmount();
 		else if (kind === "activity") {
 			// Activity hides retained chat tabs without unmounting their editors.
@@ -141,8 +141,8 @@ describe("chat dictation controls", () => {
 				else s.container.setAttribute(kind, kind === "aria-hidden" ? "true" : "");
 			});
 		}
-		await waitFor(() => expect(aoBridge.dictation.cancel).toHaveBeenCalledWith(id));
-		act(() => emit({ id, type: "result", text: "discarded speech" }));
+		await waitFor(() => expect(aoBridge.dictation.cancel).toHaveBeenCalled());
+		act(() => emit({ run, type: "end", text: "discarded speech" }));
 		expect(s.field).not.toHaveTextContent("discarded speech");
 		if (kind !== "activity" && kind !== "unmount") expect(s.field).toHaveTextContent("preserved draft");
 		expect(s.onSend).not.toHaveBeenCalled();

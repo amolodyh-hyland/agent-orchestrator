@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import type { SessionInterfaceMode } from "../hooks/useSessionInterfaceTransition";
 import { runAppShortcut } from "../hooks/useAppShortcut";
 import { agentLabel } from "../lib/agent-options";
-import { cn } from "../lib/utils";
 import type { WorkspaceSession } from "../types/workspace";
 import { contextMenuKit, dropdownMenuKit, MenuCloseContext, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
 import { useSessionMenuEntries } from "./SessionContextMenuItems";
@@ -171,7 +170,7 @@ function sessionAgentMenuEntries(agentMenu: SessionTabAgentMenu, chatLabel: stri
 			kind: "item",
 			id: "switch-interface",
 			disabled: switchAction.disabled,
-			icon: <RoundedInterfaceIcon className="size-icon-lg" target={agentMenu.switchTarget} />,
+			icon: <RoundedInterfaceIcon className="size-icon-md" target={agentMenu.switchTarget} />,
 			label: agentMenu.switchTarget === "chat" ? chatLabel : terminalLabel,
 			onSelect: switchAction.run,
 			title: switchAction.reason,
@@ -245,7 +244,7 @@ export function TabDropdownMenu({ spec, label }: { spec: TabMenuSpec; label: str
 				{/* A native title: a Radix tooltip would reopen when the menu hands focus back. */}
 				<Pressable
 					aria-label={label}
-					className={cn(terminalTabActionClassName, "data-[state=open]:text-foreground")}
+					className={terminalTabActionClassName}
 					data-session-actions-trigger
 					title={label}
 					type="button"

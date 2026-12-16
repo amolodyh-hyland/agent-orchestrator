@@ -2,11 +2,12 @@ package report
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -18,6 +19,7 @@ import (
 type Store interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	CreateReport(context.Context, domain.ReportRecord) (domain.ReportRecord, error)
+	GetReport(context.Context, string) (domain.ReportRecord, bool, error)
 }
 
 // CreateInput is the validated caller payload before AO-derived ownership and deadlines.
@@ -115,6 +117,12 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	if session.Kind != domain.KindWorker {
 		return domain.ReportRecord{}, apierr.Invalid("REPORT_WORKER_REQUIRED", "Reports can only be created by worker sessions", nil)
 	}
+	// A bot's workers have no project orchestrator to report to, and bot
+	// report delivery is not built yet. Refuse rather than store a report no
+	// one would receive.
+	if session.ProjectID == "" && session.BotID != "" {
+		return domain.ReportRecord{}, apierr.Invalid("REPORT_BOT_WORKER_UNSUPPORTED", "Bot workers can't send reports yet", nil)
+	}
 
 	now := s.now().UTC()
 	var availableAt time.Time
@@ -128,8 +136,12 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	default:
 		availableAt = now.Add(domain.ReportBatchFallback)
 	}
+	target, err := s.reportTarget(ctx, session)
+	if err != nil {
+		return domain.ReportRecord{}, err
+	}
 	rec := domain.ReportRecord{
-		ID: s.newID(), SessionID: session.ID, ProjectID: session.ProjectID,
+		ID: s.newID(), SessionID: session.ID, ProjectID: session.ProjectID, TargetSessionID: target,
 		State: input.State, Note: input.Note, Message: input.Message, Outputs: input.Outputs,
 		CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: availableAt,
 		SettlementDeadline: settlementDeadline, RepeatCount: 1,
@@ -154,6 +166,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	return created, nil
 }
 
+// ResolveDelivery marks a report as delivered elsewhere, requiring a note.
 func (s *Service) ResolveDelivery(ctx context.Context, reportID, resolution, note string) error {
 	if s == nil || s.store == nil {
 		return errors.New("report: store is required")
@@ -168,4 +181,53 @@ func (s *Service) ResolveDelivery(ctx context.Context, reportID, resolution, not
 		return errors.New("report: delivery resolver is required")
 	}
 	return resolver.ResolveReportDelivery(ctx, reportID, note, s.now().UTC())
+}
+
+// SubagentReport is what AO reports for a subagent.
+type SubagentReport struct {
+	// ID is fixed per turn or question, so each is reported once.
+	ID    string
+	State domain.ReportState
+	Note  string
+	// Silent records the report without sending it.
+	Silent bool
+}
+
+// FileForSubagent reports for a subagent to the session that started it.
+func (s *Service) FileForSubagent(ctx context.Context, subagent domain.SessionRecord, report SubagentReport) error {
+	if _, found, err := s.store.GetReport(ctx, report.ID); err != nil || found {
+		return err
+	}
+	target, err := s.reportTarget(ctx, subagent)
+	if err != nil {
+		return err
+	}
+	now := s.now().UTC()
+	rec := domain.ReportRecord{
+		ID: report.ID, SessionID: subagent.ID, ProjectID: subagent.ProjectID, TargetSessionID: target,
+		State: report.State, Note: report.Note, CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: now, RepeatCount: 1,
+	}
+	if report.Silent {
+		rec.DeliveryState = domain.ReportAbandoned
+	}
+	if report.State == domain.ReportDone {
+		rec.SettlementDeadline = now.Add(domain.ReportSettlementWindow)
+		rec.AvailableAt = rec.SettlementDeadline
+	}
+	created, err := s.store.CreateReport(ctx, rec)
+	if err == nil && s.onCreated != nil {
+		s.onCreated(created)
+	}
+	return err
+}
+
+func (s *Service) reportTarget(ctx context.Context, worker domain.SessionRecord) (domain.SessionID, error) {
+	if worker.ParentSessionID == "" {
+		return "", nil
+	}
+	parent, found, err := s.store.GetSession(ctx, worker.ParentSessionID)
+	if err != nil || !found || (parent.Kind == domain.KindOrchestrator && worker.Kind != domain.KindSubagent) {
+		return "", err
+	}
+	return parent.ID, nil
 }

@@ -2,11 +2,11 @@ package chat
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -109,5 +109,5 @@ func (c *Controller) claimSteerQueue(ctx context.Context) ([]domain.QueuedTurn, 
 	if c.orchestrator {
 		return nil, domain.ErrNoQueuedTurn
 	}
-	return c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+	return c.claimSteerBatch(ctx)
 }

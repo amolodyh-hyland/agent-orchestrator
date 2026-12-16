@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useBrowserView } from "../hooks/useBrowserView";
 import { useHostConnection } from "../hooks/useHostConnection";
-import { sessionBrowserUnavailable } from "../lib/artifact-preview";
+import { sessionPreviewUnavailable } from "../lib/artifact-preview";
 import { sessionUiKey } from "../lib/hosts";
 import type { WorkspaceSession } from "../types/workspace";
 import { useNavigateToSession } from "../lib/navigate-to-session";
@@ -28,7 +28,7 @@ export function SessionPanePreview({ target, active, onClose }: { target: Sessio
 			<span className="min-w-0 flex-1 truncate text-xs" title={target.sessionId}>{session?.title || target.sessionId}</span>
 			{target.path && browserUrl ? <Button size="sm" variant="quiet" onClick={() => setBrowserUrl(undefined)}>{t("inspector.artifacts", { count: session?.artifactFiles?.length ?? 0 })}</Button> : null}
 			<Button size="sm" variant="quiet" onClick={() => navigate(target.projectId, target.sessionId, target.hostId)}>{t("sessionPane.goToSession")}</Button>
-			<Button size="icon-sm" variant="quiet" aria-label={t("sessionPane.closePreview")} onClick={onClose}><X className="size-4" /></Button>
+			<Button size="icon-sm" variant="quiet" aria-label={t("sessionPane.closePreview")} onClick={onClose}><X className="size-icon-md" /></Button>
 		</div>
 		<div className="min-h-0 flex-1">
 			{!session ? <p role="status" className="p-4 text-xs text-muted-foreground">{t(source.isLoading ? "session.statusChecking" : "session.notFound")}</p>
@@ -47,7 +47,7 @@ function OwnerBrowser({ session, hostId, active, url }: { session: WorkspaceSess
 		origin: hostId ? { hostId, sessionId: session.id, proxyBase: baseUrl ?? "" } : undefined,
 		active,
 		poppedOut,
-		terminated: Boolean(session.cloud) || sessionBrowserUnavailable(session, hostId),
+		previewUnavailable: Boolean(session.cloud) || sessionPreviewUnavailable(session, hostId),
 		sessionEnded: session.isTerminated,
 		previewUrl: session.previewUrl,
 		previewRevision: session.previewRevision,

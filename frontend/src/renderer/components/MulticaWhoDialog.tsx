@@ -11,6 +11,7 @@ import { useMulticaAwarenessStore } from "../stores/multica-awareness-store";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Switch } from "./ui/switch";
 import type { MulticaWhoFlag } from "../../shared/multica-executor";
+import { Button } from "./ui/button";
 
 const executorKeys: Record<WhoRow["derivation"]["display"], MessageKey> = {
 	ao: "multica.awareness.executor.ao",
@@ -123,9 +124,10 @@ export function MulticaWhoDialog({ open, onOpenChange }: { open: boolean; onOpen
 							{rows.map((row) => (
 								<tr key={row.key} className="border-t border-border align-top" data-executor={row.derivation.display}>
 									<td className="py-1.5 pr-2">
-										<button
+										<Button
 											type="button"
-											className="text-left text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+											variant="link"
+											className="text-left text-primary"
 											aria-label={t("multica.links.open", { issue: row.identifier })}
 											onClick={async () => {
 												const opened = await aoBridge.multicaAwareness.openIssue({ serverKey: row.serverKey, workspaceSlug: row.workspaceSlug, identifier: row.identifier }).catch(() => false);
@@ -133,7 +135,7 @@ export function MulticaWhoDialog({ open, onOpenChange }: { open: boolean; onOpen
 											}}
 										>
 											{row.identifier}
-										</button>
+										</Button>
 										<div className="max-w-56 truncate text-muted-foreground" title={row.title}>
 											{row.title}
 										</div>
@@ -145,17 +147,18 @@ export function MulticaWhoDialog({ open, onOpenChange }: { open: boolean; onOpen
 											<div key={name}>{name}</div>
 										))}
 										{row.sessions.map((session) => (
-											<button
+											<Button
 												key={session.id}
 												type="button"
-												className="block max-w-48 truncate text-left text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+											variant="link"
+												className="block max-w-48 truncate text-left text-primary"
 												onClick={() => {
 													onOpenChange(false);
 													void navigate(sessionNavigateTarget(session.projectId, session.id));
 												}}
 											>
 												{session.title || session.id}
-											</button>
+											</Button>
 										))}
 										{row.derivation.detail === "you" ? <div>{t("multica.awareness.who.you")}</div> : null}
 										{row.derivation.detail === "other" ? <div>{t("multica.awareness.who.other")}</div> : null}
@@ -185,16 +188,17 @@ export function MulticaWhoDialog({ open, onOpenChange }: { open: boolean; onOpen
 						<ul className="pt-1 text-xs">
 							{view.unlinkedSessions.map((session) => (
 								<li key={session.id}>
-									<button
+									<Button
 										type="button"
-										className="text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+											variant="link"
+										className="text-primary"
 										onClick={() => {
 											onOpenChange(false);
 											void navigate(sessionNavigateTarget(session.projectId, session.id));
 										}}
 									>
 										{session.title || session.id}
-									</button>
+									</Button>
 								</li>
 							))}
 						</ul>

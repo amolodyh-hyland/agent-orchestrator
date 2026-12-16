@@ -2,8 +2,9 @@ package domain
 
 import (
 	"context"
-	"errors"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ErrFactoryFeedbackHeld preserves feedback as evidence without a continuation.

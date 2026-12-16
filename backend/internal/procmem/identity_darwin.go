@@ -4,9 +4,10 @@ package procmem
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sys/unix"
 )
@@ -24,7 +25,7 @@ func Identities(ctx context.Context) (map[int]Identity, error) {
 	}
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
-		return nil, fmt.Errorf("procmem: sysctl kern.proc.all: %w", err)
+		return nil, errors.Errorf("procmem: sysctl kern.proc.all: %w", err)
 	}
 	out := make(map[int]Identity, len(procs))
 	for _, p := range procs {
@@ -34,8 +35,8 @@ func Identities(ctx context.Context) (map[int]Identity, error) {
 		start := p.Proc.P_starttime
 		out[int(p.Proc.P_pid)] = Identity{
 			PPID:      int(p.Eproc.Ppid),
-			Start:     strconv.FormatInt(int64(start.Sec), 10) + "." + strconv.FormatInt(int64(start.Usec), 10),
-			StartedAt: time.Unix(int64(start.Sec), int64(start.Usec)*int64(time.Microsecond)),
+			Start:     strconv.FormatInt(start.Sec, 10) + "." + strconv.FormatInt(int64(start.Usec), 10),
+			StartedAt: time.Unix(start.Sec, int64(start.Usec)*int64(time.Microsecond)),
 		}
 	}
 	return out, nil

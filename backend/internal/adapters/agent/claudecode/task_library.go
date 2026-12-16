@@ -2,16 +2,16 @@ package claudecode
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"path"
 	"sort"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"golang.org/x/text/cases"
 	"gopkg.in/yaml.v3"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type taskLibraryEvidence struct {
@@ -22,6 +22,7 @@ type taskLibraryEvidence struct {
 	maxGuidance        int64
 }
 
+// PrepareTaskLibrary projects a task library snapshot into the workspace. No provider version has passed the native evidence gate yet, so nothing is materialized.
 func (p *Plugin) PrepareTaskLibrary(ctx context.Context, cfg ports.TaskLibraryConfig) (ports.TaskLibraryProjection, error) {
 	// No provider/version has passed the native resolution and collision evidence gate.
 	return prepareTaskLibrary(ctx, cfg, nil)
@@ -35,13 +36,13 @@ func prepareTaskLibrary(ctx context.Context, cfg ports.TaskLibraryConfig, eviden
 		return result, err
 	}
 	if cfg.Snapshot.SchemaVersion != 1 {
-		return result, fmt.Errorf("library: unsupported_schema")
+		return result, errors.Errorf("library: unsupported_schema")
 	}
 	if err := cfg.Snapshot.VerifyDigest(); err != nil {
-		return result, fmt.Errorf("library: snapshot_digest_mismatch")
+		return result, errors.Errorf("library: snapshot_digest_mismatch")
 	}
 	if cfg.Snapshot.Channel != domain.SessionModeTUI || cfg.Snapshot.ProviderID != "claude-code" {
-		return result, fmt.Errorf("library: unsupported_provider")
+		return result, errors.Errorf("library: unsupported_provider")
 	}
 	names := map[string][]int{}
 	files := map[int][]taskLibraryFile{}
@@ -54,7 +55,7 @@ func prepareTaskLibrary(ctx context.Context, cfg ports.TaskLibraryConfig, eviden
 			continue
 		}
 		if err := (domain.LibraryStagedEntry{Entry: e, Content: selected.Content}).Verify(); err != nil {
-			return result, fmt.Errorf("library: digest_mismatch")
+			return result, errors.Errorf("library: digest_mismatch")
 		}
 		b.Status, b.ReasonCode = "unsupported_format", "unsupported_behavior"
 		if len(e.Requirements) == 0 && e.Status != "unsupported_format" && declarativeTaskContent(selected) {
@@ -74,7 +75,7 @@ func prepareTaskLibrary(ctx context.Context, cfg ports.TaskLibraryConfig, eviden
 							relative = strings.TrimPrefix(f.Path, dir+"/")
 						}
 						if f.Path != e.EntryPoint && (dir != "." && relative == f.Path) {
-							return result, fmt.Errorf("library: external_include")
+							return result, errors.Errorf("library: external_include")
 						}
 						files[len(result.Bindings)] = append(files[len(result.Bindings)], taskLibraryFile{path.Join(".claude/skills", name, relative), selected.Content[f.Path]})
 					}
@@ -128,7 +129,7 @@ func prepareTaskLibrary(ctx context.Context, cfg ports.TaskLibraryConfig, eviden
 		}
 	}
 	if evidence.maxBytes <= 0 || evidence.maxGuidance <= 0 || total > evidence.maxBytes || guidance > evidence.maxGuidance {
-		return result, fmt.Errorf("library: runtime_limit")
+		return result, errors.Errorf("library: runtime_limit")
 	}
 	sort.Slice(selectedFiles, func(i, j int) bool { return selectedFiles[i].path < selectedFiles[j].path })
 	cleanup, err := materializeTaskLibrary(ctx, cfg.WorkspacePath, selectedFiles)
@@ -152,7 +153,8 @@ func validTaskNativeName(name string) bool {
 		return false
 	}
 	for _, r := range name {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || r == ':') {
+		allowed := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || r == ':'
+		if !allowed {
 			return false
 		}
 	}
@@ -164,22 +166,23 @@ func taskSkillName(text string) (string, error) {
 		return "", errors.New("frontmatter_required")
 	}
 	for i := 1; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) == "---" {
-			var fields map[string]any
-			if err := yaml.Unmarshal([]byte(strings.Join(lines[1:i], "\n")), &fields); err != nil {
-				return "", err
-			}
-			name, ok := fields["name"].(string)
-			if !ok || !validTaskNativeName(name) || strings.Contains(name, ":") {
-				return "", errors.New("invalid_native_name")
-			}
-			for k := range fields {
-				if k != "name" && k != "description" {
-					return "", errors.New("unsupported_behavior")
-				}
-			}
-			return name, nil
+		if strings.TrimSpace(lines[i]) != "---" {
+			continue
 		}
+		var fields map[string]any
+		if err := yaml.Unmarshal([]byte(strings.Join(lines[1:i], "\n")), &fields); err != nil {
+			return "", err
+		}
+		name, ok := fields["name"].(string)
+		if !ok || !validTaskNativeName(name) || strings.Contains(name, ":") {
+			return "", errors.New("invalid_native_name")
+		}
+		for k := range fields {
+			if k != "name" && k != "description" {
+				return "", errors.New("unsupported_behavior")
+			}
+		}
+		return name, nil
 	}
 	return "", errors.New("invalid_frontmatter")
 }
@@ -230,6 +233,7 @@ func declarativeTaskContent(selected domain.LibrarySnapshotEntry) bool {
 	return false
 }
 
+// TaskLibraryCapabilities reports that task-library projection is unsupported for Claude Code until version evidence exists.
 func (p *Plugin) TaskLibraryCapabilities() ports.TaskLibraryCapabilities {
 	return ports.TaskLibraryCapabilities{ProviderID: "claude-code", AdapterID: "claude-code-task-library", AdapterVersion: "1", Surface: "task", Status: "unsupported_provider", ReasonCode: "version_evidence_required"}
 }

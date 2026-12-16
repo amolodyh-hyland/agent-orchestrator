@@ -27,7 +27,7 @@ export function SessionProjectContext({ sessionId, hostId, startupPending = fals
 	}, [startupPending, open, query.data, query.refetch]);
 	const manifest = query.data;
 	return <details className="mt-3 text-sm" onToggle={(event) => setOpen(event.currentTarget.open)}>
-		<summary className="cursor-pointer py-2 font-medium">{t("projectContext.sessionTitle")}</summary>
+		<summary className=" py-2 font-medium">{t("projectContext.sessionTitle")}</summary>
 		{open && <div className="flex flex-col gap-2">
 			{query.isLoading && <p>{t("settings.project.loading")}</p>}
 			{query.error && <p role="alert" className="text-error">{query.error.message}</p>}
