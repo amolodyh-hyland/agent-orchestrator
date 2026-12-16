@@ -4976,7 +4976,7 @@ describe("Cloud side chats", () => {
 		const file = cloudAttachmentReference({ id: "9b1c2f0e-0000-4000-8000-000000000001", fileName: "log.txt" });
 		const display = `/btw why?\n\nAttached files (read these files in the workspace):\n- ${file}`;
 		const reference = captureFileReference({ path: "src/main.go", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "package main" }] }, session.id);
-		await act(async () => { await cloudMocks.chatProps.mock.lastCall?.[0].onSend(display + formatCapturedFileReferences("", [reference]), undefined, "btw-2", undefined, [reference], display); });
+		await act(async () => { await cloudMocks.chatProps.mock.lastCall?.[0].onSend(display + formatCapturedFileReferences("", [reference]), undefined, "btw-2", undefined, [reference], undefined, display); });
 		const body = cloudMocks.sendSideChatMessage.mock.lastCall?.[3];
 		expect(body.attachmentIds).toEqual(["9b1c2f0e-0000-4000-8000-000000000001"]);
 		expect(body.displayText).toBe("why?");
