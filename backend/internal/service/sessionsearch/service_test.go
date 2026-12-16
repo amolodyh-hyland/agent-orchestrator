@@ -1006,6 +1006,56 @@ func renameForSearch(t *testing.T, f fixture, session domain.SessionRecord, name
 	}
 }
 
+func TestSearchFindsTitleAndVisibleMessageBodies(t *testing.T) {
+	f := newFixture(t, sessionsearch.TranscriptRoots{})
+	named := seedChatSession(t, f.store, "proj", "sess-title", "conv-title")
+	renameForSearch(t, f, named, "Marigold rollout")
+	appendUserMessage(t, f.store, named, "conv-title", "title-user", "title-turn", "Plan the release.")
+	spoken := seedChatSession(t, f.store, "proj", "sess-body", "conv-body")
+	renameForSearch(t, f, spoken, "Investigate sign in")
+	appendUserMessage(t, f.store, spoken, "conv-body", "body-user", "body-turn", "The kestrel redirect loops.")
+	settleAssistantMessage(t, f.store, "conv-body", "body-reply", "body-turn", "Use a tamarind callback nonce.")
+	messages, err := f.store.ConversationMessages(context.Background(), "conv-body")
+	if err != nil {
+		t.Fatalf("ConversationMessages: %v", err)
+	}
+	var replyID string
+	for _, message := range messages {
+		if message.Role == domain.MessageRoleAssistant {
+			replyID = message.ID
+		}
+	}
+	if replyID == "" {
+		t.Fatal("assistant fixture message was not persisted")
+	}
+	if _, err := f.svc.IndexAll(context.Background()); err != nil {
+		t.Fatalf("IndexAll: %v", err)
+	}
+
+	for _, tc := range []struct {
+		query, sessionID, sessionName, messageID, snippet string
+		kind                                              domain.SessionSearchKind
+	}{
+		{"marigold", string(named.ID), "Marigold rollout", "", "Marigold", domain.SessionSearchKindTitle},
+		{"kestrel", string(spoken.ID), "Investigate sign in", "body-user", "kestrel", domain.SessionSearchKindUser},
+		{"tamarind", string(spoken.ID), "Investigate sign in", replyID, "tamarind", domain.SessionSearchKindAssistant},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			got := search(t, f.svc, tc.query)
+			if len(got.Results) != 1 {
+				t.Fatalf("results = %s, want one match", describe(got.Results))
+			}
+			hit := got.Results[0]
+			if hit.SessionID != tc.sessionID || hit.ProjectID != "proj" || hit.SessionName != tc.sessionName || hit.MessageID != tc.messageID || hit.Kind != tc.kind {
+				t.Fatalf("result = %+v, want session %s, message %q, kind %s", hit, tc.sessionID, tc.messageID, tc.kind)
+			}
+			if !strings.Contains(hit.Snippet, tc.snippet) || len(hit.Highlights) == 0 {
+				t.Fatalf("snippet = %q highlights %v, want highlighted %q", hit.Snippet, hit.Highlights, tc.snippet)
+			}
+		})
+	}
+}
+
 // One row per session, ranked by one blended score in which the name weighs
 // most, but shown at its best-matching MESSAGE: the snippet is what was said,
 // Enter opens there, and the count is how many messages matched (a message and

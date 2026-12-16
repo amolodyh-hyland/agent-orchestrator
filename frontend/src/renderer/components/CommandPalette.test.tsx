@@ -1767,30 +1767,32 @@ describe("CommandPalette session-text search", () => {
 		expect(peekSessionSearchReveal("w-fix")).toBeUndefined();
 	});
 
-	it("opens the session at the matched message", async () => {
-		mockSearch([hit]);
+	const { messageId: _messageId, ...titleHit } = hit;
+	it.each([
+		{ ...titleHit, kind: "title", snippet: "flaky deployment notes", highlights: [{ start: 0, end: 5 }] },
+		{ ...hit, kind: "user", messageId: "synthetic-user", snippet: "the flaky login test", highlights: [{ start: 4, end: 9 }] },
+		{ ...hit, kind: "assistant", messageId: "synthetic-reply", snippet: "fixed the flaky redirect", highlights: [{ start: 10, end: 15 }] },
+	])("opens a $kind match with its project and matching message", async (result) => {
+		mockSearch([result]);
 		renderPalette();
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
 		const input = await screen.findByPlaceholderText(/search sessions/i);
 		fireEvent.change(input, { target: { value: "flaky" } });
 
+		await matchedWordIn(result.snippet, "flaky");
 		const row = await screen.findByText("fix flake", {}, { timeout: 2_000 });
+		expect(row.closest("[cmdk-item]")).toHaveTextContent("app · codex");
 		fireEvent.click(row);
 
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "w-fix" },
 		});
-		// Opening is not enough: the palette must hand the matched message to the
-		// session, or the Chat timeline has nothing to scroll to and the row would
-		// behave like a plain session jump.
-		// The matched word: the opened message marks it, and the session opens
-		// find in chat on it.
-		expect(peekSessionSearchReveal("w-fix")).toEqual({
-			messageId: "msg-1",
-			text: "flaky",
-			find: true,
-		});
+		if ("messageId" in result) {
+			expect(peekSessionSearchReveal("w-fix")).toEqual({ messageId: result.messageId, text: "flaky", find: true });
+		} else {
+			expect(peekSessionSearchReveal("w-fix")).toBeUndefined();
+		}
 		await waitFor(() => expect(useUiStore.getState().isCommandPaletteOpen).toBe(false));
 	});
 

@@ -20,3 +20,11 @@ These guides follow the current desktop workflow. The desktop app is the main pl
 </Cards>
 
 Orchestrator sessions use **Chat** or the agent's **Terminal UI**. Compatible Claude Code and Codex sessions can switch between them without changing the session or worktree. The mobile app connects to the same sessions through **Connect Mobile**.
+
+## Find a session
+
+Choose **Search** near the top of the left sidebar, or press **Cmd+K** on macOS or **Ctrl+K** on Windows/Linux. Type a word or the start of a word from a session's title or conversation, using at least two characters. For example, `ke` finds `kestrel`; `strel` does not. With no query, Search shows recent sessions.
+
+Past-session results show the session title, project and a matching snippet. Choose a result, or use the arrow keys and **Enter**, to open its session. Message matches jump to the matching message when that transcript supports it; title-only matches open the session.
+
+Search also includes connected AO machines and labels their results with the machine name. It reports machines that could not be searched and distinguishes an unavailable or still-building index from no matches. If **Search** is missing, update the [desktop app](/installation); older stable builds hid it even when their session index was available.
