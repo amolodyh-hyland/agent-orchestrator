@@ -4,6 +4,25 @@ Settings → General → Extra agent asset sources supplies live, machine-local
 directories to supported harnesses at launch. Project Settings → General can
 override the list for workers and orchestrators, including restore and switching.
 
+For a project, open **Settings → select the project → Agents → Rules and skills**
+(also available under General). Enter a native asset source and choose **Add source**,
+or use **Choose folder** in the local desktop app. Remote projects accept paths on
+their host; the local folder chooser is not offered for them. The same controls
+work for non-repository Projects. Use absolute paths when a project has no source
+folder. Cloud projects do not expose this machine-local setting.
+
+Edit a source row and leave the field (or press Enter) to save the edit. Project
+settings use their existing autosave and Save action; refused saves show an
+unsaved error beside the sources. **Remove** deletes an attachment from this
+project's list without deleting files. Removing the final source saves an empty
+override, disabling extras; **Use global defaults** restores inheritance. Adding
+a source while inheriting creates a project replacement list.
+
+Saving records the requested paths; it does not certify that the provider loaded
+them. Supported providers consume them on their next launch, including a resume
+that starts a provider. An already-running provider retains its configuration.
+Ordinary project instructions and Library bindings retain their separate roles.
+
 Use a directory containing `.claude/` and/or `.agents/`, or those folders
 directly. Absolute paths are recommended. Relative paths resolve against the
 registered project's source directory. Missing, unreadable, or non-directory
