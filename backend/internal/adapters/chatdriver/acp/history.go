@@ -301,47 +301,64 @@ func metaKeys(update acpsdk.SessionUpdate) []string {
 	}
 }
 
-// retainReplayMetadataLocked tracks the setup update at index and, while the
-// count or byte bound is exceeded, evicts: the oldest retained update every
-// field of which has a newer update, or, when every retained update is the
-// newest of some field, the newcomer itself. The sole snapshot of another field
-// is never evicted to make room, and the bound always holds.
+// retainReplayMetadataLocked admits the setup update at index, or rejects it,
+// deciding BEFORE it changes any retention state. The newcomer supersedes the
+// retained updates whose every field it (or a newer update) now replaces; those
+// are the only ones that may be evicted, oldest first, to bring the count and
+// byte bounds back. If even evicting all of them cannot make the newcomer fit,
+// it is rejected and nothing else changes, so the value it would have replaced
+// and every index stay valid and no other field's only snapshot is evicted.
 func (c *conversation) retainReplayMetadataLocked(index int) {
 	if c.replayMetaLatest == nil {
 		c.replayMetaLatest = map[string]int{}
 	}
-	newcomer := &c.replayUpdates[index]
-	previous := make(map[string]int, len(newcomer.keys))
+	newcomer := c.replayUpdates[index]
+	replaced := make(map[string]bool, len(newcomer.keys))
 	for _, key := range newcomer.keys {
-		if old, ok := c.replayMetaLatest[key]; ok {
-			previous[key] = old
+		replaced[key] = true
+	}
+	// Retained updates that stay needed unless evicted, and the ones that the
+	// newcomer (or an earlier update) supersedes, in queue order.
+	var freeable []int
+	freed := int64(0)
+	for position, candidate := range c.replayMetaQueue {
+		needed := false
+		for _, key := range c.replayUpdates[candidate].keys {
+			if latest, ok := c.replayMetaLatest[key]; ok && latest == candidate && !replaced[key] {
+				needed = true
+				break
+			}
 		}
+		if !needed {
+			freeable = append(freeable, position)
+			freed += c.replayUpdates[candidate].size
+		}
+	}
+	// Evict the oldest freeable updates only as far as needed to fit.
+	count := len(c.replayMetaQueue) + 1
+	bytes := c.replayMetaBytes + newcomer.size
+	evict := 0
+	for evict < len(freeable) && (count > maxReplayMetadata || bytes > maxReplayMetadataBytes) {
+		bytes -= c.replayUpdates[c.replayMetaQueue[freeable[evict]]].size
+		count--
+		evict++
+	}
+	if count > maxReplayMetadata || bytes > maxReplayMetadataBytes {
+		c.replayUpdates[index] = replayUpdate{dropped: true}
+		c.replayDropped++
+		c.compactReplayUpdatesLocked()
+		return
+	}
+	// Commit. Evict from the highest queue position down so the positions of
+	// the remaining victims stay valid, then admit the newcomer.
+	for i := evict - 1; i >= 0; i-- {
+		c.evictReplayMetadataLocked(freeable[i])
+	}
+	for _, key := range newcomer.keys {
 		c.replayMetaLatest[key] = index
 	}
 	c.replayMetaQueue = append(c.replayMetaQueue, index)
 	c.replayMetaBytes += newcomer.size
-	for len(c.replayMetaQueue) > maxReplayMetadata || c.replayMetaBytes > maxReplayMetadataBytes {
-		victim := -1
-		for position, candidate := range c.replayMetaQueue {
-			if candidate != index && c.supersededLocked(candidate) {
-				victim = position
-				break
-			}
-		}
-		if victim < 0 {
-			// Nothing superseded to give up: reject the newcomer, restoring the
-			// previous newest snapshot of each of its fields.
-			keys := newcomer.keys
-			c.evictReplayMetadataLocked(len(c.replayMetaQueue) - 1)
-			for _, key := range keys {
-				if old, ok := previous[key]; ok {
-					c.replayMetaLatest[key] = old
-				}
-			}
-			break
-		}
-		c.evictReplayMetadataLocked(victim)
-	}
 	c.compactReplayUpdatesLocked()
 }
 
@@ -385,17 +402,6 @@ func (c *conversation) compactReplayUpdatesLocked() {
 		c.replayMetaLatest[key] = remap[index]
 	}
 	c.replayUpdates, c.replayDropped = compact, 0
-}
-
-// supersededLocked reports a retained update every field of which has a newer
-// retained update.
-func (c *conversation) supersededLocked(index int) bool {
-	for _, key := range c.replayUpdates[index].keys {
-		if latest, ok := c.replayMetaLatest[key]; ok && latest == index {
-			return false
-		}
-	}
-	return true
 }
 
 // keepReplayMetadataLocked drops transcript content on overflow and keeps the

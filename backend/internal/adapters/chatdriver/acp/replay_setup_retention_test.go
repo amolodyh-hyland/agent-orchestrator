@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"math/rand"
 	"strings"
 	"sync"
 	"testing"
@@ -228,5 +229,130 @@ func TestReplaySetupRetentionAcrossOverflowAndCompaction(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "unexpected session") {
 		t.Fatalf("drain handed an evicted slot to the update handler:\n%s", logs.String())
+	}
+}
+
+func retainedInfoN(c *conversation) (n int, ok bool) {
+	c.replayMu.Lock()
+	defer c.replayMu.Unlock()
+	for _, update := range c.replayUpdates {
+		if update.dropped || update.params.Update.SessionInfoUpdate == nil {
+			continue
+		}
+		if value, found := update.params.Update.SessionInfoUpdate.Meta["n"].(int); found {
+			n, ok = value, true
+		}
+	}
+	return n, ok
+}
+
+// A replacement that fits the bound by itself but not beside another field's
+// only snapshot is rejected WITHOUT losing the value it would have replaced, and
+// leaves every index valid: later churn that forces compaction neither loses the
+// old value nor panics on a stale index.
+func TestReplayRejectedReplacementKeepsPreviousValueAndValidIndexes(t *testing.T) {
+	c := replayConversation()
+	c.beginHistoryReplayBudgeted("s", true)
+	c.captureReplayUpdate(setupCatalog())
+	c.captureReplayUpdate(setupUsage(1, 2500<<10)) // another field's only snapshot
+	c.captureReplayUpdate(setupInfo(2, 1000<<10))  // fits beside it
+	c.captureReplayUpdate(setupInfo(3, 2500<<10))  // alone it fits; beside usage it does not
+	if n, ok := retainedInfoN(c); !ok || n != 2 {
+		t.Fatalf("session info retained = %d (present %v); the rejected replacement must keep the previous value (2)", n, ok)
+	}
+	// Churn that forces compaction (the old value and catalog must survive it).
+	for i := 0; i < 600; i++ {
+		c.captureReplayUpdate(setupUsage(10+i, 0))
+	}
+	for i := 0; i < 600; i++ {
+		c.captureReplayUpdate(setupUsage(700+i, 0))
+	}
+	kinds, usageNs := retainedSetup(c)
+	if !hasKind(kinds, "commands") || len(usageNs) == 0 || usageNs[len(usageNs)-1] != 1299 {
+		t.Fatalf("retained = %v usage %v after churn", kinds, usageNs)
+	}
+	if n, ok := retainedInfoN(c); !ok || n != 2 {
+		t.Fatalf("session info retained = %d (present %v) after compaction; want the previous value (2)", n, ok)
+	}
+	if err := c.drainAndFinishReplay(context.Background()); err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+}
+
+func checkRetentionInvariants(t *testing.T, c *conversation, step int) {
+	t.Helper()
+	c.replayMu.Lock()
+	defer c.replayMu.Unlock()
+	var bytes int64
+	seen := map[int]bool{}
+	for _, index := range c.replayMetaQueue {
+		if index < 0 || index >= len(c.replayUpdates) || c.replayUpdates[index].dropped || !c.replayUpdates[index].meta {
+			t.Fatalf("step %d: queue holds invalid index %d (buffer %d)", step, index, len(c.replayUpdates))
+		}
+		if seen[index] {
+			t.Fatalf("step %d: queue holds index %d twice", step, index)
+		}
+		seen[index] = true
+		bytes += c.replayUpdates[index].size
+	}
+	if bytes != c.replayMetaBytes {
+		t.Fatalf("step %d: byte accounting %d != queue total %d", step, c.replayMetaBytes, bytes)
+	}
+	if bytes > maxReplayMetadataBytes || len(c.replayMetaQueue) > maxReplayMetadata {
+		t.Fatalf("step %d: bounds broken: %d bytes, %d updates", step, bytes, len(c.replayMetaQueue))
+	}
+	for key, index := range c.replayMetaLatest {
+		if !seen[index] {
+			t.Fatalf("step %d: latest[%q] = %d is not a retained update", step, key, index)
+		}
+	}
+	live := 0
+	for _, update := range c.replayUpdates {
+		if update.meta && !update.dropped {
+			live++
+		}
+	}
+	if live != len(c.replayMetaQueue) {
+		t.Fatalf("step %d: %d live setup slots but %d queued", step, live, len(c.replayMetaQueue))
+	}
+	tombstones := 0
+	for _, update := range c.replayUpdates {
+		if update.dropped {
+			tombstones++
+		}
+	}
+	if tombstones != c.replayDropped || (tombstones >= 64 && tombstones*2 >= len(c.replayUpdates)) {
+		t.Fatalf("step %d: %d evicted slots (counted %d) in a buffer of %d; want them compacted", step, tombstones, c.replayDropped, len(c.replayUpdates))
+	}
+}
+
+// A seeded random sequence of setup updates of mixed fields and sizes, with
+// small bounds so evictions, rejections and compactions all happen, never breaks
+// the retention invariants and never panics.
+func TestReplaySetupRetentionInvariantsUnderRandomUpdates(t *testing.T) {
+	previousCount, previousBytes := maxReplayMetadata, maxReplayMetadataBytes
+	maxReplayMetadata, maxReplayMetadataBytes = 12, 96<<10
+	t.Cleanup(func() { maxReplayMetadata, maxReplayMetadataBytes = previousCount, previousBytes })
+	for seed := int64(1); seed <= 20; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		c := replayConversation()
+		c.beginHistoryReplayBudgeted("s", true)
+		for step := 0; step < 1500; step++ {
+			pad := []int{0, 100, 4 << 10, 30 << 10, 70 << 10, 200 << 10}[rng.Intn(6)]
+			switch rng.Intn(4) {
+			case 0:
+				c.captureReplayUpdate(setupCatalog())
+			case 1:
+				c.captureReplayUpdate(setupUsage(step, pad))
+			case 2:
+				c.captureReplayUpdate(setupInfo(step, pad+1))
+			default:
+				c.captureReplayUpdate(replayAgentChunk("s", "a", "x")) // transcript content interleaved
+			}
+			checkRetentionInvariants(t, c, step)
+		}
+		if err := c.drainAndFinishReplay(context.Background()); err != nil {
+			t.Fatalf("seed %d: drain: %v", seed, err)
+		}
 	}
 }
