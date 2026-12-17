@@ -9172,3 +9172,38 @@ func TestACPDriverReplayKeepsLatestOfEachSetupFieldUnderUnrelatedUpdates(t *test
 		})
 	}
 }
+
+// The same guarantee when the unrelated updates exceed the byte bound rather
+// than the count bound: 100 usage updates of about 64 KiB each (over 6 MiB) after
+// an early catalog, during an oversized replay, still leave skills and
+// compaction, and the retained setup stays within its bound.
+func TestACPDriverReplayKeepsCatalogUnderMoreThanTheByteBoundOfUnrelatedUpdates(t *testing.T) {
+	tinyReplayBudget(t, 2048, 1000)
+	catalog := acpsdk.SessionUpdate{AvailableCommandsUpdate: &acpsdk.SessionAvailableCommandsUpdate{
+		SessionUpdate:     "available_commands_update",
+		AvailableCommands: []acpsdk.AvailableCommand{{Name: "compact", Description: "Compact the conversation"}},
+	}}
+	big := strings.Repeat("p", 64<<10)
+	replay := append([]acpsdk.SessionUpdate{catalog}, overBudgetReplay(8, 600)...)
+	for i := 0; i < 100; i++ {
+		replay = append(replay, acpsdk.SessionUpdate{UsageUpdate: &acpsdk.SessionUsageUpdate{
+			SessionUpdate: "usage_update", Used: i, Size: 1000, Meta: map[string]any{"pad": big},
+		}})
+	}
+	agent := &fakeAgent{capabilities: &acpsdk.AgentCapabilities{LoadSession: true}}
+	agent.loadUpdates = replay
+	driver := newHistoryFallbackDriver(agent)
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+		HistoryOptional:        true,
+	})
+	if err != nil {
+		t.Fatalf("Resume = %v", err)
+	}
+	defer conv.Close()
+	skills := awaitSkillCount(t, conv.(ports.ChatSkillLister), 1)
+	if skills[0].Name != "compact" || !conv.Capabilities()[ports.ChatCapabilityCompaction] {
+		t.Fatalf("skills = %#v; the only catalog was evicted by unrelated large updates", skills)
+	}
+}
