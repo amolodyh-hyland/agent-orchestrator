@@ -738,7 +738,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		return err
 	}
 	failRuns := func(reason domain.ReviewFailureReason, err error) error {
-		return failRunsWithContext(ctx, reason, err)
+		settleCtx, cancel := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return failRunsWithContext(settleCtx, reason, err)
 	}
 
 	reviewerRules, err := e.reviewerRules(ctx, worker.ProjectID)
@@ -1398,6 +1400,13 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, Harness: review.Harness, WorkspacePath: worker.Metadata.WorkspacePath, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
 	if err != nil {
 		return RestoreReviewerResult{}, errors.Errorf("restore reviewer: %w", err)
+	}
+	if launch.ConversationReplaced {
+		reason := errors.New("reviewer conversation was lost during restore; retry the review")
+		if err := e.failRuns(ctx, previousRuns, domain.ReviewFailureProcessExited, reason); err != nil {
+			_ = e.launcher.Destroy(ctx, launch.HandleID)
+			return RestoreReviewerResult{}, err
+		}
 	}
 	agentSessionID := review.AgentSessionID
 	if launch.AgentSessionID != "" {
@@ -2346,8 +2355,6 @@ func (e *Engine) upsertReview(ctx stdctx.Context, worker domain.SessionRecord, h
 
 // releaseUnlaunchedReviewer ends the active mark a trigger writes before launching, for a row with no handle.
 func (e *Engine) releaseUnlaunchedReviewer(ctx stdctx.Context, worker domain.SessionRecord, harness domain.ReviewerHarness) error {
-	ctx, cancel := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
 	row, ok, err := e.store.GetReviewBySessionAndHarness(ctx, worker.ID, harness)
 	if err != nil || !ok || row.IsArchived || row.ReviewerHandleID != "" || row.ReviewerActivityState != domain.ActivityActive {
 		return err

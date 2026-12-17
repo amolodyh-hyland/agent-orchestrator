@@ -499,6 +499,7 @@ type fakeLauncher struct {
 	preflightErr     error
 	preflighted      bool
 	restoreFallback  bool
+	restoreReplaced  bool
 	spawnStarted     chan struct{}
 	unblockSpawn     <-chan struct{}
 	destroyCalled    chan string
@@ -557,7 +558,7 @@ func (f *fakeLauncher) RestoreTerminal(_ context.Context, spec LaunchSpec) (Laun
 	if f.launchID == "" {
 		f.launchID = spec.LaunchID
 	}
-	return LaunchResult{HandleID: f.handle, LaunchID: f.launchID, AgentSessionID: f.agentSessionID, NativeResumed: !f.restoreFallback}, nil
+	return LaunchResult{HandleID: f.handle, LaunchID: f.launchID, AgentSessionID: f.agentSessionID, NativeResumed: !f.restoreFallback, ConversationReplaced: f.restoreReplaced}, nil
 }
 func (f *fakeLauncher) Notify(_ context.Context, handleID string, spec LaunchSpec) error {
 	f.notified = true
@@ -2865,6 +2866,13 @@ func (s cancelledContextStore) UpsertReview(ctx context.Context, review domain.R
 	return s.fakeStore.UpsertReview(ctx, review)
 }
 
+func (s cancelledContextStore) TransitionReviewRun(ctx context.Context, id string, from []domain.ReviewRunStatus, to domain.ReviewRunStatus, patch domain.ReviewRunPatch) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return s.fakeStore.TransitionReviewRun(ctx, id, from, to, patch)
+}
+
 type cancelOnPreflight struct {
 	*fakeLauncher
 	cancel context.CancelFunc
@@ -2886,6 +2894,38 @@ func TestTriggerCancelledDuringPreflightStillSettlesTheReviewerRow(t *testing.T)
 	}
 	if store.review == nil || store.review.ReviewerHandleID != "" || store.review.ReviewerActivityState != domain.ActivityExited {
 		t.Fatalf("review row = %+v, want no handle and an exited reviewer even though the request was cancelled", store.review)
+	}
+	if len(store.runs) != 1 || store.runs[0].Status != domain.ReviewRunFailed {
+		t.Fatalf("runs = %+v, want the pass failed even though the request was cancelled", store.runs)
+	}
+}
+
+func TestRecoverChatReviewersSettlesRunsWhoseConversationWasReplaced(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		name := "resumed"
+		if replaced {
+			name = "replaced"
+		}
+		t.Run(name, func(t *testing.T) {
+			review := domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerCodex, InterfaceMode: domain.ReviewerInterfaceChat,
+				ProviderConversationID: "thread-dead", ReviewerHandleID: "review-chat:rev-1", ReviewerActivityState: domain.ActivityActive}
+			store := &fakeStore{review: &review, recoverableReviews: []domain.Review{review}, runs: []domain.ReviewRun{{ID: "running", ReviewID: review.ID,
+				SessionID: review.SessionID, Harness: review.Harness, Status: domain.ReviewRunRunning,
+				PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha1"}}}
+			launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, handle: review.ReviewerHandleID, restoreReplaced: replaced}
+			eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+
+			if err := eng.RecoverChatReviewers(context.Background()); err != nil {
+				t.Fatalf("RecoverChatReviewers: %v", err)
+			}
+			want := domain.ReviewRunRunning
+			if replaced {
+				want = domain.ReviewRunFailed
+			}
+			if !launcher.restored || store.runs[0].Status != want {
+				t.Fatalf("restored=%v run=%+v, want the pass %s", launcher.restored, store.runs[0], want)
+			}
+		})
 	}
 }
 

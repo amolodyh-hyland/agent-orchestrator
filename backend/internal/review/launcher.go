@@ -123,6 +123,8 @@ type LaunchResult struct {
 	// NativeResumed reports whether the launch resumed the provider-native
 	// conversation instead of falling back to a fresh reviewer process.
 	NativeResumed bool
+	// ConversationReplaced reports that a stored provider conversation was gone, so a fresh one took its place.
+	ConversationReplaced bool
 }
 
 // ReviewerChatStart is the transport-neutral typed reviewer launch request.
@@ -578,7 +580,9 @@ func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, 
 		open = l.chat.RestoreReviewChat
 	}
 	providerID, err = open(ctx, start)
+	replaced := false
 	if err != nil && start.ProviderConversationID != "" && errors.Is(err, ports.ErrChatProviderConversationMissing) {
+		replaced = true
 		slog.Default().WarnContext(ctx, "reviewer provider conversation is missing; starting a fresh one", "review", spec.ReviewSessionID, "worker", spec.WorkerID, "err", agentlaunch.RedactError(err, spec.ProjectEnv))
 		start.ProviderConversationID = ""
 		start.KeepSavedSettings = true
@@ -587,7 +591,7 @@ func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, 
 	if err != nil {
 		return LaunchResult{}, agentlaunch.RedactError(err, spec.ProjectEnv)
 	}
-	return LaunchResult{HandleID: reviewerChatHandlePrefix + spec.ReviewSessionID, LaunchID: strings.TrimSpace(spec.LaunchID), AgentSessionID: providerID}, nil
+	return LaunchResult{HandleID: reviewerChatHandlePrefix + spec.ReviewSessionID, LaunchID: strings.TrimSpace(spec.LaunchID), AgentSessionID: providerID, ConversationReplaced: replaced}, nil
 }
 
 func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec LaunchSpec, inv ports.ReviewInvocation, restoring bool) (LaunchResult, error) {

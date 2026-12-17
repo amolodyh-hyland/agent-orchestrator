@@ -2163,8 +2163,8 @@ func TestReviewerChatLaunchStartsFreshWhenProviderConversationIsMissing(t *testi
 			if calls[0].KeepSavedSettings || !calls[1].KeepSavedSettings {
 				t.Fatalf("keep saved settings = %v then %v, want the replacement alone to keep them", calls[0].KeepSavedSettings, calls[1].KeepSavedSettings)
 			}
-			if launch.AgentSessionID != "thread-new" || launch.HandleID != reviewerChatHandlePrefix+"review-1" {
-				t.Fatalf("launch = %+v, want the new thread behind the review chat handle", launch)
+			if launch.AgentSessionID != "thread-new" || launch.HandleID != reviewerChatHandlePrefix+"review-1" || !launch.ConversationReplaced {
+				t.Fatalf("launch = %+v, want the new thread behind the review chat handle, reported as a replacement", launch)
 			}
 		})
 	}
