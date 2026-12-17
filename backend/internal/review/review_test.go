@@ -2849,6 +2849,46 @@ func TestTriggerFailedLaunchDoesNotLeaveReviewerActiveWithoutHandle(t *testing.T
 	}
 }
 
+type cancelledContextStore struct{ *fakeStore }
+
+func (s cancelledContextStore) GetReviewBySessionAndHarness(ctx context.Context, id domain.SessionID, harness domain.ReviewerHarness) (domain.Review, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Review{}, false, err
+	}
+	return s.fakeStore.GetReviewBySessionAndHarness(ctx, id, harness)
+}
+
+func (s cancelledContextStore) UpsertReview(ctx context.Context, review domain.Review) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.fakeStore.UpsertReview(ctx, review)
+}
+
+type cancelOnPreflight struct {
+	*fakeLauncher
+	cancel context.CancelFunc
+}
+
+func (l cancelOnPreflight) Preflight(ctx context.Context, _ domain.ReviewerHarness, _ string, _ ...domain.ReviewerInterfaceMode) error {
+	l.cancel()
+	return ctx.Err()
+}
+
+func TestTriggerCancelledDuringPreflightStillSettlesTheReviewerRow(t *testing.T) {
+	store := &fakeStore{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	eng := newEngineForTest(cancelledContextStore{store}, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, cancelOnPreflight{fakeLauncher: &fakeLauncher{}, cancel: cancel})
+
+	if _, err := trigger(ctx, eng, "mer-1", "", domain.AgentConfig{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("trigger = %v, want the cancellation", err)
+	}
+	if store.review == nil || store.review.ReviewerHandleID != "" || store.review.ReviewerActivityState != domain.ActivityExited {
+		t.Fatalf("review row = %+v, want no handle and an exited reviewer even though the request was cancelled", store.review)
+	}
+}
+
 func TestTriggerFailedLaunchKeepsRowWithRecordedHandle(t *testing.T) {
 	store := &fakeStore{review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", ReviewerActivityState: domain.ActivityIdle}}
 	launcher := &fakeLauncher{spawnErr: errors.New("launch failed")}

@@ -140,6 +140,7 @@ type ReviewerChatStart struct {
 	Prompt                 string
 	SystemPrompt           string
 	ProviderConversationID string
+	KeepSavedSettings      bool
 }
 
 // ReviewerChatController is the narrow bridge from the review engine to the
@@ -580,6 +581,7 @@ func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, 
 	if err != nil && start.ProviderConversationID != "" && errors.Is(err, ports.ErrChatProviderConversationMissing) {
 		slog.Default().WarnContext(ctx, "reviewer provider conversation is missing; starting a fresh one", "review", spec.ReviewSessionID, "worker", spec.WorkerID, "err", agentlaunch.RedactError(err, spec.ProjectEnv))
 		start.ProviderConversationID = ""
+		start.KeepSavedSettings = true
 		providerID, err = open(ctx, start)
 	}
 	if err != nil {

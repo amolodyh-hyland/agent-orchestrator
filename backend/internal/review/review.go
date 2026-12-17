@@ -2346,6 +2346,8 @@ func (e *Engine) upsertReview(ctx stdctx.Context, worker domain.SessionRecord, h
 
 // releaseUnlaunchedReviewer ends the active mark a trigger writes before launching, for a row with no handle.
 func (e *Engine) releaseUnlaunchedReviewer(ctx stdctx.Context, worker domain.SessionRecord, harness domain.ReviewerHarness) error {
+	ctx, cancel := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	row, ok, err := e.store.GetReviewBySessionAndHarness(ctx, worker.ID, harness)
 	if err != nil || !ok || row.IsArchived || row.ReviewerHandleID != "" || row.ReviewerActivityState != domain.ActivityActive {
 		return err

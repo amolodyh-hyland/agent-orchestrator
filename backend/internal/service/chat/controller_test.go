@@ -1014,10 +1014,16 @@ func TestReviewerChatStartsFreshWhenItsProviderNoLongerHasTheConversation(t *tes
 		t.Fatalf("UpsertReview: %v", err)
 	}
 	var starts, ids atomic.Int64
+	var failStart atomic.Bool
+	var started ports.ChatStartConfig
 	svc := chatsvc.New(chatsvc.Options{
 		Store: st, Sessions: st,
 		Drivers: fakeRegistry{driver: fakeDriver{
+			startCfg: &started,
 			start: func(ports.ChatStartConfig) (ports.ChatConversation, error) {
+				if failStart.Load() {
+					return nil, errors.New("provider failed to start")
+				}
 				conv := newFakeConversation()
 				conv.providerConversationID = fmt.Sprintf("thread-%d", starts.Add(1))
 				return conv, nil
@@ -1034,6 +1040,16 @@ func TestReviewerChatStartsFreshWhenItsProviderNoLongerHasTheConversation(t *tes
 	start := chatsvc.StartConfig{
 		Owner: owner, SessionID: testSession, ProjectID: testProject,
 		Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(),
+		Model: "saved-model", Effort: "high",
+	}
+	replacement := start
+	replacement.Model, replacement.Effort, replacement.KeepSavedSettings = "", "", true
+	savedSettings := func(when string) {
+		t.Helper()
+		record, err := st.ConversationForReview(ctx, "review-1")
+		if err != nil || record.Settings.Model != "saved-model" || record.Settings.ReasoningEffort != "high" {
+			t.Fatalf("settings %s = %+v, err=%v, want saved-model at high effort", when, record.Settings, err)
+		}
 	}
 
 	if _, err := svc.Start(ctx, start); err != nil {
@@ -1047,9 +1063,19 @@ func TestReviewerChatStartsFreshWhenItsProviderNoLongerHasTheConversation(t *tes
 	if _, err := svc.Start(ctx, stale); !errors.Is(err, ports.ErrChatProviderConversationMissing) {
 		t.Fatalf("resume of a thread the provider lost = %v, want ErrChatProviderConversationMissing", err)
 	}
-	if _, err := svc.Start(ctx, start); err != nil {
+	failStart.Store(true)
+	if _, err := svc.Start(ctx, replacement); err == nil {
+		t.Fatal("replacement start succeeded, want the provider failure")
+	}
+	failStart.Store(false)
+	savedSettings("after a failed replacement")
+	if _, err := svc.Start(ctx, replacement); err != nil {
 		t.Fatalf("fresh reviewer start: %v", err)
 	}
+	if started.Model != "saved-model" || started.Effort != "high" {
+		t.Fatalf("replacement provider started with model %q effort %q, want the saved ones", started.Model, started.Effort)
+	}
+	savedSettings("after the replacement")
 
 	review, ok, err := st.GetReviewByID(ctx, "review-1")
 	if err != nil || !ok || review.ProviderConversationID != "thread-2" || review.ControllerError != "" {
