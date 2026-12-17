@@ -84,6 +84,8 @@ type ChatControllerStart struct {
 	// provider conversation and is told it does not exist may then start a fresh
 	// one instead; a live provider that still holds it is always reattached.
 	FreshIfProviderConversationMissing bool
+	// KeepSavedSettings starts a fresh provider conversation under the settings the conversation saved, as a resume would.
+	KeepSavedSettings bool
 	// ProviderScopeID reserves the opaque-id namespace for a provider boundary
 	// that ControllerReady will commit. Empty derives the namespace from the
 	// active branch, which is the ordinary initial-start and resume path.

@@ -123,6 +123,8 @@ type LaunchResult struct {
 	// NativeResumed reports whether the launch resumed the provider-native
 	// conversation instead of falling back to a fresh reviewer process.
 	NativeResumed bool
+	// ConversationReplaced reports that a stored provider conversation was gone, so a fresh one took its place.
+	ConversationReplaced bool
 }
 
 // ReviewerChatStart is the transport-neutral typed reviewer launch request.
@@ -140,6 +142,7 @@ type ReviewerChatStart struct {
 	Prompt                 string
 	SystemPrompt           string
 	ProviderConversationID string
+	KeepSavedSettings      bool
 }
 
 // ReviewerChatController is the narrow bridge from the review engine to the
@@ -572,15 +575,23 @@ func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, 
 		prompt = ""
 	}
 	start := ReviewerChatStart{BatchID: spec.BatchID, ReviewID: spec.ReviewSessionID, WorkerID: spec.WorkerID, ProjectID: spec.ProjectID, Harness: profile.ReviewChatHarness(), Model: spec.AgentConfig.Model, Effort: spec.AgentConfig.Effort, DataDir: l.dataDir, WorkspacePath: spec.WorkspacePath, Env: l.runtimeEnv(ctx, spec, nil, nil, inv.EndpointEnv), Prompt: prompt, SystemPrompt: string(systemPrompt), ProviderConversationID: providerID}
+	open := l.chat.StartReviewChat
 	if restore {
-		providerID, err = l.chat.RestoreReviewChat(ctx, start)
-	} else {
-		providerID, err = l.chat.StartReviewChat(ctx, start)
+		open = l.chat.RestoreReviewChat
+	}
+	providerID, err = open(ctx, start)
+	replaced := false
+	if err != nil && start.ProviderConversationID != "" && errors.Is(err, ports.ErrChatProviderConversationMissing) {
+		replaced = true
+		slog.Default().WarnContext(ctx, "reviewer provider conversation is missing; starting a fresh one", "review", spec.ReviewSessionID, "worker", spec.WorkerID, "err", agentlaunch.RedactError(err, spec.ProjectEnv))
+		start.ProviderConversationID = ""
+		start.KeepSavedSettings = true
+		providerID, err = open(ctx, start)
 	}
 	if err != nil {
 		return LaunchResult{}, agentlaunch.RedactError(err, spec.ProjectEnv)
 	}
-	return LaunchResult{HandleID: reviewerChatHandlePrefix + spec.ReviewSessionID, LaunchID: strings.TrimSpace(spec.LaunchID), AgentSessionID: providerID}, nil
+	return LaunchResult{HandleID: reviewerChatHandlePrefix + spec.ReviewSessionID, LaunchID: strings.TrimSpace(spec.LaunchID), AgentSessionID: providerID, ConversationReplaced: replaced}, nil
 }
 
 func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec LaunchSpec, inv ports.ReviewInvocation, restoring bool) (LaunchResult, error) {

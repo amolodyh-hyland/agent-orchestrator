@@ -2096,3 +2096,104 @@ func TestLauncherDeferredOpenCodeReviewerRechecksAfterEmptyGateExpires(t *testin
 		t.Fatalf("ready reviewer: err=%v sends=%d raw=%d, want one send and rendered-only evidence", err, len(rt.sentMsgs), rt.outputReads)
 	}
 }
+
+type resumingReviewChat struct {
+	ReviewerChatController
+	resumeErr error
+	freshErr  error
+	starts    []ReviewerChatStart
+	restores  []ReviewerChatStart
+}
+
+func (c *resumingReviewChat) SupportsReviewChat(domain.AgentHarness) bool { return true }
+
+func (c *resumingReviewChat) open(cfg ReviewerChatStart) (string, error) {
+	if cfg.ProviderConversationID != "" {
+		return "", c.resumeErr
+	}
+	return "thread-new", c.freshErr
+}
+
+func (c *resumingReviewChat) StartReviewChat(_ context.Context, cfg ReviewerChatStart) (string, error) {
+	c.starts = append(c.starts, cfg)
+	return c.open(cfg)
+}
+
+func (c *resumingReviewChat) RestoreReviewChat(_ context.Context, cfg ReviewerChatStart) (string, error) {
+	c.restores = append(c.restores, cfg)
+	return c.open(cfg)
+}
+
+func chatReviewSpec(providerID string) LaunchSpec {
+	spec := launchSpec()
+	spec.Harness = domain.ReviewerCodex
+	spec.InterfaceMode = domain.ReviewerInterfaceChat
+	spec.ProviderConversationID = providerID
+	return spec
+}
+
+func TestReviewerChatLaunchStartsFreshWhenProviderConversationIsMissing(t *testing.T) {
+	missing := errors.Join(ports.ErrChatResumeFailed, ports.ErrChatProviderConversationMissing)
+	for _, restore := range []bool{false, true} {
+		name := "spawn"
+		if restore {
+			name = "restore"
+		}
+		t.Run(name, func(t *testing.T) {
+			chat := &resumingReviewChat{resumeErr: missing}
+			launcher := NewLauncher(singleReviewerResolver{reviewer: chatReviewAdapter{}}, &fakeRuntime{}, t.TempDir(), WithReviewerChat(chat))
+			spec := chatReviewSpec("thread-dead")
+			var launch LaunchResult
+			var err error
+			if restore {
+				launch, err = launcher.RestoreTerminal(context.Background(), spec)
+			} else {
+				launch, err = launcher.Spawn(context.Background(), spec)
+			}
+			if err != nil {
+				t.Fatalf("launch: %v", err)
+			}
+			calls, unused := chat.starts, chat.restores
+			if restore {
+				calls, unused = chat.restores, chat.starts
+			}
+			if len(unused) != 0 || len(calls) != 2 || calls[0].ProviderConversationID != "thread-dead" || calls[1].ProviderConversationID != "" {
+				t.Fatalf("launches = %+v / unused %+v, want the stored thread then one fresh start", calls, unused)
+			}
+			if calls[0].KeepSavedSettings || !calls[1].KeepSavedSettings {
+				t.Fatalf("keep saved settings = %v then %v, want the replacement alone to keep them", calls[0].KeepSavedSettings, calls[1].KeepSavedSettings)
+			}
+			if launch.AgentSessionID != "thread-new" || launch.HandleID != reviewerChatHandlePrefix+"review-1" || !launch.ConversationReplaced {
+				t.Fatalf("launch = %+v, want the new thread behind the review chat handle, reported as a replacement", launch)
+			}
+		})
+	}
+}
+
+func TestReviewerChatLaunchSurfacesEveryOtherFailure(t *testing.T) {
+	providerDown := errors.New("provider down")
+	for _, tc := range []struct {
+		name      string
+		storedID  string
+		resumeErr error
+		freshErr  error
+		wantCalls int
+		wantErr   error
+	}{
+		{"resume failed", "thread-1", ports.ErrChatResumeFailed, nil, 1, ports.ErrChatResumeFailed},
+		{"open elsewhere", "thread-1", ports.ErrSessionOpenElsewhere, nil, 1, ports.ErrSessionOpenElsewhere},
+		{"missing on a fresh start", "", nil, ports.ErrChatProviderConversationMissing, 1, ports.ErrChatProviderConversationMissing},
+		{"fresh start fails too", "thread-1", errors.Join(ports.ErrChatResumeFailed, ports.ErrChatProviderConversationMissing), providerDown, 2, providerDown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chat := &resumingReviewChat{resumeErr: tc.resumeErr, freshErr: tc.freshErr}
+			launcher := NewLauncher(singleReviewerResolver{reviewer: chatReviewAdapter{}}, &fakeRuntime{}, t.TempDir(), WithReviewerChat(chat))
+			if _, err := launcher.Spawn(context.Background(), chatReviewSpec(tc.storedID)); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Spawn = %v, want %v", err, tc.wantErr)
+			}
+			if len(chat.starts) != tc.wantCalls {
+				t.Fatalf("starts = %d, want %d", len(chat.starts), tc.wantCalls)
+			}
+		})
+	}
+}
