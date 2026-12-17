@@ -1402,8 +1402,7 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 		return RestoreReviewerResult{}, errors.Errorf("restore reviewer: %w", err)
 	}
 	if launch.ConversationReplaced {
-		reason := errors.New("reviewer conversation was lost during restore; retry the review")
-		if err := e.failRuns(ctx, previousRuns, domain.ReviewFailureProcessExited, reason); err != nil {
+		if err := e.endReviewerRuns(ctx, worker.ID, &review.Harness, endAsFailed(domain.ReviewFailureProcessExited)); err != nil {
 			_ = e.launcher.Destroy(ctx, launch.HandleID)
 			return RestoreReviewerResult{}, err
 		}

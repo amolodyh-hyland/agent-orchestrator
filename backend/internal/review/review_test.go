@@ -2909,21 +2909,24 @@ func TestRecoverChatReviewersSettlesRunsWhoseConversationWasReplaced(t *testing.
 		t.Run(name, func(t *testing.T) {
 			review := domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerCodex, InterfaceMode: domain.ReviewerInterfaceChat,
 				ProviderConversationID: "thread-dead", ReviewerHandleID: "review-chat:rev-1", ReviewerActivityState: domain.ActivityActive}
-			store := &fakeStore{review: &review, recoverableReviews: []domain.Review{review}, runs: []domain.ReviewRun{{ID: "running", ReviewID: review.ID,
-				SessionID: review.SessionID, Harness: review.Harness, Status: domain.ReviewRunRunning,
-				PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha1"}}}
+			store := &fakeStore{review: &review, recoverableReviews: []domain.Review{review}, runs: []domain.ReviewRun{
+				{ID: "running", ReviewID: review.ID, SessionID: review.SessionID, Harness: review.Harness, Status: domain.ReviewRunRunning,
+					PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha1"},
+				{ID: "cancelling", ReviewID: review.ID, SessionID: review.SessionID, Harness: review.Harness, Status: domain.ReviewRunCancelling,
+					PRURL: "https://github.com/o/r/pull/2", TargetSHA: "sha2"},
+			}}
 			launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, handle: review.ReviewerHandleID, restoreReplaced: replaced}
 			eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
 
 			if err := eng.RecoverChatReviewers(context.Background()); err != nil {
 				t.Fatalf("RecoverChatReviewers: %v", err)
 			}
-			want := domain.ReviewRunRunning
+			want := []domain.ReviewRunStatus{domain.ReviewRunRunning, domain.ReviewRunCancelling}
 			if replaced {
-				want = domain.ReviewRunFailed
+				want = []domain.ReviewRunStatus{domain.ReviewRunFailed, domain.ReviewRunCancelled}
 			}
-			if !launcher.restored || store.runs[0].Status != want {
-				t.Fatalf("restored=%v run=%+v, want the pass %s", launcher.restored, store.runs[0], want)
+			if !launcher.restored || store.runs[0].Status != want[0] || store.runs[1].Status != want[1] {
+				t.Fatalf("restored=%v runs=%s/%s, want %s/%s", launcher.restored, store.runs[0].Status, store.runs[1].Status, want[0], want[1])
 			}
 		})
 	}
