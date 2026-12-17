@@ -732,6 +732,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		if revertErr := e.revertRelaunch(settleCtx, restarted); revertErr != nil {
 			err = errors.Join(err, revertErr)
 		}
+		if releaseErr := e.releaseUnlaunchedReviewer(settleCtx, worker, harness); releaseErr != nil {
+			err = errors.Join(err, releaseErr)
+		}
 		return err
 	}
 	failRuns := func(reason domain.ReviewFailureReason, err error) error {
@@ -2339,6 +2342,16 @@ func (e *Engine) upsertReview(ctx stdctx.Context, worker domain.SessionRecord, h
 		return domain.Review{}, err
 	}
 	return review, nil
+}
+
+// releaseUnlaunchedReviewer ends the active mark a trigger writes before launching, for a row with no handle.
+func (e *Engine) releaseUnlaunchedReviewer(ctx stdctx.Context, worker domain.SessionRecord, harness domain.ReviewerHarness) error {
+	row, ok, err := e.store.GetReviewBySessionAndHarness(ctx, worker.ID, harness)
+	if err != nil || !ok || row.IsArchived || row.ReviewerHandleID != "" || row.ReviewerActivityState != domain.ActivityActive {
+		return err
+	}
+	_, err = e.upsertReview(ctx, worker, harness, "", row.AgentSessionID, "", domain.ActivityExited, e.clock())
+	return err
 }
 
 func (e *Engine) setReviewerInterfaceMode(ctx stdctx.Context, reviewID string, mode domain.ReviewerInterfaceMode, now time.Time) error {

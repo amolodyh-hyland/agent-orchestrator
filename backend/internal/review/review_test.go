@@ -2827,6 +2827,55 @@ func TestTriggerLaunchFailureRecordsFailedRun(t *testing.T) {
 	}
 }
 
+func TestTriggerFailedLaunchDoesNotLeaveReviewerActiveWithoutHandle(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		launcher *fakeLauncher
+	}{
+		{"spawn", &fakeLauncher{spawnErr: errors.New("reviewer replace stale pane: no such session")}},
+		{"preflight", &fakeLauncher{preflightErr: errors.New("claude binary missing")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{}
+			eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, tc.launcher)
+
+			if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err == nil {
+				t.Fatal("trigger succeeded, want the launch failure")
+			}
+			if store.review == nil || store.review.ReviewerHandleID != "" || store.review.ReviewerActivityState != domain.ActivityExited {
+				t.Fatalf("review row = %+v, want no handle and an exited reviewer", store.review)
+			}
+		})
+	}
+}
+
+func TestTriggerFailedLaunchKeepsRowWithRecordedHandle(t *testing.T) {
+	store := &fakeStore{review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", ReviewerActivityState: domain.ActivityIdle}}
+	launcher := &fakeLauncher{spawnErr: errors.New("launch failed")}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+
+	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err == nil {
+		t.Fatal("trigger succeeded, want the launch failure")
+	}
+	if store.review.ReviewerHandleID != "review-mer-1" || store.review.ReviewerActivityState == domain.ActivityExited {
+		t.Fatalf("review row = %+v, want the recorded reviewer left alone", store.review)
+	}
+}
+
+func TestTriggerLaunchesOverStaleActiveRowWithEmptyHandle(t *testing.T) {
+	store := &fakeStore{review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerActivityState: domain.ActivityActive, ReviewerLaunchID: "stale-launch"}}
+	launcher := &fakeLauncher{handle: "review-mer-1"}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+
+	res, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{})
+	if err != nil || !res.Created || !launcher.spawned || launcher.notified {
+		t.Fatalf("trigger = %+v, %v; spawned=%v notified=%v, want a fresh launch", res, err, launcher.spawned, launcher.notified)
+	}
+	if store.review.ReviewerHandleID != "review-mer-1" || store.review.ReviewerLaunchID == "stale-launch" {
+		t.Fatalf("review row = %+v, want the new handle and launch recorded", store.review)
+	}
+}
+
 func TestTriggerRetriesAfterFailedRunForSameCommit(t *testing.T) {
 	store := &fakeStore{
 		review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", AgentSessionID: "native-reviewer-1"},

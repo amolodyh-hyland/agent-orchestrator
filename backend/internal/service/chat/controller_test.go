@@ -1003,6 +1003,72 @@ func TestReviewerChatUsesItsOwnProviderHost(t *testing.T) {
 	}
 }
 
+func TestReviewerChatStartsFreshWhenItsProviderNoLongerHasTheConversation(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if err := st.UpsertReview(ctx, domain.Review{
+		ID: "review-1", SessionID: testSession, ProjectID: testProject,
+		Harness: domain.ReviewerCodex, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("UpsertReview: %v", err)
+	}
+	var starts, ids atomic.Int64
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Sessions: st,
+		Drivers: fakeRegistry{driver: fakeDriver{
+			start: func(ports.ChatStartConfig) (ports.ChatConversation, error) {
+				conv := newFakeConversation()
+				conv.providerConversationID = fmt.Sprintf("thread-%d", starts.Add(1))
+				return conv, nil
+			},
+			resume: func(ports.ChatResumeConfig) (ports.ChatConversation, error) {
+				return nil, errors.Join(ports.ErrChatResumeFailed, ports.ErrChatProviderConversationMissing)
+			},
+		}},
+		Log:   slog.New(slog.DiscardHandler),
+		NewID: func() string { return fmt.Sprintf("id-%d", ids.Add(1)) },
+	})
+	owner := domain.ReviewConversationOwner("review-1")
+	t.Cleanup(func() { _ = svc.StopForOwner(context.Background(), owner) })
+	start := chatsvc.StartConfig{
+		Owner: owner, SessionID: testSession, ProjectID: testProject,
+		Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(),
+	}
+
+	if _, err := svc.Start(ctx, start); err != nil {
+		t.Fatalf("first reviewer start: %v", err)
+	}
+	if err := svc.StopForOwner(ctx, owner); err != nil {
+		t.Fatalf("stop reviewer: %v", err)
+	}
+	stale := start
+	stale.ProviderConversationID = "thread-1"
+	if _, err := svc.Start(ctx, stale); !errors.Is(err, ports.ErrChatProviderConversationMissing) {
+		t.Fatalf("resume of a thread the provider lost = %v, want ErrChatProviderConversationMissing", err)
+	}
+	if _, err := svc.Start(ctx, start); err != nil {
+		t.Fatalf("fresh reviewer start: %v", err)
+	}
+
+	review, ok, err := st.GetReviewByID(ctx, "review-1")
+	if err != nil || !ok || review.ProviderConversationID != "thread-2" || review.ControllerError != "" {
+		t.Fatalf("review = %+v, ok=%v err=%v, want the row moved to thread-2", review, ok, err)
+	}
+	conversation, err := st.ConversationForReview(ctx, "review-1")
+	if err != nil {
+		t.Fatalf("ConversationForReview: %v", err)
+	}
+	active, err := st.ConversationBranch(ctx, conversation.ID, conversation.ActiveBranchID)
+	if err != nil || active.ProviderConversationID != "thread-2" {
+		t.Fatalf("active branch = %+v, err=%v, want thread-2", active, err)
+	}
+	parent, err := st.ConversationBranch(ctx, conversation.ID, active.ParentBranchID)
+	if err != nil || parent.ProviderConversationID != "thread-1" {
+		t.Fatalf("parent branch = %+v, err=%v, want the old thread kept as history", parent, err)
+	}
+}
+
 func TestPendingProviderHandoffFreshStartUsesReservedProviderScope(t *testing.T) {
 	st := openStore(t)
 	now := time.Date(2026, 8, 21, 10, 0, 0, 0, time.UTC)

@@ -48,6 +48,11 @@ var (
 	// resumed. Callers must surface a recovery choice, never silently start a
 	// new provider conversation.
 	ErrChatResumeFailed = errors.New("chat conversation resume failed")
+	// ErrChatProviderConversationMissing means the provider itself reported that
+	// the stored conversation does not exist, as Codex does for a thread it never
+	// saved. It always accompanies ErrChatResumeFailed. Only a caller whose
+	// conversation is disposable, such as a reviewer, may start a new one.
+	ErrChatProviderConversationMissing = errors.New("provider has no saved conversation for the stored id")
 	// ErrSessionOpenElsewhere means another writer owns the native conversation.
 	ErrSessionOpenElsewhere = errors.New("this is open elsewhere; close it there to continue here")
 	// ErrChatUsageLimited means a usage limit refused resuming the conversation.

@@ -597,6 +597,9 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 			rpcErr.Message == "thread "+cfg.ProviderConversationID+" already has an active writer" {
 			return nil, errors.Errorf("%w: %w", ports.ErrSessionOpenElsewhere, err)
 		}
+		if codexThreadMissing(err) {
+			return nil, errors.Errorf("%w: %w: %w", ports.ErrChatResumeFailed, ports.ErrChatProviderConversationMissing, err)
+		}
 		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
 	}
 

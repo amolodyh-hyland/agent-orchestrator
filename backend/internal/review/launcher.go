@@ -572,10 +572,15 @@ func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, 
 		prompt = ""
 	}
 	start := ReviewerChatStart{BatchID: spec.BatchID, ReviewID: spec.ReviewSessionID, WorkerID: spec.WorkerID, ProjectID: spec.ProjectID, Harness: profile.ReviewChatHarness(), Model: spec.AgentConfig.Model, Effort: spec.AgentConfig.Effort, DataDir: l.dataDir, WorkspacePath: spec.WorkspacePath, Env: l.runtimeEnv(ctx, spec, nil, nil, inv.EndpointEnv), Prompt: prompt, SystemPrompt: string(systemPrompt), ProviderConversationID: providerID}
+	open := l.chat.StartReviewChat
 	if restore {
-		providerID, err = l.chat.RestoreReviewChat(ctx, start)
-	} else {
-		providerID, err = l.chat.StartReviewChat(ctx, start)
+		open = l.chat.RestoreReviewChat
+	}
+	providerID, err = open(ctx, start)
+	if err != nil && start.ProviderConversationID != "" && errors.Is(err, ports.ErrChatProviderConversationMissing) {
+		slog.Default().WarnContext(ctx, "reviewer provider conversation is missing; starting a fresh one", "review", spec.ReviewSessionID, "worker", spec.WorkerID, "err", agentlaunch.RedactError(err, spec.ProjectEnv))
+		start.ProviderConversationID = ""
+		providerID, err = open(ctx, start)
 	}
 	if err != nil {
 		return LaunchResult{}, agentlaunch.RedactError(err, spec.ProjectEnv)

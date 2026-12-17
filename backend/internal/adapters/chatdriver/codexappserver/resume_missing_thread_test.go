@@ -44,3 +44,34 @@ func TestCodexResumeOfAThreadThatNeverStarted(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexResumeNamesAThreadTheProviderDoesNotHave(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		code        int
+		message     string
+		wantMissing bool
+	}{
+		{"no rollout", -32600, "no rollout found for thread id thread-gone", true},
+		{"empty rollout", -32603, "failed to read thread: rollout at /x/rollout.jsonl is empty", true},
+		{"active writer", -32600, "thread thread-gone already has an active writer", false},
+		{"other failure", -32603, "app-server is shutting down", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			srv.replyError("thread/resume", tt.code, tt.message)
+			_, err := d.Resume(context.Background(), ports.ChatResumeConfig{
+				SessionID: "gone-codex", ProviderConversationID: "thread-gone", WorkspacePath: t.TempDir(),
+			})
+			if err == nil {
+				t.Fatal("resume succeeded, want a failure")
+			}
+			if got := errors.Is(err, ports.ErrChatProviderConversationMissing); got != tt.wantMissing {
+				t.Fatalf("resume = %v; missing = %v, want %v", err, got, tt.wantMissing)
+			}
+			if tt.wantMissing && !errors.Is(err, ports.ErrChatResumeFailed) {
+				t.Fatalf("resume = %v, want it to stay a resume failure too", err)
+			}
+		})
+	}
+}
