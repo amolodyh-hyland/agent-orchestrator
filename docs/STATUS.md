@@ -309,7 +309,7 @@ surface (`npm run sqlc`, `npm run api`).
   unless the provider's own error response for that load was seen on the wire. The
   ACP SDK returns a response only after every frame that preceded it has been
   processed, so nothing of that replay is still in flight. Nothing durable changes, and the next start tries the load
-  again. A load that is **cut** (the 60 s setup bound or the caller's context
+  again. A load that is **cut** (the 5 min setup bound, `ChatStartHandshakeLimit`, or the caller's context
   ends first) may still be streaming frames that nothing isolates from a live
   session, so it never falls back: the resume fails closed with an error saying
   the replay was cut, AO's history is intact, and to retry Resume or repair a copy
