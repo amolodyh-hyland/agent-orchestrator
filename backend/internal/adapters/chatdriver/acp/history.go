@@ -189,14 +189,19 @@ func (c *refreshableConversation) loadHistory(ctx context.Context) (acpsdk.LoadS
 // captureReplayUpdate also accepts arrivals during normalization. A response
 // watermark is a lower bound on delivery, not an exact replay/live boundary.
 // As before, history capture stays active until finishHistoryReplay.
-func (c *conversation) captureReplayUpdate(params acpsdk.SessionNotification) bool {
-	return c.captureReplayUpdateFrom(params, nil)
+func (c *conversation) captureReplayUpdate(params acpsdk.SessionNotification) {
+	c.captureReplayUpdateFrom(params, nil)
 }
 
-// maxReplayMetadata bounds the session setup updates (command catalog, modes,
-// config, usage, session info) kept across an over-budget replay. They are
-// snapshots, so the latest ones win.
-const maxReplayMetadata = 256
+// Session setup updates (command catalog, modes, config, usage, session info)
+// are kept across an over-budget replay, but bounded for the whole load, whether
+// or not the transcript overflows: at most maxReplayMetadata updates and
+// maxReplayMetadataBytes of serialized payload are retained, and the latest win
+// because they are snapshots. They are variables only so tests can shrink them.
+var (
+	maxReplayMetadata            = 256
+	maxReplayMetadataBytes int64 = 4 << 20
+)
 
 // isTranscriptContent reports the update kinds a transcript replay carries.
 // Everything else (available commands, mode, config options, usage, session
@@ -222,9 +227,13 @@ func (c *conversation) captureReplayUpdateFrom(params acpsdk.SessionNotification
 	if overflowed && content {
 		return true // already failed; keep swallowing the transcript until the load returns
 	}
-	var size int64
+	var size, metaSize int64
 	if budgeted && content {
 		size = replayUpdateBytes(params)
+	} else if budgeted {
+		if encoded, err := json.Marshal(params); err == nil {
+			metaSize = int64(len(encoded))
+		}
 	}
 	c.replayMu.Lock()
 	defer c.replayMu.Unlock()
@@ -237,33 +246,50 @@ func (c *conversation) captureReplayUpdateFrom(params acpsdk.SessionNotification
 		if c.replayBytes > maxReplayBytes || c.replayCount > maxReplayUpdates {
 			c.replayOverflow = true
 			// Discard the whole transcript; keep only the setup metadata.
-			c.replayUpdates = keepReplayMetadata(c.replayUpdates)
+			c.keepReplayMetadataLocked()
 			return true
 		}
 	}
 	if c.replayOverflow && content {
 		return true
 	}
-	c.replayUpdates = append(c.replayUpdates, replayUpdate{params: params, eventIndex: eventIndex})
-	if c.replayOverflow && len(c.replayUpdates) > maxReplayMetadata {
-		c.replayUpdates = append([]replayUpdate(nil), c.replayUpdates[len(c.replayUpdates)-maxReplayMetadata:]...)
+	c.replayUpdates = append(c.replayUpdates, replayUpdate{
+		params: params, eventIndex: eventIndex, meta: budgeted && !content, size: metaSize,
+	})
+	if budgeted && !content {
+		c.retainReplayMetadataLocked(len(c.replayUpdates) - 1)
 	}
 	return true
 }
 
-// keepReplayMetadata drops transcript content and keeps the latest setup
-// metadata, in arrival order.
-func keepReplayMetadata(updates []replayUpdate) []replayUpdate {
-	kept := make([]replayUpdate, 0, 8)
-	for _, update := range updates {
-		if !isTranscriptContent(update.params.Update) {
+// retainReplayMetadataLocked tracks the setup update at index and evicts the
+// oldest retained ones until the count and byte bounds hold again.
+func (c *conversation) retainReplayMetadataLocked(index int) {
+	c.replayMetaQueue = append(c.replayMetaQueue, index)
+	c.replayMetaBytes += c.replayUpdates[index].size
+	for len(c.replayMetaQueue) > 0 &&
+		(len(c.replayMetaQueue) > maxReplayMetadata || c.replayMetaBytes > maxReplayMetadataBytes) {
+		oldest := c.replayMetaQueue[0]
+		c.replayMetaQueue = c.replayMetaQueue[1:]
+		c.replayMetaBytes -= c.replayUpdates[oldest].size
+		c.replayUpdates[oldest] = replayUpdate{dropped: true}
+	}
+}
+
+// keepReplayMetadataLocked drops transcript content on overflow and keeps the
+// retained setup metadata, in arrival order.
+func (c *conversation) keepReplayMetadataLocked() {
+	kept := make([]replayUpdate, 0, len(c.replayMetaQueue))
+	queue := make([]int, 0, len(c.replayMetaQueue))
+	var bytes int64
+	for _, update := range c.replayUpdates {
+		if update.meta && !update.dropped {
+			queue = append(queue, len(kept))
 			kept = append(kept, update)
+			bytes += update.size
 		}
 	}
-	if len(kept) > maxReplayMetadata {
-		kept = append([]replayUpdate(nil), kept[len(kept)-maxReplayMetadata:]...)
-	}
-	return kept
+	c.replayUpdates, c.replayMetaQueue, c.replayMetaBytes = kept, queue, bytes
 }
 
 func (c *conversation) drainAndFinishReplay(ctx context.Context) error {
@@ -274,6 +300,7 @@ func (c *conversation) drainAndFinishReplay(ctx context.Context) error {
 		c.replayMu.Lock()
 		raw := c.replayUpdates
 		c.replayUpdates = nil
+		c.replayMetaQueue, c.replayMetaBytes = nil, 0
 		if len(raw) == 0 && c.replayOverflow {
 			// Every retained setup update has been applied; the transcript was
 			// discarded whole. The caller aborts the capture.
@@ -356,6 +383,7 @@ func (c *conversation) beginHistoryReplayBudgeted(sessionID string, budgeted boo
 	c.replaying = true
 	c.replayBudgeted = budgeted
 	c.replayUpdates = nil
+	c.replayMetaQueue, c.replayMetaBytes = nil, 0
 	c.replayBytes, c.replayCount, c.replayOverflow = 0, 0, false
 
 	c.mu.Lock()
@@ -380,6 +408,7 @@ func (c *conversation) abortHistoryReplay() {
 	defer c.replayMu.Unlock()
 	c.replaying = false
 	c.replayUpdates = nil
+	c.replayMetaQueue, c.replayMetaBytes = nil, 0
 	c.replayBytes, c.replayCount, c.replayOverflow = 0, 0, false
 
 	c.historyMu.Lock()

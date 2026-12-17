@@ -327,7 +327,7 @@ surface (`npm run sqlc`, `npm run api`).
   the provider's load itself *succeeded* and only AO's buffer went over budget, an
   optional replay keeps the already-open session and the load response, discards
   the whole replay and needs no `session/resume` (so an agent that advertises none
-  keeps restoring); a required replay keeps the overflow error. Session setup metadata (the command catalog behind skills and `/compact`, modes, config options, usage, session info) is not transcript: it is kept, up to 256 latest updates, and applied before and after the overflow point, so the kept session still reports its skills. Required replays (TUI→Chat
+  keeps restoring); a required replay keeps the overflow error. Session setup metadata (the command catalog behind skills and `/compact`, modes, config options, usage, session info) is not transcript: it is kept and applied before and after the overflow point, so the kept session still reports its skills. It is bounded for the whole load, whether or not the transcript overflows: at most 256 updates and 4 MiB of serialized payload are retained, and the latest win because they are snapshots. Required replays (TUI→Chat
   handoff, import), login demands, a missing session, a health-check reconnect, and
   agents with no `session/resume` still fail as before. The budget does not apply
   to a native replay a harness prepares after a successful `session/resume`. A healthy replay under the

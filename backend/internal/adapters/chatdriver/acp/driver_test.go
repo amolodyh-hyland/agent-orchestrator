@@ -9065,3 +9065,64 @@ func TestACPDriverReplayOverBudgetKeepsSessionSetupMetadata(t *testing.T) {
 		})
 	}
 }
+
+// Setup metadata is kept across a discarded transcript, but it is bounded by a
+// count and a byte budget for the whole load, whether or not the transcript
+// overflows, so a load full of large setup updates cannot grow without limit.
+// The latest updates win because they are snapshots.
+func TestReplaySetupMetadataIsBoundedThroughoutTheLoad(t *testing.T) {
+	big := strings.Repeat("t", 64<<10)
+	info := func(n int) acpsdk.SessionNotification {
+		title := big
+		return acpsdk.SessionNotification{SessionId: "s", Update: acpsdk.SessionUpdate{SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
+			SessionUpdate: "session_info_update", Title: &title, Meta: map[string]any{"n": n},
+		}}}
+	}
+	retained := func(c *conversation) (count int, bytes int64, newest int) {
+		c.replayMu.Lock()
+		defer c.replayMu.Unlock()
+		newest = -1
+		for _, update := range c.replayUpdates {
+			if update.params.Update.SessionInfoUpdate == nil {
+				continue // a dropped or non-setup entry
+			}
+			count++
+			encoded, _ := json.Marshal(update.params)
+			bytes += int64(len(encoded))
+			if n, ok := update.params.Update.SessionInfoUpdate.Meta["n"].(int); ok && n > newest {
+				newest = n
+			}
+		}
+		return count, bytes, newest
+	}
+	for _, overflow := range []bool{false, true} {
+		name := "transcript within budget"
+		if overflow {
+			name = "transcript overflows"
+		}
+		t.Run(name, func(t *testing.T) {
+			c := replayConversation()
+			c.beginHistoryReplayBudgeted("s", true)
+			if overflow {
+				tinyReplayBudget(t, 1024, 1000)
+				c.captureReplayUpdate(replayAgentChunk("s", "a1", strings.Repeat("x", 4096)))
+			} else {
+				c.captureReplayUpdate(replayAgentChunk("s", "a1", "hello"))
+			}
+			const sent = 300 // 300 x 64 KiB is about 19 MiB
+			for i := 0; i < sent; i++ {
+				c.captureReplayUpdate(info(i))
+			}
+			count, bytes, newest := retained(c)
+			if count > 256 {
+				t.Fatalf("retained %d setup updates; want at most 256", count)
+			}
+			if bytes > 5<<20 {
+				t.Fatalf("retained %d bytes of setup updates; want a bound of about 4 MiB", bytes)
+			}
+			if newest != sent-1 {
+				t.Fatalf("newest retained setup update = %d; want the latest (%d)", newest, sent-1)
+			}
+		})
+	}
+}

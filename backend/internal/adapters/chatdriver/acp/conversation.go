@@ -436,9 +436,13 @@ type conversation struct {
 	// (not just the unprocessed backlog); replayOverflow records that it passed
 	// maxReplayBytes or maxReplayUpdates. An overflowed replay is dropped and the
 	// load fails; it is never read as a partial history.
-	replayBytes    int64
-	replayCount    int
-	replayOverflow bool
+	replayBytes int64
+	replayCount int
+	// replayMetaQueue holds the indexes into replayUpdates of the retained setup
+	// updates, oldest first, and replayMetaBytes their total serialized size.
+	replayMetaQueue []int
+	replayMetaBytes int64
+	replayOverflow  bool
 	// replayBudgeted is set for an ACP session/load capture, the only capture the
 	// byte and update budget applies to.
 	replayBudgeted bool
@@ -453,6 +457,11 @@ type conversation struct {
 type replayUpdate struct {
 	params     acpsdk.SessionNotification
 	eventIndex *int
+	// meta marks a budgeted session-setup update (not transcript content); size
+	// is its serialized size; dropped marks one evicted by the setup bound.
+	meta    bool
+	size    int64
+	dropped bool
 }
 
 var _ ports.ChatConversation = (*conversation)(nil)
