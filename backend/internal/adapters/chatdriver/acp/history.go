@@ -52,19 +52,25 @@ func replayUpdateBytes(params acpsdk.SessionNotification) int64 {
 	var chunk *acpsdk.ContentBlock
 	var plain bool
 	var id *string
+	var kind string
 	switch {
 	case update.UserMessageChunk != nil:
 		c := update.UserMessageChunk
-		chunk, plain, id = &c.Content, c.Meta == nil, c.MessageId
+		chunk, plain, id, kind = &c.Content, c.Meta == nil, c.MessageId, c.SessionUpdate
 	case update.AgentMessageChunk != nil:
 		c := update.AgentMessageChunk
-		chunk, plain, id = &c.Content, c.Meta == nil, c.MessageId
+		chunk, plain, id, kind = &c.Content, c.Meta == nil, c.MessageId, c.SessionUpdate
 	case update.AgentThoughtChunk != nil:
 		c := update.AgentThoughtChunk
-		chunk, plain, id = &c.Content, c.Meta == nil, c.MessageId
+		chunk, plain, id, kind = &c.Content, c.Meta == nil, c.MessageId, c.SessionUpdate
 	}
-	if plain && chunk.Text != nil && chunk.Text.Meta == nil && chunk.Text.Annotations == nil {
-		size := int64(len(chunk.Text.Text)) + textEnvelope
+	// The fast path applies only when everything that can be large is accounted
+	// for: no metadata on the notification, the chunk or the text block, no
+	// annotations, and no second content variant beside the text.
+	if plain && params.Meta == nil && chunk.Text != nil && chunk.Text.Meta == nil && chunk.Text.Annotations == nil &&
+		chunk.Image == nil && chunk.Audio == nil && chunk.ResourceLink == nil && chunk.Resource == nil {
+		size := int64(len(chunk.Text.Text)) + textEnvelope +
+			int64(len(params.SessionId)) + int64(len(kind)) + int64(len(chunk.Text.Type))
 		if id != nil {
 			size += int64(len(*id))
 		}
@@ -72,7 +78,9 @@ func replayUpdateBytes(params acpsdk.SessionNotification) int64 {
 	}
 	encoded, err := json.Marshal(params)
 	if err != nil {
-		return textEnvelope
+		// Unmeasurable: count it as large so the replay fails closed rather than
+		// holding an update of unknown size.
+		return 1 << 20
 	}
 	return int64(len(encoded))
 }

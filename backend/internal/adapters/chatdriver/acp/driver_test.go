@@ -2838,8 +2838,8 @@ func TestACPDriverSettledReplayFailureNeverProjectsItsFrames(t *testing.T) {
 func TestReplayUpdateBytesCountsEveryVariantConservatively(t *testing.T) {
 	text := strings.Repeat("é", 1000) // 2000 decoded bytes
 	plain := replayAgentChunk("s", "id1", text)
-	if got := replayUpdateBytes(plain); got < 2000 || got > int64(2000+160+len("id1")) {
-		t.Fatalf("plain text chunk = %d, want decoded text bytes plus the 160-byte envelope and id", got)
+	if got := replayUpdateBytes(plain); got < 2000 || got > int64(2000+160+len("id1")+64) {
+		t.Fatalf("plain text chunk = %d, want decoded text bytes plus the 160-byte envelope, id and the short session/discriminator strings", got)
 	}
 	withMeta := replayAgentChunk("s", "id1", text)
 	withMeta.Update.AgentMessageChunk.Meta = map[string]any{"k": strings.Repeat("m", 5000)}

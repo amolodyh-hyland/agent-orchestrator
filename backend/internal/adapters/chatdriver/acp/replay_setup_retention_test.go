@@ -356,3 +356,63 @@ func TestReplaySetupRetentionInvariantsUnderRandomUpdates(t *testing.T) {
 		}
 	}
 }
+
+// The plain-text fast path may only apply when nothing else in the notification
+// can be large: its own envelope metadata and its session id count too. Small
+// text chunks with large envelope metadata must not slip under the budget.
+func TestReplayUpdateBytesCountsEnvelopeMetadataAndSessionID(t *testing.T) {
+	pad := strings.Repeat("m", 50<<10)
+	chunks := map[string]acpsdk.SessionNotification{
+		"user":      replayUserChunk("s", "u1", "hi"),
+		"assistant": replayAgentChunk("s", "a1", "hi"),
+		"thought": {SessionId: "s", Update: acpsdk.SessionUpdate{AgentThoughtChunk: &acpsdk.SessionUpdateAgentThoughtChunk{
+			Content: acpsdk.ContentBlock{Text: &acpsdk.ContentBlockText{Text: "hi"}},
+		}}},
+	}
+	for name, base := range chunks {
+		t.Run(name+" envelope meta", func(t *testing.T) {
+			n := base
+			n.Meta = map[string]any{"pad": pad}
+			if got := replayUpdateBytes(n); got < int64(len(pad)) {
+				t.Fatalf("size = %d; want at least the %d bytes of envelope metadata", got, len(pad))
+			}
+		})
+		t.Run(name+" session id", func(t *testing.T) {
+			n := base
+			n.SessionId = acpsdk.SessionId(strings.Repeat("s", 50<<10))
+			if got := replayUpdateBytes(n); got < 50<<10 {
+				t.Fatalf("size = %d; want at least the 50 KiB session id", got)
+			}
+		})
+	}
+}
+
+// Many small text chunks whose envelopes carry large metadata overflow the
+// budget instead of holding far more than it while staying under the count cap.
+func TestReplayOverflowsOnSmallChunksWithLargeEnvelopeMetadata(t *testing.T) {
+	tinyReplayBudget(t, 1<<20, 50000) // 1 MiB; the count cap is far away
+	c := replayConversation()
+	c.beginHistoryReplayBudgeted("s", true)
+	pad := strings.Repeat("m", 64<<10)
+	for i := 0; i < 40; i++ { // 40 x 64 KiB = 2.5 MiB of envelope metadata
+		n := replayAgentChunk("s", "a", "hi")
+		n.Meta = map[string]any{"pad": pad}
+		c.captureReplayUpdate(n)
+	}
+	c.replayMu.Lock()
+	overflowed := c.replayOverflow
+	c.replayMu.Unlock()
+	if !overflowed {
+		t.Fatal("2.5 MiB of envelope metadata on small chunks did not overflow a 1 MiB budget")
+	}
+}
+
+// An update whose size cannot be measured is counted as large, so the replay
+// fails closed rather than holding an update of unknown size.
+func TestReplayUpdateBytesFailsClosedOnUnmeasurableUpdate(t *testing.T) {
+	unmeasurable := replayAgentChunk("s", "a1", "hi")
+	unmeasurable.Meta = map[string]any{"c": make(chan int)}
+	if got := replayUpdateBytes(unmeasurable); got < 1<<20 {
+		t.Fatalf("unmeasurable update = %d; want a conservative 1 MiB", got)
+	}
+}

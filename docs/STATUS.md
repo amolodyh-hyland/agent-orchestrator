@@ -319,9 +319,11 @@ surface (`npm run sqlc`, `npm run api`).
   **Replay budget:** an ACP `session/load` replay (and its refreshes) is held in memory
   while it loads, so it is capped at
   32 MiB of *decoded payload* or 50,000 updates (not wire bytes). A plain text
-  chunk counts its decoded text bytes, its message id and a 160-byte envelope
-  allowance; chunks with metadata or annotations, images, audio, resources, tool
-  calls and plans count their serialized size. JSON escaping can make the wire
+  chunk with no metadata anywhere (notification, chunk or text block) counts its
+  decoded text bytes, its message id, its session id and a 160-byte envelope
+  allowance; anything with metadata or annotations, images, audio, resources, tool
+  calls and plans count their serialized size, and an update whose size cannot be
+  measured counts as 1 MiB so the replay fails closed. JSON escaping can make the wire
   form larger. 32 MiB is the ceiling AO uses for its other buffers. An over-budget
   replay is an explicit incomplete-load failure, never a partial history. When
   the provider's load itself *succeeded* and only AO's buffer went over budget, an
