@@ -9016,3 +9016,52 @@ func TestACPDriverReplayOverBudgetKeepsOpenSessionWhenAgentCannotResume(t *testi
 		t.Fatalf("ReadHistory = %v, want ErrChatHistoryUnavailable, never a partial history", err)
 	}
 }
+
+// Session setup metadata (the command catalog that enables skills and /compact)
+// is not transcript content. A load that sends it before or after a replay that
+// goes over the budget must still deliver it: the kept session gets no other
+// setup request.
+func TestACPDriverReplayOverBudgetKeepsSessionSetupMetadata(t *testing.T) {
+	catalog := acpsdk.SessionUpdate{AvailableCommandsUpdate: &acpsdk.SessionAvailableCommandsUpdate{
+		SessionUpdate: "available_commands_update",
+		AvailableCommands: []acpsdk.AvailableCommand{
+			{Name: "compact", Description: "Compact the conversation"},
+		},
+	}}
+	overflow := overBudgetReplay(8, 600)
+	tests := []struct {
+		name   string
+		replay []acpsdk.SessionUpdate
+	}{
+		{name: "catalog before overflow", replay: append([]acpsdk.SessionUpdate{catalog}, overflow...)},
+		{name: "catalog after overflow", replay: append(append([]acpsdk.SessionUpdate{}, overflow...), catalog)},
+		{name: "catalog inside overflow", replay: append(append(append([]acpsdk.SessionUpdate{}, overflow[:4]...), catalog), overflow[4:]...)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tinyReplayBudget(t, 2048, 1000)
+			agent := &fakeAgent{capabilities: &acpsdk.AgentCapabilities{LoadSession: true}}
+			agent.loadUpdates = tt.replay
+			driver := newHistoryFallbackDriver(agent)
+			conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+				ProviderConversationID: "provider-session-1",
+				WorkspacePath:          t.TempDir(),
+				HistoryOptional:        true,
+			})
+			if err != nil {
+				t.Fatalf("Resume over budget = %v, want the open session kept", err)
+			}
+			defer conv.Close()
+			skills := awaitSkillCount(t, conv.(ports.ChatSkillLister), 1)
+			if skills[0].Name != "compact" {
+				t.Fatalf("skills = %#v, want the advertised /compact", skills)
+			}
+			if !conv.Capabilities()[ports.ChatCapabilityCompaction] {
+				t.Fatal("compaction was not enabled although the load advertised /compact")
+			}
+			if _, err := conv.(ports.ChatHistoryReader).ReadHistory(context.Background()); !errors.Is(err, ports.ErrChatHistoryUnavailable) {
+				t.Fatalf("ReadHistory = %v, want ErrChatHistoryUnavailable, never a partial history", err)
+			}
+		})
+	}
+}
