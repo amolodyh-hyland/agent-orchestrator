@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { fixtureRoot } from "./noetaxis-macos-fixture-registry.mjs";
 
 export const fixtureRevision = "ab2b4da93000000000000000000000000000000000";
-export const fixtureMulticaRevision = "2e31e5c9d74606a146622f9090d30dbeff969c50";
+export const fixtureMulticaRevision = "9387fb9a9c8aeca09bc84f501bba52edb3b30e2e";
 const states = new Map();
 
 export function daemonBuildEnv() { return { CGO_ENABLED: "1" }; }
