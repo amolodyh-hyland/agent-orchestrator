@@ -445,7 +445,10 @@ type conversation struct {
 	// replayMetaLatest maps each setup field to the index of the newest retained
 	// update carrying it; such an update is evicted only as a last resort.
 	replayMetaLatest map[string]int
-	replayOverflow   bool
+	// replayDropped counts evicted slots still sitting in replayUpdates; they are
+	// compacted away once they are numerous (see compactReplayUpdatesLocked).
+	replayDropped  int
+	replayOverflow bool
 	// replayBudgeted is set for an ACP session/load capture, the only capture the
 	// byte and update budget applies to.
 	replayBudgeted bool

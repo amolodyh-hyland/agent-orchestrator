@@ -253,6 +253,12 @@ func (c *conversation) captureReplayUpdateFrom(params acpsdk.SessionNotification
 	if c.replayOverflow && content {
 		return true
 	}
+	if budgeted && !content && metaSize > maxReplayMetadataBytes {
+		// It cannot fit the setup bound on its own: reject it before it changes
+		// any retention state, so it cannot evict a valid catalog.
+		c.log.Warn("dropped an oversized ACP setup update during session/load replay", "bytes", metaSize, "limit", maxReplayMetadataBytes)
+		return true
+	}
 	update := replayUpdate{params: params, eventIndex: eventIndex, meta: budgeted && !content, size: metaSize}
 	if update.meta {
 		update.keys = metaKeys(params.Update)
@@ -296,37 +302,89 @@ func metaKeys(update acpsdk.SessionUpdate) []string {
 }
 
 // retainReplayMetadataLocked tracks the setup update at index and, while the
-// count or byte bound is exceeded, evicts retained updates: first the oldest one
-// every field of which has a newer update, and only when each retained update is
-// the newest for some field, the oldest of those. The bound always holds.
+// count or byte bound is exceeded, evicts: the oldest retained update every
+// field of which has a newer update, or, when every retained update is the
+// newest of some field, the newcomer itself. The sole snapshot of another field
+// is never evicted to make room, and the bound always holds.
 func (c *conversation) retainReplayMetadataLocked(index int) {
 	if c.replayMetaLatest == nil {
 		c.replayMetaLatest = map[string]int{}
 	}
-	c.replayMetaQueue = append(c.replayMetaQueue, index)
-	c.replayMetaBytes += c.replayUpdates[index].size
-	for _, key := range c.replayUpdates[index].keys {
+	newcomer := &c.replayUpdates[index]
+	previous := make(map[string]int, len(newcomer.keys))
+	for _, key := range newcomer.keys {
+		if old, ok := c.replayMetaLatest[key]; ok {
+			previous[key] = old
+		}
 		c.replayMetaLatest[key] = index
 	}
-	for len(c.replayMetaQueue) > 0 &&
-		(len(c.replayMetaQueue) > maxReplayMetadata || c.replayMetaBytes > maxReplayMetadataBytes) {
-		victim := 0 // position in the queue; the oldest unless a superseded one exists
+	c.replayMetaQueue = append(c.replayMetaQueue, index)
+	c.replayMetaBytes += newcomer.size
+	for len(c.replayMetaQueue) > maxReplayMetadata || c.replayMetaBytes > maxReplayMetadataBytes {
+		victim := -1
 		for position, candidate := range c.replayMetaQueue {
-			if c.supersededLocked(candidate) {
+			if candidate != index && c.supersededLocked(candidate) {
 				victim = position
 				break
 			}
 		}
-		evicted := c.replayMetaQueue[victim]
-		c.replayMetaQueue = append(c.replayMetaQueue[:victim], c.replayMetaQueue[victim+1:]...)
-		c.replayMetaBytes -= c.replayUpdates[evicted].size
-		for _, key := range c.replayUpdates[evicted].keys {
-			if c.replayMetaLatest[key] == evicted {
-				delete(c.replayMetaLatest, key)
+		if victim < 0 {
+			// Nothing superseded to give up: reject the newcomer, restoring the
+			// previous newest snapshot of each of its fields.
+			keys := newcomer.keys
+			c.evictReplayMetadataLocked(len(c.replayMetaQueue) - 1)
+			for _, key := range keys {
+				if old, ok := previous[key]; ok {
+					c.replayMetaLatest[key] = old
+				}
 			}
+			break
 		}
-		c.replayUpdates[evicted] = replayUpdate{dropped: true}
+		c.evictReplayMetadataLocked(victim)
 	}
+	c.compactReplayUpdatesLocked()
+}
+
+// evictReplayMetadataLocked removes the setup update at queue position
+// position, leaving a tombstone in replayUpdates until compaction.
+func (c *conversation) evictReplayMetadataLocked(position int) {
+	evicted := c.replayMetaQueue[position]
+	c.replayMetaQueue = append(c.replayMetaQueue[:position], c.replayMetaQueue[position+1:]...)
+	c.replayMetaBytes -= c.replayUpdates[evicted].size
+	for _, key := range c.replayUpdates[evicted].keys {
+		if latest, ok := c.replayMetaLatest[key]; ok && latest == evicted {
+			delete(c.replayMetaLatest, key)
+		}
+	}
+	c.replayUpdates[evicted] = replayUpdate{dropped: true}
+	c.replayDropped++
+}
+
+// compactReplayUpdatesLocked removes tombstones once they are at least 64 and
+// half of the buffer, so the buffer follows the retained updates rather than
+// the number received, at amortized constant cost per update. Arrival order is
+// kept and the queue and latest indexes are remapped.
+func (c *conversation) compactReplayUpdatesLocked() {
+	if c.replayDropped < 64 || c.replayDropped*2 < len(c.replayUpdates) {
+		return
+	}
+	remap := make([]int, len(c.replayUpdates))
+	compact := make([]replayUpdate, 0, len(c.replayUpdates)-c.replayDropped)
+	for i, update := range c.replayUpdates {
+		if update.dropped {
+			remap[i] = -1
+			continue
+		}
+		remap[i] = len(compact)
+		compact = append(compact, update)
+	}
+	for position, index := range c.replayMetaQueue {
+		c.replayMetaQueue[position] = remap[index]
+	}
+	for key, index := range c.replayMetaLatest {
+		c.replayMetaLatest[key] = remap[index]
+	}
+	c.replayUpdates, c.replayDropped = compact, 0
 }
 
 // supersededLocked reports a retained update every field of which has a newer
@@ -358,6 +416,7 @@ func (c *conversation) keepReplayMetadataLocked() {
 		}
 	}
 	c.replayUpdates, c.replayMetaQueue, c.replayMetaBytes, c.replayMetaLatest = kept, queue, bytes, latest
+	c.replayDropped = 0
 }
 
 func (c *conversation) drainAndFinishReplay(ctx context.Context) error {
@@ -368,7 +427,7 @@ func (c *conversation) drainAndFinishReplay(ctx context.Context) error {
 		c.replayMu.Lock()
 		raw := c.replayUpdates
 		c.replayUpdates = nil
-		c.replayMetaQueue, c.replayMetaBytes, c.replayMetaLatest = nil, 0, nil
+		c.replayMetaQueue, c.replayMetaBytes, c.replayMetaLatest, c.replayDropped = nil, 0, nil, 0
 		if len(raw) == 0 && c.replayOverflow {
 			// Every retained setup update has been applied; the transcript was
 			// discarded whole. The caller aborts the capture.
@@ -387,6 +446,9 @@ func (c *conversation) drainAndFinishReplay(ctx context.Context) error {
 		for i := range raw {
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			if raw[i].dropped {
+				continue // an evicted setup slot not yet compacted away
 			}
 			// SDK handler errors are log-only; preserve that behavior.
 			if err := c.processUpdateFrom(raw[i].params, raw[i].eventIndex); err != nil {
@@ -451,7 +513,7 @@ func (c *conversation) beginHistoryReplayBudgeted(sessionID string, budgeted boo
 	c.replaying = true
 	c.replayBudgeted = budgeted
 	c.replayUpdates = nil
-	c.replayMetaQueue, c.replayMetaBytes, c.replayMetaLatest = nil, 0, nil
+	c.replayMetaQueue, c.replayMetaBytes, c.replayMetaLatest, c.replayDropped = nil, 0, nil, 0
 	c.replayBytes, c.replayCount, c.replayOverflow = 0, 0, false
 
 	c.mu.Lock()
@@ -476,7 +538,7 @@ func (c *conversation) abortHistoryReplay() {
 	defer c.replayMu.Unlock()
 	c.replaying = false
 	c.replayUpdates = nil
-	c.replayMetaQueue, c.replayMetaBytes, c.replayMetaLatest = nil, 0, nil
+	c.replayMetaQueue, c.replayMetaBytes, c.replayMetaLatest, c.replayDropped = nil, 0, nil, 0
 	c.replayBytes, c.replayCount, c.replayOverflow = 0, 0, false
 
 	c.historyMu.Lock()
