@@ -442,7 +442,10 @@ type conversation struct {
 	// updates, oldest first, and replayMetaBytes their total serialized size.
 	replayMetaQueue []int
 	replayMetaBytes int64
-	replayOverflow  bool
+	// replayMetaLatest maps each setup field to the index of the newest retained
+	// update carrying it; such an update is evicted only as a last resort.
+	replayMetaLatest map[string]int
+	replayOverflow   bool
 	// replayBudgeted is set for an ACP session/load capture, the only capture the
 	// byte and update budget applies to.
 	replayBudgeted bool
@@ -462,6 +465,8 @@ type replayUpdate struct {
 	meta    bool
 	size    int64
 	dropped bool
+	// keys are the independent setup fields this update carries (see metaKeys).
+	keys []string
 }
 
 var _ ports.ChatConversation = (*conversation)(nil)

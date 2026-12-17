@@ -9126,3 +9126,49 @@ func TestReplaySetupMetadataIsBoundedThroughoutTheLoad(t *testing.T) {
 		})
 	}
 }
+
+// A shared tail of setup updates must not evict the only copy of an independent
+// setup field: an agent that advertises /compact once and then sends more than
+// the retention count of unrelated updates keeps its skills and compaction,
+// with or without a transcript overflow.
+func TestACPDriverReplayKeepsLatestOfEachSetupFieldUnderUnrelatedUpdates(t *testing.T) {
+	catalog := acpsdk.SessionUpdate{AvailableCommandsUpdate: &acpsdk.SessionAvailableCommandsUpdate{
+		SessionUpdate:     "available_commands_update",
+		AvailableCommands: []acpsdk.AvailableCommand{{Name: "compact", Description: "Compact the conversation"}},
+	}}
+	usage := func(n int) acpsdk.SessionUpdate {
+		return acpsdk.SessionUpdate{UsageUpdate: &acpsdk.SessionUsageUpdate{SessionUpdate: "usage_update", Used: n, Size: 1000}}
+	}
+	for _, overflow := range []bool{false, true} {
+		name := "transcript within budget"
+		if overflow {
+			name = "transcript overflows"
+		}
+		t.Run(name, func(t *testing.T) {
+			replay := []acpsdk.SessionUpdate{catalog}
+			if overflow {
+				tinyReplayBudget(t, 2048, 1000)
+				replay = append(replay, overBudgetReplay(8, 600)...)
+			}
+			for i := 0; i < 300; i++ {
+				replay = append(replay, usage(i))
+			}
+			agent := &fakeAgent{capabilities: &acpsdk.AgentCapabilities{LoadSession: true}}
+			agent.loadUpdates = replay
+			driver := newHistoryFallbackDriver(agent)
+			conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+				ProviderConversationID: "provider-session-1",
+				WorkspacePath:          t.TempDir(),
+				HistoryOptional:        true,
+			})
+			if err != nil {
+				t.Fatalf("Resume = %v", err)
+			}
+			defer conv.Close()
+			skills := awaitSkillCount(t, conv.(ports.ChatSkillLister), 1)
+			if skills[0].Name != "compact" || !conv.Capabilities()[ports.ChatCapabilityCompaction] {
+				t.Fatalf("skills = %#v, compaction = %v; the only catalog was evicted", skills, conv.Capabilities()[ports.ChatCapabilityCompaction])
+			}
+		})
+	}
+}

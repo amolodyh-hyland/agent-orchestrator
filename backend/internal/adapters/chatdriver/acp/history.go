@@ -253,27 +253,91 @@ func (c *conversation) captureReplayUpdateFrom(params acpsdk.SessionNotification
 	if c.replayOverflow && content {
 		return true
 	}
-	c.replayUpdates = append(c.replayUpdates, replayUpdate{
-		params: params, eventIndex: eventIndex, meta: budgeted && !content, size: metaSize,
-	})
+	update := replayUpdate{params: params, eventIndex: eventIndex, meta: budgeted && !content, size: metaSize}
+	if update.meta {
+		update.keys = metaKeys(params.Update)
+	}
+	c.replayUpdates = append(c.replayUpdates, update)
 	if budgeted && !content {
 		c.retainReplayMetadataLocked(len(c.replayUpdates) - 1)
 	}
 	return true
 }
 
-// retainReplayMetadataLocked tracks the setup update at index and evicts the
-// oldest retained ones until the count and byte bounds hold again.
+// metaKeys names the independent setup fields an update carries. Each is a
+// snapshot, so only the newest update per field matters; an update that carries
+// several fields (session info's title and timestamp) is needed until every one
+// of them has a newer update.
+func metaKeys(update acpsdk.SessionUpdate) []string {
+	switch {
+	case update.AvailableCommandsUpdate != nil:
+		return []string{"commands"}
+	case update.CurrentModeUpdate != nil:
+		return []string{"mode"}
+	case update.ConfigOptionUpdate != nil:
+		return []string{"config"}
+	case update.UsageUpdate != nil:
+		return []string{"usage"}
+	case update.SessionInfoUpdate != nil:
+		var keys []string
+		if update.SessionInfoUpdate.Title != nil {
+			keys = append(keys, "info.title")
+		}
+		if update.SessionInfoUpdate.UpdatedAt != nil {
+			keys = append(keys, "info.updatedAt")
+		}
+		if len(keys) == 0 {
+			keys = append(keys, "info.meta")
+		}
+		return keys
+	default:
+		return []string{"other"}
+	}
+}
+
+// retainReplayMetadataLocked tracks the setup update at index and, while the
+// count or byte bound is exceeded, evicts retained updates: first the oldest one
+// every field of which has a newer update, and only when each retained update is
+// the newest for some field, the oldest of those. The bound always holds.
 func (c *conversation) retainReplayMetadataLocked(index int) {
+	if c.replayMetaLatest == nil {
+		c.replayMetaLatest = map[string]int{}
+	}
 	c.replayMetaQueue = append(c.replayMetaQueue, index)
 	c.replayMetaBytes += c.replayUpdates[index].size
+	for _, key := range c.replayUpdates[index].keys {
+		c.replayMetaLatest[key] = index
+	}
 	for len(c.replayMetaQueue) > 0 &&
 		(len(c.replayMetaQueue) > maxReplayMetadata || c.replayMetaBytes > maxReplayMetadataBytes) {
-		oldest := c.replayMetaQueue[0]
-		c.replayMetaQueue = c.replayMetaQueue[1:]
-		c.replayMetaBytes -= c.replayUpdates[oldest].size
-		c.replayUpdates[oldest] = replayUpdate{dropped: true}
+		victim := 0 // position in the queue; the oldest unless a superseded one exists
+		for position, candidate := range c.replayMetaQueue {
+			if c.supersededLocked(candidate) {
+				victim = position
+				break
+			}
+		}
+		evicted := c.replayMetaQueue[victim]
+		c.replayMetaQueue = append(c.replayMetaQueue[:victim], c.replayMetaQueue[victim+1:]...)
+		c.replayMetaBytes -= c.replayUpdates[evicted].size
+		for _, key := range c.replayUpdates[evicted].keys {
+			if c.replayMetaLatest[key] == evicted {
+				delete(c.replayMetaLatest, key)
+			}
+		}
+		c.replayUpdates[evicted] = replayUpdate{dropped: true}
 	}
+}
+
+// supersededLocked reports a retained update every field of which has a newer
+// retained update.
+func (c *conversation) supersededLocked(index int) bool {
+	for _, key := range c.replayUpdates[index].keys {
+		if latest, ok := c.replayMetaLatest[key]; ok && latest == index {
+			return false
+		}
+	}
+	return true
 }
 
 // keepReplayMetadataLocked drops transcript content on overflow and keeps the
@@ -281,15 +345,19 @@ func (c *conversation) retainReplayMetadataLocked(index int) {
 func (c *conversation) keepReplayMetadataLocked() {
 	kept := make([]replayUpdate, 0, len(c.replayMetaQueue))
 	queue := make([]int, 0, len(c.replayMetaQueue))
+	latest := map[string]int{}
 	var bytes int64
 	for _, update := range c.replayUpdates {
 		if update.meta && !update.dropped {
+			for _, key := range update.keys {
+				latest[key] = len(kept)
+			}
 			queue = append(queue, len(kept))
 			kept = append(kept, update)
 			bytes += update.size
 		}
 	}
-	c.replayUpdates, c.replayMetaQueue, c.replayMetaBytes = kept, queue, bytes
+	c.replayUpdates, c.replayMetaQueue, c.replayMetaBytes, c.replayMetaLatest = kept, queue, bytes, latest
 }
 
 func (c *conversation) drainAndFinishReplay(ctx context.Context) error {
@@ -300,7 +368,7 @@ func (c *conversation) drainAndFinishReplay(ctx context.Context) error {
 		c.replayMu.Lock()
 		raw := c.replayUpdates
 		c.replayUpdates = nil
-		c.replayMetaQueue, c.replayMetaBytes = nil, 0
+		c.replayMetaQueue, c.replayMetaBytes, c.replayMetaLatest = nil, 0, nil
 		if len(raw) == 0 && c.replayOverflow {
 			// Every retained setup update has been applied; the transcript was
 			// discarded whole. The caller aborts the capture.
@@ -383,7 +451,7 @@ func (c *conversation) beginHistoryReplayBudgeted(sessionID string, budgeted boo
 	c.replaying = true
 	c.replayBudgeted = budgeted
 	c.replayUpdates = nil
-	c.replayMetaQueue, c.replayMetaBytes = nil, 0
+	c.replayMetaQueue, c.replayMetaBytes, c.replayMetaLatest = nil, 0, nil
 	c.replayBytes, c.replayCount, c.replayOverflow = 0, 0, false
 
 	c.mu.Lock()
@@ -408,7 +476,7 @@ func (c *conversation) abortHistoryReplay() {
 	defer c.replayMu.Unlock()
 	c.replaying = false
 	c.replayUpdates = nil
-	c.replayMetaQueue, c.replayMetaBytes = nil, 0
+	c.replayMetaQueue, c.replayMetaBytes, c.replayMetaLatest = nil, 0, nil
 	c.replayBytes, c.replayCount, c.replayOverflow = 0, 0, false
 
 	c.historyMu.Lock()
