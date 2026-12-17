@@ -37,6 +37,21 @@ type legacyACPTransport struct {
 	// clientCapabilities are added to the initialize request: capabilities
 	// the pinned SDK's ClientCapabilities has no field for.
 	clientCapabilities map[string]any
+	// loads records the wire-level fate of the latest session/load request per
+	// session id, so a caller can tell a response frame for ITS load from an error
+	// the SDK built locally (peer disconnect, write failure) with the same
+	// JSON-RPC code. It is keyed by session because a child session load shares
+	// the connection with its parent's and must not overwrite it.
+	loads map[string]*loadWireState
+	// loadSessions maps an in-flight session/load request id to its session id.
+	loadSessions map[string]string
+}
+
+// loadWireState is guarded by legacyACPTransport.mu.
+type loadWireState struct {
+	requestID string // raw JSON-RPC id of this session's latest session/load request
+	answered  bool   // a response frame carrying that id was received
+	errorCode int    // that response's error code; 0 for a success response
 }
 
 type lockedWriteCloser struct {
@@ -134,6 +149,13 @@ func (t *legacyACPTransport) intercept(line []byte, notification func(string, js
 	if err := json.Unmarshal(line, &envelope); err != nil {
 		return false
 	}
+	if envelope.Method == "" && len(envelope.ID) > 0 && (len(envelope.Result) > 0 || envelope.Error != nil) {
+		code := 0
+		if envelope.Error != nil {
+			code = envelope.Error.Code
+		}
+		t.noteLoadResponse(envelope.ID, code)
+	}
 	if (len(envelope.ID) == 0 || bytes.Equal(envelope.ID, []byte("null"))) &&
 		envelope.Method != "" && notification(envelope.Method, envelope.Params) {
 		return true
@@ -185,6 +207,67 @@ func (t *legacyACPTransport) intercept(line []byte, notification func(string, js
 		}
 	}
 	return false
+}
+
+// noteOutboundLoad remembers an outgoing session/load request by its id and
+// session, and forgets the fate of that session's previous load.
+func (t *legacyACPTransport) noteOutboundLoad(data []byte) {
+	if !bytes.Contains(data, []byte(`"`+acpsdk.AgentMethodSessionLoad+`"`)) {
+		return
+	}
+	var frame struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+		Params struct {
+			SessionID string `json:"sessionId"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(data, &frame) != nil || frame.Method != acpsdk.AgentMethodSessionLoad ||
+		len(frame.ID) == 0 || frame.Params.SessionID == "" {
+		return
+	}
+	id := string(bytes.TrimSpace(frame.ID))
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.loads == nil {
+		t.loads = map[string]*loadWireState{}
+		t.loadSessions = map[string]string{}
+	}
+	if previous := t.loads[frame.Params.SessionID]; previous != nil {
+		delete(t.loadSessions, previous.requestID)
+	}
+	t.loads[frame.Params.SessionID] = &loadWireState{requestID: id}
+	t.loadSessions[id] = frame.Params.SessionID
+}
+
+func (t *legacyACPTransport) noteLoadResponse(id json.RawMessage, code int) {
+	key := string(bytes.TrimSpace(id))
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	sessionID, ok := t.loadSessions[key]
+	if !ok {
+		return
+	}
+	delete(t.loadSessions, key)
+	if state := t.loads[sessionID]; state != nil && state.requestID == key {
+		state.answered, state.errorCode = true, code
+	}
+}
+
+// loadAnswer reports whether the provider put a response frame for the latest
+// session/load request of sessionID on the wire, and that response's error code
+// (0 for a success). It is positive evidence of a provider answer; an error the
+// SDK built itself leaves it false.
+func (t *legacyACPTransport) loadAnswer(sessionID string) (answered bool, errorCode int) {
+	if t == nil {
+		return false, 0
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if state := t.loads[sessionID]; state != nil {
+		return state.answered, state.errorCode
+	}
+	return false, 0
 }
 
 func (t *legacyACPTransport) modelState() *legacySessionModelState {
@@ -311,6 +394,7 @@ type permissionResponseRewriter struct {
 
 func (r *permissionResponseRewriter) Write(data []byte) (int, error) {
 	if r.transport != nil {
+		r.transport.noteOutboundLoad(data)
 		data = r.transport.rewriteInitialize(data)
 		if r.transport.hasPendingAnswers() {
 			data = r.transport.rewriteResponse(data)

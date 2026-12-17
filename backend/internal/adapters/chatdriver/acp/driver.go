@@ -26,7 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
-const handshakeTimeout = ports.ChatStartHandshakeLimit
+var handshakeTimeout = ports.ChatStartHandshakeLimit // var only so tests can shorten it
 
 // Launch describes one ACP agent process. Command may be either AO's packaged
 // protocol bridge or the exact user-installed provider executable resolved by
@@ -986,15 +986,68 @@ func (d *Driver) resumeSession(
 		resp, err := historyConversation.loadHistory(resumeCtx)
 		contextErr := resumeCtx.Err()
 		d.logStartStage(launchCfg.SessionID, "session_load", loadStarted, err)
-		if err != nil {
+		if err != nil && d.keepsOpenSessionWithoutReplay(ctx, resumeCtx, cfg, err) {
+			// The provider's load succeeded and the session is open; only AO's
+			// replay buffer went over its bound. Keep the session and the load
+			// response, discard the whole replay (never a partial history), and
+			// leave AO's durable history untouched. No session/resume is needed,
+			// so an agent that advertises none keeps restoring.
+			d.log.Warn("chat: ACP session/load replay over budget; keeping the open session without transcript replay",
+				"sessionID", cfg.SessionID, "harness", d.cfg.Harness, "err", err)
+			historyConversation = nil
+			conv.skipHistoryReplay()
+			configOptions = resp.ConfigOptions
+			modes = resp.Modes
+		} else if err != nil {
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
 			}
-			conv.discard()
-			return nil, resumeLoadError(contextErr, err)
+			if !d.canResumeWithoutHistory(ctx, resumeCtx, conv, init, cfg, err) {
+				conv.discard()
+				loadErr := resumeLoadError(contextErr, err)
+				if cfg.HistoryOptional && !cfg.ReconnectOnly && ctx.Err() == nil && contextErr != nil {
+					loadErr = errors.Errorf("%w; the transcript replay was cut before the provider settled it, "+
+						"so its remaining frames cannot be isolated from a live session and AO did not resume "+
+						"automatically. AO's history is intact: retry Resume, and if it repeats, repair or move "+
+						"aside a copy of the provider transcript (docs/STATUS.md, restore with an unreadable "+
+						"provider transcript)", loadErr)
+				}
+				return nil, loadErr
+			}
+			// The provider answered the load (an error response, or a replay over
+			// AO's bound after a completed response). The SDK returns a response
+			// only after every frame that preceded it has been processed, so
+			// nothing of that replay is still in flight. AO's own rows are intact
+			// and the provider can still resume the conversation's model context:
+			// resume without the replay; typed history then reads as unavailable,
+			// which a non-required import tolerates. Nothing durable changes, and
+			// the next start tries the load again.
+			d.log.Warn("chat: ACP session/load failed; resuming without transcript replay",
+				"sessionID", cfg.SessionID, "harness", d.cfg.Harness, "err", err)
+			historyConversation = nil
+			conv.skipHistoryReplay()
+			resumeCtx, cancel = context.WithTimeout(ctx, handshakeTimeout)
+			defer cancel()
+			resumeStarted := time.Now()
+			resp, err := conv.conn.ResumeSession(resumeCtx, acpsdk.ResumeSessionRequest{
+				Meta:                  meta,
+				SessionId:             acpsdk.SessionId(cfg.ProviderConversationID),
+				Cwd:                   cfg.WorkspacePath,
+				AdditionalDirectories: additional,
+				McpServers:            mcpServers,
+			})
+			resumeContextErr := resumeCtx.Err()
+			d.logStartStage(launchCfg.SessionID, "session_resume_after_load_failure", resumeStarted, err)
+			if err != nil {
+				conv.discard()
+				return nil, resumeSessionError(resumeContextErr, err)
+			}
+			configOptions = resp.ConfigOptions
+			modes = resp.Modes
+		} else {
+			configOptions = resp.ConfigOptions
+			modes = resp.Modes
 		}
-		configOptions = resp.ConfigOptions
-		modes = resp.Modes
 	} else {
 		resumeStarted := time.Now()
 		resp, err := conv.conn.ResumeSession(resumeCtx, acpsdk.ResumeSessionRequest{
@@ -1743,6 +1796,56 @@ func normalizeACPError(operation string, err error) error {
 		return errors.Errorf("%s: %w", operation, promptStalledError{err})
 	}
 	return errors.Errorf("%s: %w", operation, err)
+}
+
+// keepsOpenSessionWithoutReplay reports a load that completed successfully and
+// only exceeded AO's replay budget while the caller treats the replay as
+// optional. A required replay keeps the explicit overflow error.
+func (d *Driver) keepsOpenSessionWithoutReplay(ctx, loadCtx context.Context, cfg ports.ChatResumeConfig, loadErr error) bool {
+	return errors.Is(loadErr, ports.ErrChatHistoryLoadFailed) && cfg.HistoryOptional && !cfg.ReconnectOnly &&
+		ctx.Err() == nil && loadCtx.Err() == nil
+}
+
+// canResumeWithoutHistory reports whether a failed session/load may be replaced
+// by a session/resume of the same provider conversation: the caller said the
+// replay is optional, this is not a health-check reconnect, the agent
+// advertises session/resume, and the load SETTLED. Settled needs evidence: the
+// load's own context was still live AND the provider's error response for this
+// load was seen on the wire (a -32603 alone also covers a send failure or a peer
+// that disconnected first). A replay over AO's bound after a SUCCESSFUL load
+// needs no resume at all; see keepsOpenSessionWithoutReplay. The SDK has then
+// processed every frame that preceded it. A load cut by its bound or
+// by the caller may still be streaming replay frames that nothing isolates from
+// a live session, so it never falls back. A missing session and a login demand
+// keep their existing outcomes.
+func (d *Driver) canResumeWithoutHistory(ctx, loadCtx context.Context, conv *conversation, init acpsdk.InitializeResponse, cfg ports.ChatResumeConfig, loadErr error) bool {
+	if !cfg.HistoryOptional || cfg.ReconnectOnly || init.AgentCapabilities.SessionCapabilities.Resume == nil {
+		return false
+	}
+	if ctx.Err() != nil || loadCtx.Err() != nil {
+		return false
+	}
+	if isACPAuthRequired(loadErr) || isACPResourceNotFound(loadErr) {
+		return false
+	}
+	// A -32603 alone does not show the provider answered: the SDK builds the
+	// same code when the request cannot be sent or the peer disconnects before a
+	// response, and a provider handler can return it with the same error field.
+	// Require the provider's own error response for THIS load on the wire, and a
+	// connection still alive, so every frame before it has been delivered.
+	if !isACPInternalError(loadErr) {
+		return false
+	}
+	answered, code := conv.legacyWire.loadAnswer(cfg.ProviderConversationID)
+	if !answered || code != -32603 {
+		return false
+	}
+	select {
+	case <-conv.conn.Done():
+		return false
+	default:
+		return true
+	}
 }
 
 // normalizeACPLoadError normalizes a failed ACP session/load whose calling

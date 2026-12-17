@@ -858,6 +858,13 @@ type fakeAgent struct {
 	loadStarted       chan struct{}
 	failLoadFrom      int   // LoadSession calls >= this number return failLoadErr
 	failLoadErr       error // the SDK coerces a plain error into -32603
+	// loadEmitFirst streams loadUpdates before a failing or blocking load
+	// answers, the way a provider dies partway through a replay.
+	loadEmitFirst bool
+	// dieOnLoad closes the provider's output instead of answering a session/load,
+	// the way a provider process exits mid-request: the SDK then builds its own
+	// -32603 ("peer disconnected before response") while AO's context is live.
+	dieOnLoad bool
 	// rejectReload answers a session/load of an already loaded, unclosed
 	// session with Copilot's "already loaded" error.
 	rejectReload        bool
@@ -1210,7 +1217,21 @@ func (a *fakeAgent) LoadSession(ctx context.Context, params acpsdk.LoadSessionRe
 		return acpsdk.LoadSessionResponse{}, acpsdk.NewInvalidParams("Session " + string(params.SessionId) + " is already loaded")
 	}
 	a.sessionOpen = true
+	emitFirst := a.loadEmitFirst
 	a.mu.Unlock()
+	if emitFirst && (failLoad || block) {
+		for _, update := range updates {
+			if err := a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: update}); err != nil {
+				return acpsdk.LoadSessionResponse{}, err
+			}
+		}
+	}
+	if a.dieOnLoad {
+		if closer, ok := a.wire.(io.Closer); ok {
+			_ = closer.Close()
+		}
+		return acpsdk.LoadSessionResponse{}, errors.New("provider exited")
+	}
 	if failLoad {
 		return acpsdk.LoadSessionResponse{}, failLoadErr
 	}
@@ -2593,6 +2614,472 @@ func TestACPDriverResumeMapsProviderInternalLoadErrorToLoadFailed(t *testing.T) 
 	})
 	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, ports.ErrChatHistoryLoadFailed) {
 		t.Fatalf("Resume error = %v, want ErrChatResumeFailed wrapping ErrChatHistoryLoadFailed", err)
+	}
+}
+
+// An orchestrator whose transcript can no longer be replayed (a provider
+// -32603, or a load past its bound on a huge transcript) must still restart
+// when the replay is optional and the agent can resume the same conversation:
+// AO's durable rows are the history, so the load failure may not strand it.
+func TestACPDriverResumeFallsBackToSessionResumeWhenOptionalReplayFails(t *testing.T) {
+	agent := &fakeAgent{
+		capabilities: &acpsdk.AgentCapabilities{
+			LoadSession:         true,
+			SessionCapabilities: acpsdk.SessionCapabilities{Resume: &acpsdk.SessionResumeCapabilities{}},
+		},
+		failLoadFrom: 1,
+		failLoadErr:  errors.New("transcript replay failed"),
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+		HistoryOptional:        true,
+	})
+	if err != nil {
+		t.Fatalf("Resume with an optional replay = %v, want a resumed conversation", err)
+	}
+	defer conv.Close()
+	agent.mu.Lock()
+	loads, resumes, resumedID := agent.loadCalls, agent.resumeCalls, agent.resumeParams.SessionId
+	agent.mu.Unlock()
+	if loads != 1 || resumes != 1 || string(resumedID) != "provider-session-1" {
+		t.Fatalf("load calls = %d, resume calls = %d, resumed id = %q; want one failed load then one resume of the same session", loads, resumes, resumedID)
+	}
+	reader, ok := conv.(ports.ChatHistoryReader)
+	if !ok {
+		t.Fatalf("conversation %T does not read history", conv)
+	}
+	if _, err := reader.ReadHistory(context.Background()); !errors.Is(err, ports.ErrChatHistoryUnavailable) {
+		t.Fatalf("ReadHistory = %v, want ErrChatHistoryUnavailable so a non-required import skips the replay", err)
+	}
+	if _, refreshable := conv.(ports.ChatHistoryRefresher); refreshable {
+		t.Fatalf("a conversation that skipped its replay must not offer refresh")
+	}
+}
+
+// The fallback is for a provider-side replay failure only. A required replay,
+// an agent with no session/resume and a login demand keep their existing
+// outcome: a failed resume is not turned into a silent success.
+func TestACPDriverResumeKeepsLoadFailureWhenFallbackDoesNotApply(t *testing.T) {
+	resume := acpsdk.SessionCapabilities{Resume: &acpsdk.SessionResumeCapabilities{}}
+	tests := []struct {
+		name     string
+		caps     acpsdk.SessionCapabilities
+		loadErr  error
+		optional bool
+	}{
+		{name: "replay required", caps: resume, loadErr: errors.New("replay failed")},
+		{name: "agent cannot resume", caps: acpsdk.SessionCapabilities{}, loadErr: errors.New("replay failed"), optional: true},
+		{name: "login required", caps: resume, loadErr: acpsdk.NewAuthRequired(nil), optional: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent := &fakeAgent{
+				capabilities: &acpsdk.AgentCapabilities{LoadSession: true, SessionCapabilities: tt.caps},
+				failLoadFrom: 1,
+				failLoadErr:  tt.loadErr,
+			}
+			driver := New(Config{
+				Harness:      domain.HarnessClaudeCode,
+				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+				Probe:        func(context.Context) error { return nil },
+				Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			driver.useTestProcess(fakeSpawn(agent))
+
+			_, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+				ProviderConversationID: "provider-session-1",
+				WorkspacePath:          t.TempDir(),
+				HistoryOptional:        tt.optional,
+			})
+			if !errors.Is(err, ports.ErrChatResumeFailed) {
+				t.Fatalf("Resume error = %v, want ErrChatResumeFailed", err)
+			}
+			agent.mu.Lock()
+			resumes := agent.resumeCalls
+			agent.mu.Unlock()
+			if resumes != 0 {
+				t.Fatalf("session/resume calls = %d, want none", resumes)
+			}
+		})
+	}
+}
+
+func newHistoryFallbackDriver(agent *fakeAgent) *Driver {
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+	return driver
+}
+
+func resumableLoadAgent() *fakeAgent {
+	return &fakeAgent{capabilities: &acpsdk.AgentCapabilities{
+		LoadSession:         true,
+		SessionCapabilities: acpsdk.SessionCapabilities{Resume: &acpsdk.SessionResumeCapabilities{}},
+	}}
+}
+
+// A load that never finishes (a huge transcript) is cut by the setup bound. A
+// cut load may still be streaming replay frames that nothing isolates from a live
+// session, so it never falls back: the resume fails closed with an actionable,
+// non-destructive error and no resume, fresh session or projection happens.
+func TestACPDriverResumeFailsClosedWhenLoadIsCutByItsBound(t *testing.T) {
+	previous := handshakeTimeout
+	handshakeTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { handshakeTimeout = previous })
+	agent := resumableLoadAgent()
+	agent.loadUpdates = overBudgetReplay(4, 32)
+	agent.loadEmitFirst = true
+	agent.blockLoadCall = 1
+	driver := newHistoryFallbackDriver(agent)
+
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+		HistoryOptional:        true,
+	})
+	if err == nil {
+		_ = conv.Close()
+		t.Fatal("Resume after a cut load succeeded; want a fail-closed error")
+	}
+	if !errors.Is(err, ports.ErrChatResumeFailed) {
+		t.Fatalf("Resume error = %v, want ErrChatResumeFailed", err)
+	}
+	for _, want := range []string{"cut before the provider settled", "AO's history is intact", "retry Resume"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("Resume error %q lacks the actionable text %q", err, want)
+		}
+	}
+	agent.mu.Lock()
+	loads, resumes, newCwd := agent.loadCalls, agent.resumeCalls, agent.newParams.Cwd
+	agent.mu.Unlock()
+	if loads != 1 || resumes != 0 || newCwd != "" {
+		t.Fatalf("load calls = %d, resume calls = %d, newCwd = %q; want one cut load and nothing after it", loads, resumes, newCwd)
+	}
+}
+
+// A provider that dies partway through a replay SETTLES the load with an error
+// response; the SDK has processed every frame before it. The same session is
+// resumed and none of those frames can surface, even across the first live turn.
+func TestACPDriverSettledReplayFailureNeverProjectsItsFrames(t *testing.T) {
+	agent := resumableLoadAgent()
+	agent.loadUpdates = []acpsdk.SessionUpdate{
+		replayUserChunk("provider-session-1", "u1", "STALE-QUESTION").Update,
+		replayAgentChunk("provider-session-1", "a1", "STALE-ANSWER").Update,
+	}
+	agent.loadEmitFirst = true
+	agent.failLoadFrom = 1
+	agent.failLoadErr = errors.New("provider died during replay")
+	agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+			SessionId: params.SessionId,
+			Update:    acpsdk.UpdateAgentMessageText("LIVE-ANSWER"),
+		})
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+	}
+	driver := newHistoryFallbackDriver(agent)
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+		HistoryOptional:        true,
+	})
+	if err != nil {
+		t.Fatalf("Resume after a settled replay failure = %v", err)
+	}
+	defer conv.Close()
+	if _, err := conv.(ports.ChatHistoryReader).ReadHistory(context.Background()); !errors.Is(err, ports.ErrChatHistoryUnavailable) {
+		t.Fatalf("ReadHistory = %v, want ErrChatHistoryUnavailable", err)
+	}
+	// Run the first live turn: the provider streams one live answer and ends the
+	// turn. Every event is read until the turn COMPLETES, so a stale frame cannot
+	// hide behind an unobserved tail.
+	ref, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "continue"})
+	if err != nil {
+		t.Fatalf("first live turn: %v", err)
+	}
+	if err := conv.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+	sawLive, completed := false, false
+	for !completed {
+		event := nextEvent(t, conv.Events())
+		if strings.Contains(event.Text, "STALE-") || strings.Contains(event.Summary, "STALE-") {
+			t.Fatalf("a frame of the failed replay surfaced as live work: %#v", event)
+		}
+		if strings.Contains(event.Text, "LIVE-ANSWER") {
+			sawLive = true
+		}
+		if event.Kind == ports.ChatEventTurnCompleted {
+			completed = true
+			if event.TurnState != domain.TurnStateCompleted {
+				t.Fatalf("first live turn state = %q, want completed", event.TurnState)
+			}
+		}
+	}
+	if !sawLive {
+		t.Fatal("the first live turn completed without surfacing its own answer")
+	}
+}
+
+// The replay budget is a decoded-payload measure with precise rules, and every
+// payload variant is counted, not just plain text.
+func TestReplayUpdateBytesCountsEveryVariantConservatively(t *testing.T) {
+	text := strings.Repeat("é", 1000) // 2000 decoded bytes
+	plain := replayAgentChunk("s", "id1", text)
+	if got := replayUpdateBytes(plain); got < 2000 || got > int64(2000+160+len("id1")+64) {
+		t.Fatalf("plain text chunk = %d, want decoded text bytes plus the 160-byte envelope, id and the short session/discriminator strings", got)
+	}
+	withMeta := replayAgentChunk("s", "id1", text)
+	withMeta.Update.AgentMessageChunk.Meta = map[string]any{"k": strings.Repeat("m", 5000)}
+	if got := replayUpdateBytes(withMeta); got < 7000 {
+		t.Fatalf("chunk with metadata = %d, want its serialized size (>= 7000)", got)
+	}
+	withAnnotations := replayAgentChunk("s", "id1", text)
+	withAnnotations.Update.AgentMessageChunk.Content.Text.Meta = map[string]any{"k": strings.Repeat("m", 3000)}
+	encoded, err := json.Marshal(withAnnotations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := replayUpdateBytes(withAnnotations); got != int64(len(encoded)) {
+		t.Fatalf("text block with its own metadata = %d, want exactly its serialized size %d (the non-plain rule)", got, len(encoded))
+	}
+	tool := acpsdk.SessionNotification{SessionId: "s", Update: acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+		ToolCallId: "t1", Title: "run", RawOutput: strings.Repeat("o", 40000),
+	}}}
+	if got := replayUpdateBytes(tool); got < 40000 {
+		t.Fatalf("tool call = %d, want its serialized size (>= 40000)", got)
+	}
+	image := acpsdk.SessionNotification{SessionId: "s", Update: acpsdk.SessionUpdate{AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{
+		Content: acpsdk.ImageBlock(strings.Repeat("A", 30000), "image/png"),
+	}}}
+	if got := replayUpdateBytes(image); got < 30000 {
+		t.Fatalf("image chunk = %d, want its serialized size (>= 30000)", got)
+	}
+}
+
+// A tool-call-heavy replay is over budget by its serialized size even though its
+// update count is small.
+func TestACPDriverReplayOverBudgetCountsToolCallPayloads(t *testing.T) {
+	tinyReplayBudget(t, 64<<10, 1000)
+	agent := resumableLoadAgent()
+	for i := 0; i < 4; i++ {
+		agent.loadUpdates = append(agent.loadUpdates, acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+			ToolCallId: acpsdk.ToolCallId(fmt.Sprintf("t%d", i)), Title: "run", RawOutput: strings.Repeat("o", 30000),
+		}})
+	}
+	driver := newHistoryFallbackDriver(agent)
+	_, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+	})
+	if !errors.Is(err, ports.ErrChatHistoryLoadFailed) {
+		t.Fatalf("Resume error = %v, want the over-budget load failure", err)
+	}
+}
+
+// The caller's own end of time or cancellation is not a provider verdict: it
+// fails the resume instead of continuing on a dead context.
+func TestACPDriverResumeDoesNotFallBackWhenCallerEnds(t *testing.T) {
+	t.Run("caller deadline shared with the load", func(t *testing.T) {
+		agent := resumableLoadAgent()
+		agent.blockLoadCall = 1
+		driver := newHistoryFallbackDriver(agent)
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		_, err := driver.Resume(ctx, ports.ChatResumeConfig{
+			ProviderConversationID: "provider-session-1",
+			WorkspacePath:          t.TempDir(),
+			HistoryOptional:        true,
+		})
+		if !errors.Is(err, ports.ErrChatResumeFailed) {
+			t.Fatalf("Resume error = %v, want ErrChatResumeFailed", err)
+		}
+		agent.mu.Lock()
+		resumes := agent.resumeCalls
+		agent.mu.Unlock()
+		if resumes != 0 {
+			t.Fatalf("session/resume calls = %d, want none after the caller's deadline", resumes)
+		}
+	})
+	t.Run("caller cancellation", func(t *testing.T) {
+		started := make(chan struct{})
+		agent := resumableLoadAgent()
+		agent.blockLoadCall = 1
+		agent.loadStarted = started
+		driver := newHistoryFallbackDriver(agent)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := driver.Resume(ctx, ports.ChatResumeConfig{
+				ProviderConversationID: "provider-session-1",
+				WorkspacePath:          t.TempDir(),
+				HistoryOptional:        true,
+			})
+			done <- err
+		}()
+		<-started
+		cancel()
+		if err := <-done; !errors.Is(err, ports.ErrChatResumeFailed) {
+			t.Fatalf("Resume error = %v, want ErrChatResumeFailed", err)
+		}
+		agent.mu.Lock()
+		resumes := agent.resumeCalls
+		agent.mu.Unlock()
+		if resumes != 0 {
+			t.Fatalf("session/resume calls = %d, want none after cancellation", resumes)
+		}
+	})
+}
+
+// A health-check reconnect must never launch or re-resume on its own.
+func TestACPDriverResumeReconnectOnlyKeepsLoadFailure(t *testing.T) {
+	agent := resumableLoadAgent()
+	agent.failLoadFrom = 1
+	agent.failLoadErr = errors.New("transcript replay failed")
+	driver := newHistoryFallbackDriver(agent)
+	_, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+		HistoryOptional:        true,
+		ReconnectOnly:          true,
+	})
+	if err == nil {
+		t.Fatal("ReconnectOnly resume succeeded past a failed load")
+	}
+	agent.mu.Lock()
+	resumes := agent.resumeCalls
+	agent.mu.Unlock()
+	if resumes != 0 {
+		t.Fatalf("session/resume calls = %d, want none for a health-check reconnect", resumes)
+	}
+}
+
+// A healthy transcript still replays through session/load; the optional flag
+// changes nothing when the load succeeds.
+func TestACPDriverResumeOptionalReplayStillLoadsHealthyHistory(t *testing.T) {
+	userID := "11111111-1111-4111-8111-111111111111"
+	user := acpsdk.UpdateUserMessageText("Inspect the repository")
+	user.UserMessageChunk.MessageId = &userID
+	agent := resumableLoadAgent()
+	agent.loadUpdates = []acpsdk.SessionUpdate{user}
+	driver := newHistoryFallbackDriver(agent)
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+		HistoryOptional:        true,
+	})
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	defer conv.Close()
+	agent.mu.Lock()
+	loads, resumes := agent.loadCalls, agent.resumeCalls
+	agent.mu.Unlock()
+	if loads != 1 || resumes != 0 {
+		t.Fatalf("load calls = %d, resume calls = %d, want the normal load and no fallback", loads, resumes)
+	}
+	events, err := conv.(ports.ChatHistoryReader).ReadHistory(context.Background())
+	if err != nil || len(events) == 0 {
+		t.Fatalf("ReadHistory = %d events, %v; want the replayed history", len(events), err)
+	}
+}
+
+func tinyReplayBudget(t *testing.T, bytes int64, updates int) {
+	t.Helper()
+	previousBytes, previousUpdates := maxReplayBytes, maxReplayUpdates
+	maxReplayBytes, maxReplayUpdates = bytes, updates
+	t.Cleanup(func() { maxReplayBytes, maxReplayUpdates = previousBytes, previousUpdates })
+}
+
+func overBudgetReplay(count int, size int) []acpsdk.SessionUpdate {
+	updates := make([]acpsdk.SessionUpdate, 0, count)
+	for i := 0; i < count; i++ {
+		updates = append(updates, replayAgentChunk("provider-session-1", fmt.Sprintf("a%d", i), strings.Repeat("x", size)).Update)
+	}
+	return updates
+}
+
+// A replay past its byte or update budget is an explicit incomplete load, never
+// a partial history. With an optional replay the same session is resumed and
+// nothing from the capped replay reaches the live stream or typed history.
+func TestACPDriverReplayOverBudgetKeepsOpenSessionWithoutHistory(t *testing.T) {
+	tests := []struct {
+		name    string
+		bytes   int64
+		updates int
+		replay  []acpsdk.SessionUpdate
+	}{
+		{name: "bytes", bytes: 2048, updates: 1000, replay: overBudgetReplay(8, 600)},
+		{name: "updates", bytes: 1 << 20, updates: 3, replay: overBudgetReplay(10, 8)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tinyReplayBudget(t, tt.bytes, tt.updates)
+			agent := resumableLoadAgent()
+			agent.loadUpdates = tt.replay
+			driver := newHistoryFallbackDriver(agent)
+			conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+				ProviderConversationID: "provider-session-1",
+				WorkspacePath:          t.TempDir(),
+				HistoryOptional:        true,
+			})
+			if err != nil {
+				t.Fatalf("Resume over budget = %v, want the open session kept", err)
+			}
+			defer conv.Close()
+			agent.mu.Lock()
+			loads, resumes, newCwd := agent.loadCalls, agent.resumeCalls, agent.newParams.Cwd
+			agent.mu.Unlock()
+			if loads != 1 || resumes != 0 || newCwd != "" {
+				t.Fatalf("load calls = %d, resume calls = %d, newCwd = %q; want the successful load kept open: no resume, no fresh session", loads, resumes, newCwd)
+			}
+			if skipper, ok := conv.(ports.ChatHistoryReplaySkipper); !ok || !skipper.HistoryReplaySkipped() {
+				t.Fatal("conversation does not report that its replay was skipped")
+			}
+			if _, err := conv.(ports.ChatHistoryReader).ReadHistory(context.Background()); !errors.Is(err, ports.ErrChatHistoryUnavailable) {
+				t.Fatalf("ReadHistory = %v, want ErrChatHistoryUnavailable, never a partial history", err)
+			}
+			select {
+			case event := <-conv.Events():
+				if event.Kind != ports.ChatEventControllerState {
+					t.Fatalf("capped replay leaked a live event: %#v", event)
+				}
+			case <-time.After(30 * time.Millisecond):
+			}
+		})
+	}
+}
+
+func TestACPDriverReplayOverBudgetFailsClosedWhenReplayRequired(t *testing.T) {
+	tinyReplayBudget(t, 2048, 1000)
+	agent := resumableLoadAgent()
+	agent.loadUpdates = overBudgetReplay(8, 600)
+	driver := newHistoryFallbackDriver(agent)
+	_, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+	})
+	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, ports.ErrChatHistoryLoadFailed) {
+		t.Fatalf("Resume error = %v, want ErrChatResumeFailed wrapping ErrChatHistoryLoadFailed", err)
+	}
+	agent.mu.Lock()
+	resumes := agent.resumeCalls
+	agent.mu.Unlock()
+	if resumes != 0 {
+		t.Fatalf("session/resume calls = %d, want none when the replay is required", resumes)
 	}
 }
 
@@ -8235,4 +8722,488 @@ func TestFailureOriginStack(t *testing.T) {
 	errorstest.RequireStackless(t, ErrACPSetterUnsupported)
 	errorstest.RequireStackless(t, errACPFrameTooLarge)
 	errorstest.RequireStackless(t, errHostNeverStarted)
+}
+
+// refreshLiveTurn runs one live turn and reads every event until it completes,
+// failing on any text from a refused replay. It proves a refresh left the live
+// conversation usable and that nothing of the refused replay leaked into it.
+func refreshLiveTurn(t *testing.T, conv ports.ChatConversation, forbidden string) {
+	t.Helper()
+	ref, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "continue"})
+	if err != nil {
+		t.Fatalf("live turn after refresh: %v", err)
+	}
+	if err := conv.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+	sawLive, completed := false, false
+	for !completed {
+		event := nextEvent(t, conv.Events())
+		if strings.Contains(event.Text, forbidden) || strings.Contains(event.Summary, forbidden) {
+			t.Fatalf("text of a refused replay surfaced as live work: %#v", event)
+		}
+		sawLive = sawLive || strings.Contains(event.Text, "LIVE-ANSWER")
+		if event.Kind == ports.ChatEventTurnCompleted {
+			completed = true
+			if event.TurnState != domain.TurnStateCompleted {
+				t.Fatalf("live turn state = %q, want completed", event.TurnState)
+			}
+		}
+	}
+	if !sawLive {
+		t.Fatal("the live turn completed without surfacing its own answer")
+	}
+}
+
+func liveAnswerPrompt(agent *fakeAgent) {
+	agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+			SessionId: params.SessionId, Update: acpsdk.UpdateAgentMessageText("LIVE-ANSWER"),
+		})
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+	}
+}
+
+// RefreshHistory shares loadHistory with the first load. A healthy refresh is
+// unchanged; an oversized one is an explicit incomplete-load error that neither
+// returns a partial history, nor falls back, nor disturbs the live conversation;
+// and the budgets belong to one load, so the next healthy refresh is whole again.
+func TestACPRefreshHistoryOversizedFailsExplicitlyAndBudgetsReset(t *testing.T) {
+	tinyReplayBudget(t, 1<<20, 4)
+	healthy := []acpsdk.SessionUpdate{
+		replayUserChunk("provider-session-1", "u1", "hello").Update,
+		replayAgentChunk("provider-session-1", "a1", "hi").Update,
+		replayAgentChunk("provider-session-1", "a1", " there").Update,
+	}
+	oversized := overBudgetReplay(6, 16)
+	for i := range oversized {
+		oversized[i] = replayAgentChunk("provider-session-1", fmt.Sprintf("o%d", i), "OVERSIZE-ANSWER").Update
+	}
+	agent := resumableLoadAgent()
+	agent.loadUpdateBatches = [][]acpsdk.SessionUpdate{healthy, oversized, healthy, healthy}
+	liveAnswerPrompt(agent)
+	driver := newHistoryFallbackDriver(agent)
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+		HistoryOptional:        true, // optional replay must not widen to a refresh
+	})
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	defer conv.Close()
+	initial, err := conv.(ports.ChatHistoryReader).ReadHistory(context.Background())
+	if err != nil || len(initial) == 0 {
+		t.Fatalf("initial history = %d events, %v", len(initial), err)
+	}
+	refresher := conv.(ports.ChatHistoryRefresher)
+
+	if _, err := refresher.RefreshHistory(context.Background()); !errors.Is(err, ports.ErrChatHistoryLoadFailed) {
+		t.Fatalf("oversized RefreshHistory = %v, want ErrChatHistoryLoadFailed", err)
+	}
+	agent.mu.Lock()
+	loads, resumes, newCwd := agent.loadCalls, agent.resumeCalls, agent.newParams.Cwd
+	agent.mu.Unlock()
+	if loads != 2 || resumes != 0 || newCwd != "" {
+		t.Fatalf("loads=%d resumes=%d newCwd=%q; an oversized refresh must not resume or start a session", loads, resumes, newCwd)
+	}
+	if skipper, ok := conv.(ports.ChatHistoryReplaySkipper); ok && skipper.HistoryReplaySkipped() {
+		t.Fatal("a refresh failure marked the live conversation as replay-skipped")
+	}
+
+	// Budgets reset on a fresh load: the same healthy replay is whole again, with
+	// the same identities as before, not shrunk by the earlier oversized attempt.
+	again, err := refresher.RefreshHistory(context.Background())
+	if err != nil {
+		t.Fatalf("healthy RefreshHistory after an oversized one: %v", err)
+	}
+	if len(again) != len(initial) {
+		t.Fatalf("healthy refresh has %d events, want %d (history silently shrank)", len(again), len(initial))
+	}
+	for i := range initial {
+		if initial[i].ProviderEventID != again[i].ProviderEventID {
+			t.Fatalf("event %d identity changed: %q != %q", i, initial[i].ProviderEventID, again[i].ProviderEventID)
+		}
+	}
+	// A further healthy refresh is unchanged as well.
+	last, err := refresher.RefreshHistory(context.Background())
+	if err != nil || len(last) != len(initial) {
+		t.Fatalf("second healthy refresh = %d events, %v; want %d", len(last), err, len(initial))
+	}
+	refreshLiveTurn(t, conv, "OVERSIZE-")
+}
+
+// A provider error during a refresh is returned as an error. The live
+// conversation is not resumed, replaced or marked skipped, and keeps working.
+func TestACPRefreshHistoryProviderErrorDoesNotFallBack(t *testing.T) {
+	agent := resumableLoadAgent()
+	agent.loadUpdates = []acpsdk.SessionUpdate{
+		replayUserChunk("provider-session-1", "u1", "hello").Update,
+		replayAgentChunk("provider-session-1", "a1", "STALE-REFRESH").Update,
+	}
+	agent.failLoadFrom = 2
+	agent.loadEmitFirst = true
+	agent.failLoadErr = errors.New("provider died during refresh")
+	liveAnswerPrompt(agent)
+	driver := newHistoryFallbackDriver(agent)
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+		HistoryOptional:        true,
+	})
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	defer conv.Close()
+	if _, err := conv.(ports.ChatHistoryRefresher).RefreshHistory(context.Background()); err == nil {
+		t.Fatal("RefreshHistory succeeded although the provider failed the load")
+	}
+	agent.mu.Lock()
+	loads, resumes := agent.loadCalls, agent.resumeCalls
+	agent.mu.Unlock()
+	if loads != 2 || resumes != 0 {
+		t.Fatalf("loads=%d resumes=%d; a refresh failure must not fall back to session/resume", loads, resumes)
+	}
+	if skipper, ok := conv.(ports.ChatHistoryReplaySkipper); ok && skipper.HistoryReplaySkipped() {
+		t.Fatal("a refresh failure marked the live conversation as replay-skipped")
+	}
+	refreshLiveTurn(t, conv, "STALE-REFRESH")
+}
+
+// A -32603 with a live AO context is not proof that the provider answered this
+// session/load: the SDK builds the same code when the peer disconnects before a
+// response, and a provider handler can return it with the same error field. The
+// fallback needs a response frame for THIS load, so a provider that exits
+// mid-load fails closed with the load's own error and nothing is resumed.
+func TestACPDriverResumeDoesNotFallBackWhenProviderExitsBeforeAnsweringLoad(t *testing.T) {
+	agent := resumableLoadAgent()
+	agent.dieOnLoad = true
+	var logs lockedBuffer
+	driver := newHistoryFallbackDriver(agent)
+	driver.log = slog.New(slog.NewTextHandler(&logs, nil))
+
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+		HistoryOptional:        true,
+	})
+	if err == nil {
+		_ = conv.Close()
+		t.Fatal("Resume after the provider exited mid-load succeeded")
+	}
+	if !errors.Is(err, ports.ErrChatResumeFailed) {
+		t.Fatalf("Resume error = %v, want ErrChatResumeFailed", err)
+	}
+	if strings.Contains(logs.String(), "resuming without transcript replay") {
+		t.Fatalf("fell back to session/resume for a load the provider never answered:\n%s", logs.String())
+	}
+	if !strings.Contains(err.Error(), "peer disconnected") {
+		t.Fatalf("Resume error %q replaced the load's original failure", err)
+	}
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// After a settled load failure the SDK has processed every frame of the failed
+// replay, so nothing further can be a stale replay frame. Live output the
+// provider reports after session/resume but before AO's first prompt (a
+// background-task result, a tool update) must be projected, not dropped.
+func TestACPDriverProjectsLiveOutputAfterFallbackResumeBeforeFirstTurn(t *testing.T) {
+	agent := resumableLoadAgent()
+	agent.loadUpdates = []acpsdk.SessionUpdate{replayAgentChunk("provider-session-1", "a1", "STALE-ANSWER").Update}
+	agent.loadEmitFirst = true
+	agent.failLoadFrom = 1
+	agent.failLoadErr = errors.New("provider died during replay")
+	driver := newHistoryFallbackDriver(agent)
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+		HistoryOptional:        true,
+	})
+	if err != nil {
+		t.Fatalf("Resume = %v", err)
+	}
+	defer conv.Close()
+
+	if err := agent.conn.SessionUpdate(context.Background(), acpsdk.SessionNotification{
+		SessionId: "provider-session-1",
+		Update:    acpsdk.UpdateAgentMessageText("BACKGROUND-RESULT"),
+	}); err != nil {
+		t.Fatalf("provider update: %v", err)
+	}
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case event := <-conv.Events():
+			if strings.Contains(event.Text+event.Delta, "STALE-") {
+				t.Fatalf("a frame of the failed replay surfaced as live work: %#v", event)
+			}
+			if strings.Contains(event.Text+event.Delta, "BACKGROUND-RESULT") {
+				return
+			}
+		case <-deadline:
+			t.Fatal("live output after session/resume and before the first turn was dropped")
+		}
+	}
+}
+
+// The replay budget guards ACP session/load and its refreshes. A native replay
+// (prepared by the harness after a successful session/resume) is not a load and
+// is not capped: a long local history must keep restoring.
+func TestNativeHistoryReplayIsNotSubjectToTheLoadBudget(t *testing.T) {
+	tinyReplayBudget(t, 64, 1)
+	d := &Driver{cfg: Config{NativeHistoryReplay: func(_ context.Context, _ LaunchConfig, id string) ([]acpsdk.SessionNotification, bool, error) {
+		return []acpsdk.SessionNotification{
+			replayUserChunk(id, "u1", strings.Repeat("q", 200)),
+			replayAgentChunk(id, "a1", strings.Repeat("a", 200)),
+			replayUserChunk(id, "u2", strings.Repeat("q", 200)),
+			replayAgentChunk(id, "a2", strings.Repeat("a", 200)),
+		}, true, nil
+	}}}
+	c := replayConversation()
+	if err := d.replayNativeHistory(context.Background(), c, LaunchConfig{}, "native-id"); err != nil {
+		t.Fatalf("native replay over the load budget failed: %v", err)
+	}
+	history, err := c.ReadHistory(context.Background())
+	if err != nil || len(history) < 4 {
+		t.Fatalf("history = %d events, %v; want the whole native replay", len(history), err)
+	}
+}
+
+// The load itself succeeded and only AO's replay buffer went over budget, so
+// the session is already open. An agent that advertises no session/resume (the
+// headless bridge registers the session before streaming history) keeps working:
+// the response is retained and the whole replay discarded.
+func TestACPDriverReplayOverBudgetKeepsOpenSessionWhenAgentCannotResume(t *testing.T) {
+	tinyReplayBudget(t, 2048, 1000)
+	agent := &fakeAgent{capabilities: &acpsdk.AgentCapabilities{LoadSession: true}}
+	agent.loadUpdates = overBudgetReplay(8, 600)
+	driver := newHistoryFallbackDriver(agent)
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+		HistoryOptional:        true,
+	})
+	if err != nil {
+		t.Fatalf("Resume over budget without session/resume = %v, want the open session kept", err)
+	}
+	defer conv.Close()
+	agent.mu.Lock()
+	loads, resumes := agent.loadCalls, agent.resumeCalls
+	agent.mu.Unlock()
+	if loads != 1 || resumes != 0 {
+		t.Fatalf("load calls = %d, resume calls = %d; want one load and no resume", loads, resumes)
+	}
+	if skipper, ok := conv.(ports.ChatHistoryReplaySkipper); !ok || !skipper.HistoryReplaySkipped() {
+		t.Fatal("conversation does not report that its replay was skipped")
+	}
+	if _, err := conv.(ports.ChatHistoryReader).ReadHistory(context.Background()); !errors.Is(err, ports.ErrChatHistoryUnavailable) {
+		t.Fatalf("ReadHistory = %v, want ErrChatHistoryUnavailable, never a partial history", err)
+	}
+}
+
+// Session setup metadata (the command catalog that enables skills and /compact)
+// is not transcript content. A load that sends it before or after a replay that
+// goes over the budget must still deliver it: the kept session gets no other
+// setup request.
+func TestACPDriverReplayOverBudgetKeepsSessionSetupMetadata(t *testing.T) {
+	catalog := acpsdk.SessionUpdate{AvailableCommandsUpdate: &acpsdk.SessionAvailableCommandsUpdate{
+		SessionUpdate: "available_commands_update",
+		AvailableCommands: []acpsdk.AvailableCommand{
+			{Name: "compact", Description: "Compact the conversation"},
+		},
+	}}
+	overflow := overBudgetReplay(8, 600)
+	tests := []struct {
+		name   string
+		replay []acpsdk.SessionUpdate
+	}{
+		{name: "catalog before overflow", replay: append([]acpsdk.SessionUpdate{catalog}, overflow...)},
+		{name: "catalog after overflow", replay: append(append([]acpsdk.SessionUpdate{}, overflow...), catalog)},
+		{name: "catalog inside overflow", replay: append(append(append([]acpsdk.SessionUpdate{}, overflow[:4]...), catalog), overflow[4:]...)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tinyReplayBudget(t, 2048, 1000)
+			agent := &fakeAgent{capabilities: &acpsdk.AgentCapabilities{LoadSession: true}}
+			agent.loadUpdates = tt.replay
+			driver := newHistoryFallbackDriver(agent)
+			conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+				ProviderConversationID: "provider-session-1",
+				WorkspacePath:          t.TempDir(),
+				HistoryOptional:        true,
+			})
+			if err != nil {
+				t.Fatalf("Resume over budget = %v, want the open session kept", err)
+			}
+			defer conv.Close()
+			skills := awaitSkillCount(t, conv.(ports.ChatSkillLister), 1)
+			if skills[0].Name != "compact" {
+				t.Fatalf("skills = %#v, want the advertised /compact", skills)
+			}
+			if !conv.Capabilities()[ports.ChatCapabilityCompaction] {
+				t.Fatal("compaction was not enabled although the load advertised /compact")
+			}
+			if _, err := conv.(ports.ChatHistoryReader).ReadHistory(context.Background()); !errors.Is(err, ports.ErrChatHistoryUnavailable) {
+				t.Fatalf("ReadHistory = %v, want ErrChatHistoryUnavailable, never a partial history", err)
+			}
+		})
+	}
+}
+
+// Setup metadata is kept across a discarded transcript, but it is bounded by a
+// count and a byte budget for the whole load, whether or not the transcript
+// overflows, so a load full of large setup updates cannot grow without limit.
+// The latest updates win because they are snapshots.
+func TestReplaySetupMetadataIsBoundedThroughoutTheLoad(t *testing.T) {
+	big := strings.Repeat("t", 64<<10)
+	info := func(n int) acpsdk.SessionNotification {
+		title := big
+		return acpsdk.SessionNotification{SessionId: "s", Update: acpsdk.SessionUpdate{SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
+			SessionUpdate: "session_info_update", Title: &title, Meta: map[string]any{"n": n},
+		}}}
+	}
+	retained := func(c *conversation) (count int, bytes int64, newest int) {
+		c.replayMu.Lock()
+		defer c.replayMu.Unlock()
+		newest = -1
+		for _, update := range c.replayUpdates {
+			if update.params.Update.SessionInfoUpdate == nil {
+				continue // a dropped or non-setup entry
+			}
+			count++
+			encoded, _ := json.Marshal(update.params)
+			bytes += int64(len(encoded))
+			if n, ok := update.params.Update.SessionInfoUpdate.Meta["n"].(int); ok && n > newest {
+				newest = n
+			}
+		}
+		return count, bytes, newest
+	}
+	for _, overflow := range []bool{false, true} {
+		name := "transcript within budget"
+		if overflow {
+			name = "transcript overflows"
+		}
+		t.Run(name, func(t *testing.T) {
+			c := replayConversation()
+			c.beginHistoryReplayBudgeted("s", true)
+			if overflow {
+				tinyReplayBudget(t, 1024, 1000)
+				c.captureReplayUpdate(replayAgentChunk("s", "a1", strings.Repeat("x", 4096)))
+			} else {
+				c.captureReplayUpdate(replayAgentChunk("s", "a1", "hello"))
+			}
+			const sent = 300 // 300 x 64 KiB is about 19 MiB
+			for i := 0; i < sent; i++ {
+				c.captureReplayUpdate(info(i))
+			}
+			count, bytes, newest := retained(c)
+			if count > 256 {
+				t.Fatalf("retained %d setup updates; want at most 256", count)
+			}
+			if bytes > 5<<20 {
+				t.Fatalf("retained %d bytes of setup updates; want a bound of about 4 MiB", bytes)
+			}
+			if newest != sent-1 {
+				t.Fatalf("newest retained setup update = %d; want the latest (%d)", newest, sent-1)
+			}
+		})
+	}
+}
+
+// A shared tail of setup updates must not evict the only copy of an independent
+// setup field: an agent that advertises /compact once and then sends more than
+// the retention count of unrelated updates keeps its skills and compaction,
+// with or without a transcript overflow.
+func TestACPDriverReplayKeepsLatestOfEachSetupFieldUnderUnrelatedUpdates(t *testing.T) {
+	catalog := acpsdk.SessionUpdate{AvailableCommandsUpdate: &acpsdk.SessionAvailableCommandsUpdate{
+		SessionUpdate:     "available_commands_update",
+		AvailableCommands: []acpsdk.AvailableCommand{{Name: "compact", Description: "Compact the conversation"}},
+	}}
+	usage := func(n int) acpsdk.SessionUpdate {
+		return acpsdk.SessionUpdate{UsageUpdate: &acpsdk.SessionUsageUpdate{SessionUpdate: "usage_update", Used: n, Size: 1000}}
+	}
+	for _, overflow := range []bool{false, true} {
+		name := "transcript within budget"
+		if overflow {
+			name = "transcript overflows"
+		}
+		t.Run(name, func(t *testing.T) {
+			replay := []acpsdk.SessionUpdate{catalog}
+			if overflow {
+				tinyReplayBudget(t, 2048, 1000)
+				replay = append(replay, overBudgetReplay(8, 600)...)
+			}
+			for i := 0; i < 300; i++ {
+				replay = append(replay, usage(i))
+			}
+			agent := &fakeAgent{capabilities: &acpsdk.AgentCapabilities{LoadSession: true}}
+			agent.loadUpdates = replay
+			driver := newHistoryFallbackDriver(agent)
+			conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+				ProviderConversationID: "provider-session-1",
+				WorkspacePath:          t.TempDir(),
+				HistoryOptional:        true,
+			})
+			if err != nil {
+				t.Fatalf("Resume = %v", err)
+			}
+			defer conv.Close()
+			skills := awaitSkillCount(t, conv.(ports.ChatSkillLister), 1)
+			if skills[0].Name != "compact" || !conv.Capabilities()[ports.ChatCapabilityCompaction] {
+				t.Fatalf("skills = %#v, compaction = %v; the only catalog was evicted", skills, conv.Capabilities()[ports.ChatCapabilityCompaction])
+			}
+		})
+	}
+}
+
+// The same guarantee when the unrelated updates exceed the byte bound rather
+// than the count bound: 100 usage updates of about 64 KiB each (over 6 MiB) after
+// an early catalog, during an oversized replay, still leave skills and
+// compaction, and the retained setup stays within its bound.
+func TestACPDriverReplayKeepsCatalogUnderMoreThanTheByteBoundOfUnrelatedUpdates(t *testing.T) {
+	tinyReplayBudget(t, 2048, 1000)
+	catalog := acpsdk.SessionUpdate{AvailableCommandsUpdate: &acpsdk.SessionAvailableCommandsUpdate{
+		SessionUpdate:     "available_commands_update",
+		AvailableCommands: []acpsdk.AvailableCommand{{Name: "compact", Description: "Compact the conversation"}},
+	}}
+	big := strings.Repeat("p", 64<<10)
+	replay := append([]acpsdk.SessionUpdate{catalog}, overBudgetReplay(8, 600)...)
+	for i := 0; i < 100; i++ {
+		replay = append(replay, acpsdk.SessionUpdate{UsageUpdate: &acpsdk.SessionUsageUpdate{
+			SessionUpdate: "usage_update", Used: i, Size: 1000, Meta: map[string]any{"pad": big},
+		}})
+	}
+	agent := &fakeAgent{capabilities: &acpsdk.AgentCapabilities{LoadSession: true}}
+	agent.loadUpdates = replay
+	driver := newHistoryFallbackDriver(agent)
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+		HistoryOptional:        true,
+	})
+	if err != nil {
+		t.Fatalf("Resume = %v", err)
+	}
+	defer conv.Close()
+	skills := awaitSkillCount(t, conv.(ports.ChatSkillLister), 1)
+	if skills[0].Name != "compact" || !conv.Capabilities()[ports.ChatCapabilityCompaction] {
+		t.Fatalf("skills = %#v; the only catalog was evicted by unrelated large updates", skills)
+	}
 }

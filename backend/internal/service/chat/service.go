@@ -1265,6 +1265,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 				SessionID:              hostID,
 				ProviderConversationID: cfg.ProviderConversationID,
 				FreshIfMissing:         freshIfMissing,
+				HistoryOptional:        cfg.HistoryMode != ports.ChatHistoryRequired,
 				HasPriorTurns:          conversation.LatestSequence > 0 && !unanswered && !s.everyTurnRolledBack(ctx, conversation.ID),
 				DataDir:                cfg.DataDir,
 				WorkspacePath:          cfg.WorkspacePath,
@@ -1557,7 +1558,12 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			}
 		}
 	}
-	if cfg.ProviderConversationID != "" && cfg.HistoryMode != ports.ChatHistoryDeferred && !liveReconnect {
+	if skipper, ok := conv.(ports.ChatHistoryReplaySkipper); ok && skipper.HistoryReplaySkipped() && cfg.HistoryMode != ports.ChatHistoryRequired {
+		// The driver resumed the provider conversation without its transcript.
+		// There is no replay to reconcile, so the full durable snapshot is not
+		// loaded for it; AO's rows stay as they are and the next start retries.
+		s.log.Warn("chat: provider transcript replay skipped; keeping AO history as is", "sessionID", cfg.SessionID)
+	} else if cfg.ProviderConversationID != "" && cfg.HistoryMode != ports.ChatHistoryDeferred && !liveReconnect {
 		// The provider's native thread is the continuity authority across TUI and
 		// Chat. Import it before the live projector starts so the first notification
 		// cannot appear ahead of the older prompt, tool work, and answer it follows.

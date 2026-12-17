@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -16,6 +17,91 @@ import (
 )
 
 const aoInternalReplayMetaKey = "ao.internalReplay"
+
+// A session/load replay is held in memory until it is normalized, so it is
+// bounded by the decoded-payload budget of replayUpdateBytes (not wire bytes) and
+// by an update count. The defaults match the 32 MiB payload ceiling used elsewhere in AO
+// (detached host journal, Codex notification queue, find cache) and sit well
+// above the largest healthy replay AO's tests drive (about 20 MiB, 8,192
+// updates). They are variables only so tests can use tiny budgets. A replay over
+// either bound fails the load with ports.ErrChatHistoryLoadFailed: the capture
+// is discarded whole, never offered as a partial history.
+var (
+	maxReplayBytes   int64 = 32 << 20
+	maxReplayUpdates       = 50000
+)
+
+// replayOverflowError is the explicit incomplete-load failure for a replay over
+// its bound.
+func replayOverflowError() error {
+	return errors.Errorf("%w: native transcript replay exceeded %d bytes or %d updates",
+		ports.ErrChatHistoryLoadFailed, maxReplayBytes, maxReplayUpdates)
+}
+
+// replayUpdateBytes sizes one replayed update for the replay budget. This is a
+// decoded-payload measure, not wire bytes: a plain text chunk (no metadata or
+// annotations) counts its decoded text bytes, its message id and a 160-byte
+// allowance for its envelope, which keeps capture as cheap as an append on the
+// SDK's sequential delivery path. JSON escaping can make the wire form larger
+// than that, but the budget bounds what AO holds in memory. Every other variant
+// (chunks with metadata or annotations, images, audio, resources, tool
+// calls, plans) counts its serialized size.
+func replayUpdateBytes(params acpsdk.SessionNotification) int64 {
+	const textEnvelope = 160
+	update := params.Update
+	var chunk *acpsdk.ContentBlock
+	var plain bool
+	var id *string
+	var kind string
+	switch {
+	case update.UserMessageChunk != nil:
+		c := update.UserMessageChunk
+		chunk, plain, id, kind = &c.Content, c.Meta == nil, c.MessageId, c.SessionUpdate
+	case update.AgentMessageChunk != nil:
+		c := update.AgentMessageChunk
+		chunk, plain, id, kind = &c.Content, c.Meta == nil, c.MessageId, c.SessionUpdate
+	case update.AgentThoughtChunk != nil:
+		c := update.AgentThoughtChunk
+		chunk, plain, id, kind = &c.Content, c.Meta == nil, c.MessageId, c.SessionUpdate
+	}
+	// The fast path applies only when everything that can be large is accounted
+	// for: no metadata on the notification, the chunk or the text block, no
+	// annotations, and no second content variant beside the text.
+	if plain && params.Meta == nil && chunk.Text != nil && chunk.Text.Meta == nil && chunk.Text.Annotations == nil &&
+		chunk.Image == nil && chunk.Audio == nil && chunk.ResourceLink == nil && chunk.Resource == nil {
+		size := int64(len(chunk.Text.Text)) + textEnvelope +
+			int64(len(params.SessionId)) + int64(len(kind)) + int64(len(chunk.Text.Type))
+		if id != nil {
+			size += int64(len(*id))
+		}
+		return size
+	}
+	encoded, err := json.Marshal(params)
+	if err != nil {
+		// Unmeasurable: count it as large so the replay fails closed rather than
+		// holding an update of unknown size.
+		return 1 << 20
+	}
+	return int64(len(encoded))
+}
+
+// HistoryReplaySkipped implements ports.ChatHistoryReplaySkipper.
+func (c *conversation) HistoryReplaySkipped() bool {
+	c.replayMu.Lock()
+	defer c.replayMu.Unlock()
+	return c.replaySkipped
+}
+
+// skipHistoryReplay marks a conversation that resumed without its transcript
+// replay. Nothing needs discarding afterwards: the load that failed was settled,
+// and the SDK delivers every frame that precedes a response before it returns
+// that response, so no frame of the failed replay can arrive after it. Live
+// output the provider reports once the session resumes is projected normally.
+func (c *conversation) skipHistoryReplay() {
+	c.replayMu.Lock()
+	defer c.replayMu.Unlock()
+	c.replaySkipped = true
+}
 
 func (d *Driver) replayNativeHistory(ctx context.Context, c *conversation, cfg LaunchConfig, id string) error {
 	if d.cfg.NativeHistoryReplay == nil {
@@ -86,7 +172,7 @@ func (c *refreshableConversation) loadHistory(ctx context.Context) (acpsdk.LoadS
 			return acpsdk.LoadSessionResponse{}, errors.Errorf("close ACP session before reload: %w", err)
 		}
 	}
-	c.beginHistoryReplay(string(c.loadRequest.SessionId))
+	c.beginHistoryReplayBudgeted(string(c.loadRequest.SessionId), true)
 	response, err := c.conn.LoadSession(ctx, c.loadRequest)
 	if err != nil {
 		c.abortHistoryReplay()
@@ -96,6 +182,12 @@ func (c *refreshableConversation) loadHistory(ctx context.Context) (acpsdk.LoadS
 	// delivery. They are now captured, but not yet normalized.
 	if err := c.drainAndFinishReplay(ctx); err != nil {
 		c.abortHistoryReplay()
+		if errors.Is(err, ports.ErrChatHistoryLoadFailed) {
+			// The provider's load SUCCEEDED and the session is open; only AO's
+			// replay buffer went over budget. Return the response with the
+			// explicit error so an optional restore can keep the open session.
+			return response, err
+		}
 		return acpsdk.LoadSessionResponse{}, err
 	}
 	c.loaded = true
@@ -105,18 +197,240 @@ func (c *refreshableConversation) loadHistory(ctx context.Context) (acpsdk.LoadS
 // captureReplayUpdate also accepts arrivals during normalization. A response
 // watermark is a lower bound on delivery, not an exact replay/live boundary.
 // As before, history capture stays active until finishHistoryReplay.
-func (c *conversation) captureReplayUpdate(params acpsdk.SessionNotification) bool {
-	return c.captureReplayUpdateFrom(params, nil)
+func (c *conversation) captureReplayUpdate(params acpsdk.SessionNotification) {
+	c.captureReplayUpdateFrom(params, nil)
+}
+
+// Session setup updates (command catalog, modes, config, usage, session info)
+// are kept across an over-budget replay, but bounded for the whole load, whether
+// or not the transcript overflows: at most maxReplayMetadata updates and
+// maxReplayMetadataBytes of serialized payload are retained, and the latest win
+// because they are snapshots. They are variables only so tests can shrink them.
+var (
+	maxReplayMetadata            = 256
+	maxReplayMetadataBytes int64 = 4 << 20
+)
+
+// isTranscriptContent reports the update kinds a transcript replay carries.
+// Everything else (available commands, mode, config options, usage, session
+// info) is session setup metadata that the kept session gets no other request
+// for, so it is not part of the budgeted, discardable transcript.
+func isTranscriptContent(update acpsdk.SessionUpdate) bool {
+	return update.UserMessageChunk != nil || update.AgentMessageChunk != nil ||
+		update.AgentThoughtChunk != nil || update.ToolCall != nil ||
+		update.ToolCallUpdate != nil || update.Plan != nil ||
+		update.PlanUpdate != nil || update.PlanRemoved != nil
 }
 
 func (c *conversation) captureReplayUpdateFrom(params acpsdk.SessionNotification, eventIndex *int) bool {
+	c.replayMu.Lock()
+	if !c.replaying {
+		c.replayMu.Unlock()
+		return false
+	}
+	budgeted := c.replayBudgeted
+	overflowed := c.replayOverflow
+	c.replayMu.Unlock()
+	content := isTranscriptContent(params.Update)
+	if overflowed && content {
+		return true // already failed; keep swallowing the transcript until the load returns
+	}
+	var size, metaSize int64
+	if budgeted && content {
+		size = replayUpdateBytes(params)
+	} else if budgeted {
+		if encoded, err := json.Marshal(params); err == nil {
+			metaSize = int64(len(encoded))
+		}
+	}
 	c.replayMu.Lock()
 	defer c.replayMu.Unlock()
 	if !c.replaying {
 		return false
 	}
-	c.replayUpdates = append(c.replayUpdates, replayUpdate{params: params, eventIndex: eventIndex})
+	if budgeted && content && !c.replayOverflow {
+		c.replayCount++
+		c.replayBytes += size
+		if c.replayBytes > maxReplayBytes || c.replayCount > maxReplayUpdates {
+			c.replayOverflow = true
+			// Discard the whole transcript; keep only the setup metadata.
+			c.keepReplayMetadataLocked()
+			return true
+		}
+	}
+	if c.replayOverflow && content {
+		return true
+	}
+	if budgeted && !content && metaSize > maxReplayMetadataBytes {
+		// It cannot fit the setup bound on its own: reject it before it changes
+		// any retention state, so it cannot evict a valid catalog.
+		c.log.Warn("dropped an oversized ACP setup update during session/load replay", "bytes", metaSize, "limit", maxReplayMetadataBytes)
+		return true
+	}
+	update := replayUpdate{params: params, eventIndex: eventIndex, meta: budgeted && !content, size: metaSize}
+	if update.meta {
+		update.keys = metaKeys(params.Update)
+	}
+	c.replayUpdates = append(c.replayUpdates, update)
+	if budgeted && !content {
+		c.retainReplayMetadataLocked(len(c.replayUpdates) - 1)
+	}
 	return true
+}
+
+// metaKeys names the independent setup fields an update carries. Each is a
+// snapshot, so only the newest update per field matters; an update that carries
+// several fields (session info's title and timestamp) is needed until every one
+// of them has a newer update.
+func metaKeys(update acpsdk.SessionUpdate) []string {
+	switch {
+	case update.AvailableCommandsUpdate != nil:
+		return []string{"commands"}
+	case update.CurrentModeUpdate != nil:
+		return []string{"mode"}
+	case update.ConfigOptionUpdate != nil:
+		return []string{"config"}
+	case update.UsageUpdate != nil:
+		return []string{"usage"}
+	case update.SessionInfoUpdate != nil:
+		var keys []string
+		if update.SessionInfoUpdate.Title != nil {
+			keys = append(keys, "info.title")
+		}
+		if update.SessionInfoUpdate.UpdatedAt != nil {
+			keys = append(keys, "info.updatedAt")
+		}
+		if len(keys) == 0 {
+			keys = append(keys, "info.meta")
+		}
+		return keys
+	default:
+		return []string{"other"}
+	}
+}
+
+// retainReplayMetadataLocked admits the setup update at index, or rejects it,
+// deciding BEFORE it changes any retention state. The newcomer supersedes the
+// retained updates whose every field it (or a newer update) now replaces; those
+// are the only ones that may be evicted, oldest first, to bring the count and
+// byte bounds back. If even evicting all of them cannot make the newcomer fit,
+// it is rejected and nothing else changes, so the value it would have replaced
+// and every index stay valid and no other field's only snapshot is evicted.
+func (c *conversation) retainReplayMetadataLocked(index int) {
+	if c.replayMetaLatest == nil {
+		c.replayMetaLatest = map[string]int{}
+	}
+	newcomer := c.replayUpdates[index]
+	replaced := make(map[string]bool, len(newcomer.keys))
+	for _, key := range newcomer.keys {
+		replaced[key] = true
+	}
+	// Retained updates that stay needed unless evicted, and the ones that the
+	// newcomer (or an earlier update) supersedes, in queue order.
+	var freeable []int
+	freed := int64(0)
+	for position, candidate := range c.replayMetaQueue {
+		needed := false
+		for _, key := range c.replayUpdates[candidate].keys {
+			if latest, ok := c.replayMetaLatest[key]; ok && latest == candidate && !replaced[key] {
+				needed = true
+				break
+			}
+		}
+		if !needed {
+			freeable = append(freeable, position)
+			freed += c.replayUpdates[candidate].size
+		}
+	}
+	// Evict the oldest freeable updates only as far as needed to fit.
+	count := len(c.replayMetaQueue) + 1
+	bytes := c.replayMetaBytes + newcomer.size
+	evict := 0
+	for evict < len(freeable) && (count > maxReplayMetadata || bytes > maxReplayMetadataBytes) {
+		bytes -= c.replayUpdates[c.replayMetaQueue[freeable[evict]]].size
+		count--
+		evict++
+	}
+	if count > maxReplayMetadata || bytes > maxReplayMetadataBytes {
+		c.replayUpdates[index] = replayUpdate{dropped: true}
+		c.replayDropped++
+		c.compactReplayUpdatesLocked()
+		return
+	}
+	// Commit. Evict from the highest queue position down so the positions of
+	// the remaining victims stay valid, then admit the newcomer.
+	for i := evict - 1; i >= 0; i-- {
+		c.evictReplayMetadataLocked(freeable[i])
+	}
+	for _, key := range newcomer.keys {
+		c.replayMetaLatest[key] = index
+	}
+	c.replayMetaQueue = append(c.replayMetaQueue, index)
+	c.replayMetaBytes += newcomer.size
+	c.compactReplayUpdatesLocked()
+}
+
+// evictReplayMetadataLocked removes the setup update at queue position
+// position, leaving a tombstone in replayUpdates until compaction.
+func (c *conversation) evictReplayMetadataLocked(position int) {
+	evicted := c.replayMetaQueue[position]
+	c.replayMetaQueue = append(c.replayMetaQueue[:position], c.replayMetaQueue[position+1:]...)
+	c.replayMetaBytes -= c.replayUpdates[evicted].size
+	for _, key := range c.replayUpdates[evicted].keys {
+		if latest, ok := c.replayMetaLatest[key]; ok && latest == evicted {
+			delete(c.replayMetaLatest, key)
+		}
+	}
+	c.replayUpdates[evicted] = replayUpdate{dropped: true}
+	c.replayDropped++
+}
+
+// compactReplayUpdatesLocked removes tombstones once they are at least 64 and
+// half of the buffer, so the buffer follows the retained updates rather than
+// the number received, at amortized constant cost per update. Arrival order is
+// kept and the queue and latest indexes are remapped.
+func (c *conversation) compactReplayUpdatesLocked() {
+	if c.replayDropped < 64 || c.replayDropped*2 < len(c.replayUpdates) {
+		return
+	}
+	remap := make([]int, len(c.replayUpdates))
+	compact := make([]replayUpdate, 0, len(c.replayUpdates)-c.replayDropped)
+	for i, update := range c.replayUpdates {
+		if update.dropped {
+			remap[i] = -1
+			continue
+		}
+		remap[i] = len(compact)
+		compact = append(compact, update)
+	}
+	for position, index := range c.replayMetaQueue {
+		c.replayMetaQueue[position] = remap[index]
+	}
+	for key, index := range c.replayMetaLatest {
+		c.replayMetaLatest[key] = remap[index]
+	}
+	c.replayUpdates, c.replayDropped = compact, 0
+}
+
+// keepReplayMetadataLocked drops transcript content on overflow and keeps the
+// retained setup metadata, in arrival order.
+func (c *conversation) keepReplayMetadataLocked() {
+	kept := make([]replayUpdate, 0, len(c.replayMetaQueue))
+	queue := make([]int, 0, len(c.replayMetaQueue))
+	latest := map[string]int{}
+	var bytes int64
+	for _, update := range c.replayUpdates {
+		if update.meta && !update.dropped {
+			for _, key := range update.keys {
+				latest[key] = len(kept)
+			}
+			queue = append(queue, len(kept))
+			kept = append(kept, update)
+			bytes += update.size
+		}
+	}
+	c.replayUpdates, c.replayMetaQueue, c.replayMetaBytes, c.replayMetaLatest = kept, queue, bytes, latest
+	c.replayDropped = 0
 }
 
 func (c *conversation) drainAndFinishReplay(ctx context.Context) error {
@@ -127,6 +441,13 @@ func (c *conversation) drainAndFinishReplay(ctx context.Context) error {
 		c.replayMu.Lock()
 		raw := c.replayUpdates
 		c.replayUpdates = nil
+		c.replayMetaQueue, c.replayMetaBytes, c.replayMetaLatest, c.replayDropped = nil, 0, nil, 0
+		if len(raw) == 0 && c.replayOverflow {
+			// Every retained setup update has been applied; the transcript was
+			// discarded whole. The caller aborts the capture.
+			c.replayMu.Unlock()
+			return replayOverflowError()
+		}
 		if len(raw) == 0 {
 			// Serialize final turn settlement and capture closure with delivery.
 			// Only this finalization holds the inbox lock, never a replay batch.
@@ -139,6 +460,9 @@ func (c *conversation) drainAndFinishReplay(ctx context.Context) error {
 		for i := range raw {
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			if raw[i].dropped {
+				continue // an evicted setup slot not yet compacted away
 			}
 			// SDK handler errors are log-only; preserve that behavior.
 			if err := c.processUpdateFrom(raw[i].params, raw[i].eventIndex); err != nil {
@@ -190,10 +514,21 @@ type historyCapture struct {
 // The controller has not started consuming yet, and a long transcript can be much
 // larger than that channel's bounded live-stream buffer.
 func (c *conversation) beginHistoryReplay(sessionID string) {
+	c.beginHistoryReplayBudgeted(sessionID, false)
+}
+
+// beginHistoryReplayBudgeted starts a capture. The replay budget guards ACP
+// session/load and its refreshes only (budgeted); a native replay prepared by
+// the harness after a successful session/resume is not a provider load and is
+// not capped.
+func (c *conversation) beginHistoryReplayBudgeted(sessionID string, budgeted bool) {
 	c.replayMu.Lock()
 	defer c.replayMu.Unlock()
 	c.replaying = true
+	c.replayBudgeted = budgeted
 	c.replayUpdates = nil
+	c.replayMetaQueue, c.replayMetaBytes, c.replayMetaLatest, c.replayDropped = nil, 0, nil, 0
+	c.replayBytes, c.replayCount, c.replayOverflow = 0, 0, false
 
 	c.mu.Lock()
 	c.sessionID = sessionID
@@ -217,6 +552,8 @@ func (c *conversation) abortHistoryReplay() {
 	defer c.replayMu.Unlock()
 	c.replaying = false
 	c.replayUpdates = nil
+	c.replayMetaQueue, c.replayMetaBytes, c.replayMetaLatest, c.replayDropped = nil, 0, nil, 0
+	c.replayBytes, c.replayCount, c.replayOverflow = 0, 0, false
 
 	c.historyMu.Lock()
 	c.history = nil

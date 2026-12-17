@@ -432,6 +432,29 @@ type conversation struct {
 	replayMu      sync.Mutex
 	replaying     bool
 	replayUpdates []replayUpdate
+	// replayBytes and replayCount total the whole current session/load replay
+	// (not just the unprocessed backlog); replayOverflow records that it passed
+	// maxReplayBytes or maxReplayUpdates. An overflowed replay is dropped and the
+	// load fails; it is never read as a partial history.
+	replayBytes int64
+	replayCount int
+	// replayMetaQueue holds the indexes into replayUpdates of the retained setup
+	// updates, oldest first, and replayMetaBytes their total serialized size.
+	replayMetaQueue []int
+	replayMetaBytes int64
+	// replayMetaLatest maps each setup field to the index of the newest retained
+	// update carrying it; such an update is evicted only as a last resort.
+	replayMetaLatest map[string]int
+	// replayDropped counts evicted slots still sitting in replayUpdates; they are
+	// compacted away once they are numerous (see compactReplayUpdatesLocked).
+	replayDropped  int
+	replayOverflow bool
+	// replayBudgeted is set for an ACP session/load capture, the only capture the
+	// byte and update budget applies to.
+	replayBudgeted bool
+	// replaySkipped records that this conversation resumed without replaying the
+	// transcript, so the controller need not read typed history.
+	replaySkipped bool
 }
 
 // replayUpdate is a captured replay notification and the event index it
@@ -440,6 +463,13 @@ type conversation struct {
 type replayUpdate struct {
 	params     acpsdk.SessionNotification
 	eventIndex *int
+	// meta marks a budgeted session-setup update (not transcript content); size
+	// is its serialized size; dropped marks one evicted by the setup bound.
+	meta    bool
+	size    int64
+	dropped bool
+	// keys are the independent setup fields this update carries (see metaKeys).
+	keys []string
 }
 
 var _ ports.ChatConversation = (*conversation)(nil)
