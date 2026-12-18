@@ -5120,7 +5120,7 @@ describe("fresh sessions", () => {
 		await screen.findByText("Your next message starts a fresh session.");
 		await typeInComposer(field, "Start without earlier context");
 		fireEvent.keyDown(field, { key: "Enter" });
-		await waitFor(() => expect(onSend).toHaveBeenCalledWith("Start without earlier context", undefined, expect.any(String), undefined, undefined, undefined, undefined, undefined, true));
+		await waitFor(() => expect(onSend).toHaveBeenCalledWith("Start without earlier context", undefined, expect.any(String), undefined, undefined, undefined, undefined, undefined, undefined, undefined, true));
 	});
 
 	it("keeps an excerpt reset locked until its retry is accepted", async () => {
@@ -5143,7 +5143,7 @@ describe("fresh sessions", () => {
 		fireEvent.click(retry);
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
 		expect(onSend.mock.calls[1][2]).toBe(id);
-		expect(onSend.mock.calls[1][8]).toBe(true);
+		expect(onSend.mock.calls[1][10]).toBe(true);
 		expect(screen.getByRole("button", { name: "Keep the current session" })).toBeDisabled();
 		await act(async () => { accept(); await pending; });
 		await waitFor(() => expect(screen.queryByText("Your next message starts a fresh session.")).not.toBeInTheDocument());

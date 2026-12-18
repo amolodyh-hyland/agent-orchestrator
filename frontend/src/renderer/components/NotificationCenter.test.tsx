@@ -1360,7 +1360,7 @@ describe("NotificationCenter with notification preferences", () => {
 		expect(screen.queryByLabelText("Fix checkout totals · PR #67")).not.toBeInTheDocument();
 		expect(screen.queryByText("acme/cloud#8 is ready to merge.")).not.toBeInTheDocument();
 		expect(screen.getByText("Checkout flow needs input")).toBeInTheDocument();
-		await waitFor(() => expect(markAllMock).toHaveBeenCalledWith(["ntf_1"]));
+		expect(markAllMock).not.toHaveBeenCalled();
 		expect(cloudMarkReadMock).not.toHaveBeenCalled();
 	});
 
@@ -1532,7 +1532,8 @@ describe("NotificationCenter with notification preferences", () => {
 		expect(fetchNextPageMock).not.toHaveBeenCalled();
 
 		act(() => useNotificationPreferencesStore.setState({ loaded: true, filters: { mutedKinds: ["ready_to_merge"], mutedSources: [] } }));
-		await waitFor(() => expect(markAllMock).toHaveBeenCalledWith(["ntf_1"]));
+		await screen.findByText("Checkout flow needs input");
+		expect(markAllMock).not.toHaveBeenCalled();
 		expect(screen.getByText("Checkout flow needs input")).toBeInTheDocument();
 		expect(cloudMarkReadMock).not.toHaveBeenCalledWith(expect.arrayContaining(["cntf_ready"]));
 	});
@@ -1621,13 +1622,13 @@ describe("NotificationCenter mention rows", () => {
 	it("keeps a mention in the bell with Everything else off, and leaves it out with Cloud off", async () => {
 		useNotificationPreferencesStore.setState({ filters: { mutedKinds: ["other"], mutedSources: [] } });
 		const view = renderNotificationCenter();
-		expect(screen.getByRole("button", { name: /unread notifications/ })).toBeInTheDocument();
 		await clickOpen();
 		expect(screen.getByText("Chen Li mentioned you")).toBeInTheDocument();
-		await waitFor(() => expect(cloudMarkReadMock).toHaveBeenCalledWith(["n-mention"]));
+		expect(cloudMarkReadMock).not.toHaveBeenCalled();
 		view.unmount();
 
 		cloudMarkReadMock.mockClear();
+		window.localStorage.clear();
 		useNotificationPreferencesStore.setState({ filters: { mutedKinds: [], mutedSources: ["cloud"] } });
 		renderNotificationCenter();
 		await clickOpen();

@@ -1,11 +1,12 @@
 import type { BrowserRect } from "../../main/browser-view-host";
 
-// Keep the shell tint clear over every visible native page, including concurrent session panes.
+// Keep the shell chrome clear over every visible native page, including concurrent session panes,
+// in a translucent and in an opaque window alike.
 const browserHoles = new Map<string, BrowserRect>();
 
 export function publishBrowserHole(viewId: string, rect: BrowserRect | null): void {
 	const root = document.documentElement;
-	if (rect && root.dataset.windowTranslucent === "true") browserHoles.set(viewId, rect);
+	if (rect) browserHoles.set(viewId, rect);
 	else browserHoles.delete(viewId);
 	if (browserHoles.size) root.dataset.browserHole = "true";
 	else delete root.dataset.browserHole;
@@ -15,6 +16,12 @@ export function publishBrowserHole(viewId: string, rect: BrowserRect | null): vo
 		shell.style.removeProperty("--browser-hole-mask");
 		return;
 	}
+	// The last visible view's rect feeds the chrome fill's single-hole properties.
+	const last = [...browserHoles.values()].at(-1)!;
+	shell.style.setProperty("--browser-hole-x", `${last.x}px`);
+	shell.style.setProperty("--browser-hole-y", `${last.y}px`);
+	shell.style.setProperty("--browser-hole-w", `${last.width}px`);
+	shell.style.setProperty("--browser-hole-h", `${last.height}px`);
 	// Union the hole layers first, then exclude that union from the full tint plate.
 	// Non-inheriting storage on the shell keeps animated bounds from restyling the app.
 	const holes = [...browserHoles.values()].map(({ x, y, width, height }) =>
