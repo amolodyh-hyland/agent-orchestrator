@@ -166,26 +166,28 @@ type conversation struct {
 	sessionID         string
 	reportedSessionID string
 	reportedServers   map[string]ports.ChatMCPServer
-	capabilities      ports.ChatCapabilities
-	prepared          *preparedTurn
-	activeTurn        string
-	settlingTurn      string
-	turnCancel        context.CancelFunc
-	interrupt         *interruptAttempt
-	pending           map[string]*parkedPermission
-	pendingInputs     map[string]*parkedInput
-	accepted          map[string]persistentInteractionCommand
-	messages          map[string]string
-	thoughts          map[string]string
-	thoughtParents    map[string]string // launch of each child's reasoning, kept when it settles
-	nestedMessages    map[string]nestedMessageState
-	tools             map[string]*toolState
-	turnDiffs         *turnDiffAccumulator
-	turnDiffTurnID    string
-	providerFailure   *ports.ChatEvent
-	configOptions     []ports.ChatConfigOption
-	skills            []ports.ChatSkill
-	skillsKnown       bool
+	// askedServerOrigins stops askServerOrigins repeating a call that worked.
+	askedServerOrigins bool
+	capabilities       ports.ChatCapabilities
+	prepared           *preparedTurn
+	activeTurn         string
+	settlingTurn       string
+	turnCancel         context.CancelFunc
+	interrupt          *interruptAttempt
+	pending            map[string]*parkedPermission
+	pendingInputs      map[string]*parkedInput
+	accepted           map[string]persistentInteractionCommand
+	messages           map[string]string
+	thoughts           map[string]string
+	thoughtParents     map[string]string // launch of each child's reasoning, kept when it settles
+	nestedMessages     map[string]nestedMessageState
+	tools              map[string]*toolState
+	turnDiffs          *turnDiffAccumulator
+	turnDiffTurnID     string
+	providerFailure    *ports.ChatEvent
+	configOptions      []ports.ChatConfigOption
+	skills             []ports.ChatSkill
+	skillsKnown        bool
 	// childSessions follows subagents that run as sessions of their own, with
 	// the launch environment and workspace their sessions load with; children
 	// is what is known of them. See child_sessions.go.
@@ -229,9 +231,14 @@ type conversation struct {
 	// unofferedModel is the optional model the session was opened on but the
 	// agent does not offer, so applyTurnSettings left the agent's own model in
 	// place. It is the session's model, not a switch, on later sends.
-	unofferedModel    string
-	permissionMode    ports.PermissionMode
-	permissionFor     PermissionPolicy
+	unofferedModel string
+	permissionMode ports.PermissionMode
+	permissionFor  PermissionPolicy
+	// noFileEdits refuses every edit-kind tool call outside writableDir, whatever
+	// the permission mode: an Orchestrator V2 orchestrator writes only its
+	// artifacts.
+	noFileEdits       bool
+	writableDir       string
 	initialPermission ports.PermissionMode
 	validateSettings  TurnSettingsValidator
 	extensionFor      ClientExtensionHandler
@@ -331,6 +338,7 @@ type conversation struct {
 	mcpSignIn                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (string, error)
 	mcpToggle                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string, bool) error
 	historyNotice                func(string) bool
+	agentNotice                  func(string) bool
 	hideCommand                  func(acpsdk.AvailableCommand) bool
 	nativeTasksUnsupported       atomic.Bool
 	backgroundWatching           atomic.Bool
@@ -1659,7 +1667,7 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 		// the same row with what was reclaimed, or why it could not be.
 		c.emit(ports.ChatEvent{
 			Kind: ports.ChatEventCompacted, ProviderTurnID: id, ProviderItemID: c.compactionItemID(id),
-			ActivityStatus: domain.ActivityStatusRunning, Detail: compactionFigures(before, 0, window),
+			ActivityStatus: domain.ActivityStatusRunning, Detail: compactionFigures(before, 0, window, false),
 		})
 	}
 	if cycle == nil {
@@ -1724,7 +1732,7 @@ func (c *conversation) settleCompaction(turnID string) {
 		c.emit(ports.ChatEvent{
 			Kind: ports.ChatEventCompacted, ProviderTurnID: turnID, ProviderItemID: c.compactionItemID(turnID),
 			ActivityStatus: domain.ActivityStatusFailed, Summary: "Nothing to compact",
-			Detail: compactionFigures(before, 0, window),
+			Detail: compactionFigures(before, 0, window, false),
 		})
 		return
 	}
@@ -1739,7 +1747,7 @@ func (c *conversation) settleCompaction(turnID string) {
 		ProviderTurnID: turnID,
 		ProviderItemID: c.compactionItemID(turnID),
 		Summary:        summary,
-		Detail:         compactionFigures(before, after, window),
+		Detail:         compactionFigures(before, after, window, false),
 	})
 }
 
@@ -1752,9 +1760,10 @@ func (c *conversation) compactionItemID(turnID string) string {
 
 // providerCompaction is a compaction the agent started inside a turn.
 type providerCompaction struct {
-	turnID string
-	itemID string
-	before int64
+	turnID     string
+	itemID     string
+	before     int64
+	providerID string
 	// measured is set when before was reported inside this turn. Only such a
 	// figure decides when the compaction settles: an attachment that reconnects
 	// to the turn gets the turn's updates replayed, not those of earlier turns,
@@ -1767,10 +1776,13 @@ type providerCompaction struct {
 	finished bool
 	// usageAtFinish is usageReports when it finished.
 	usageAtFinish int
+	// idle is set when the agent compacted on its own while the chat sat idle.
+	idle bool
 }
 
 // CompactionReport is one step of a compaction the agent reported.
 type CompactionReport struct {
+	ProviderID string
 	// Status is "started", "completed" or "failed", or "skipped" when the
 	// agent found nothing to compact: a row already under way says so, and
 	// with none under way there is nothing to report.
@@ -1782,19 +1794,18 @@ type CompactionReport struct {
 	TokensAfter  int64
 	// Reason is why a failed compaction gave up.
 	Reason string
+	// Idle is set when Claude's adapter compacted the chat while it sat idle.
+	Idle bool
 }
 
-// trackCompactionStatus follows the compaction status an agent reports in
-// `_meta`: OpenCode as "opencode/compaction", Claude (patched by AO's ACP
-// runtime build) as "ao/compaction", both {status, error: {message}}. Claude's
-// also sends a second "completed" with tokensBefore/tokensAfter, its own
-// figures, from the compaction's boundary.
 func (c *conversation) trackCompactionStatus(turnID string, meta map[string]any, emit func(ports.ChatEvent)) {
 	compaction := compactionStatusMeta(meta)
 	if compaction == nil {
 		return
 	}
 	report := CompactionReport{}
+	report.ProviderID, _ = compaction["providerID"].(string)
+	report.Idle = compaction["trigger"] == "idle"
 	if before, ok := compaction["tokensBefore"].(float64); ok && before > 0 {
 		report.TokensBefore = int64(before)
 	}
@@ -1839,6 +1850,14 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 	hasFigures := report.Status == "completed" && report.TokensAfter > 0
 	replaying := c.historyReplayActive()
 	c.mu.Lock()
+	if report.ProviderID != "" {
+		for _, known := range []*providerCompaction{c.providerCompaction, c.settledCompaction} {
+			if known != nil && known.providerID == report.ProviderID {
+				turnID = known.turnID
+				break
+			}
+		}
+	}
 	if c.compactingTurnID == turnID {
 		c.compactionFailure = failure
 		// The latest step decides: a start after "nothing to compact" is a new try.
@@ -1880,10 +1899,11 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 			return true
 		}
 		open = &providerCompaction{
-			turnID:   turnID,
-			itemID:   c.nextProviderCompactionIDLocked(turnID),
-			before:   c.contextTokens,
-			measured: c.contextTurn == turnID && c.contextTokens > 0,
+			turnID:     turnID,
+			itemID:     c.nextProviderCompactionIDLocked(turnID, report.ProviderID),
+			providerID: report.ProviderID,
+			before:     c.contextTokens,
+			measured:   c.contextTurn == turnID && c.contextTokens > 0,
 		}
 		if report.TokensBefore > 0 {
 			open.before = report.TokensBefore
@@ -1895,7 +1915,7 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		c.mu.Unlock()
 		emit(ports.ChatEvent{
 			Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(turnID), ProviderItemID: open.itemID,
-			ActivityStatus: domain.ActivityStatusRunning, Detail: compactionFigures(open.before, 0, window),
+			ActivityStatus: domain.ActivityStatusRunning, Detail: compactionFigures(open.before, 0, window, false),
 		})
 		return true
 	case report.Status == "skipped":
@@ -1914,7 +1934,7 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		emit(ports.ChatEvent{
 			Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(turnID), ProviderItemID: open.itemID,
 			ActivityStatus: domain.ActivityStatusFailed, Summary: "Nothing to compact",
-			Detail: compactionFigures(open.before, 0, window),
+			Detail: compactionFigures(open.before, 0, window, false),
 		})
 		return true
 	case report.Status == "completed" && !hasFigures && open != nil && !c.contextDroppedSince(open):
@@ -1928,6 +1948,7 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		if report.TokensBefore > 0 {
 			open.before = report.TokensBefore
 		}
+		open.idle = open.idle || report.Idle
 		c.mu.Unlock()
 		return true
 	case report.Status == "completed" && !hasFigures && open == nil:
@@ -1937,10 +1958,12 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		// does, and claim none if the agent moves on without one.
 		c.providerCompaction = &providerCompaction{
 			turnID:        turnID,
-			itemID:        c.nextProviderCompactionIDLocked(turnID),
+			providerID:    report.ProviderID,
+			itemID:        c.nextProviderCompactionIDLocked(turnID, report.ProviderID),
 			before:        report.TokensBefore,
 			finished:      true,
 			usageAtFinish: c.usageReports,
+			idle:          report.Idle,
 		}
 		c.settledCompaction = nil
 		c.mu.Unlock()
@@ -1955,8 +1978,9 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		// No start was seen, and the outcome needs no newer figure: it failed,
 		// or the agent gave its own. It still gets a row of its own.
 		open = &providerCompaction{
-			turnID: turnID,
-			itemID: c.nextProviderCompactionIDLocked(turnID),
+			turnID:     turnID,
+			providerID: report.ProviderID,
+			itemID:     c.nextProviderCompactionIDLocked(turnID, report.ProviderID),
 		}
 	}
 	// A row settled without the agent's own figures stays known, so figures
@@ -1965,7 +1989,8 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 	if report.Status == "completed" && !hasFigures {
 		c.settledCompaction = open
 	}
-	before, after, window := open.before, c.contextTokens, c.contextWindow
+	open.idle = open.idle || report.Idle
+	before, after, window, idle := open.before, c.contextTokens, c.contextWindow, open.idle
 	if report.TokensBefore > 0 {
 		before = report.TokensBefore
 	}
@@ -1977,25 +2002,22 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		emit(ports.ChatEvent{
 			Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(turnID), ProviderItemID: open.itemID,
 			ActivityStatus: domain.ActivityStatusFailed, Summary: failure,
-			Detail: compactionFigures(before, 0, window),
+			Detail: compactionFigures(before, 0, window, false),
 		})
 		return true
 	}
 	emit(ports.ChatEvent{
 		Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(turnID), ProviderItemID: open.itemID,
 		Summary: compactionSummary(before, after),
-		Detail:  compactionFigures(before, after, window),
+		Detail:  compactionFigures(before, after, window, idle),
 	})
 	return true
 }
 
-// nextProviderCompactionIDLocked names the next compaction the agent reported
-// in turnID. They are counted per turn: an attachment that reconnects to a
-// running turn gets every update of that turn replayed by the host, so it
-// numbers the turn's compactions as the attachment before it did. A replayed
-// one reaches the row already stored, and a new one gets a number no earlier
-// attachment used. c.mu must be held.
-func (c *conversation) nextProviderCompactionIDLocked(turnID string) string {
+func (c *conversation) nextProviderCompactionIDLocked(turnID, providerID string) string {
+	if providerID != "" {
+		return c.providerItemID("compaction:" + providerID)
+	}
 	if c.providerCompactionTurn != turnID {
 		c.providerCompactionTurn = turnID
 		c.providerCompactions = 0
@@ -2019,7 +2041,7 @@ func (c *conversation) settleUnreportedCompaction(open *providerCompaction, emit
 	emit(ports.ChatEvent{
 		Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(open.turnID), ProviderItemID: open.itemID,
 		ActivityStatus: domain.ActivityStatusFailed, Summary: unreportedCompaction,
-		Detail: compactionFigures(open.before, 0, window),
+		Detail: compactionFigures(open.before, 0, window, false),
 	})
 }
 
@@ -2075,7 +2097,7 @@ func (c *conversation) settleFinishedCompaction(emit func(ports.ChatEvent)) {
 	// Settled without the agent's own figures, whatever a usage report gave:
 	// figures that still follow reach this row instead of opening another.
 	c.settledCompaction = open
-	after, window := c.contextTokens, c.contextWindow
+	after, window, idle := c.contextTokens, c.contextWindow, open.idle
 	if c.usageReports == open.usageAtFinish && !c.contextBelow(open.before) {
 		// Nothing newer than the finish, and nothing lower than the start: the
 		// figure is from before it.
@@ -2085,14 +2107,17 @@ func (c *conversation) settleFinishedCompaction(emit func(ports.ChatEvent)) {
 	emit(ports.ChatEvent{
 		Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(open.turnID), ProviderItemID: open.itemID,
 		Summary: compactionSummary(open.before, after),
-		Detail:  compactionFigures(open.before, after, window),
+		Detail:  compactionFigures(open.before, after, window, idle),
 	})
 }
 
 // compactionFigures is what a compaction reclaimed, as far as the token reports
 // either side of it show. Zero means unknown and is left out.
-func compactionFigures(before, after, window int64) []byte {
+func compactionFigures(before, after, window int64, idle bool) []byte {
 	detail := map[string]any{}
+	if idle {
+		detail["idle"] = true
+	}
 	if before > 0 {
 		detail["tokensBefore"] = before
 	}

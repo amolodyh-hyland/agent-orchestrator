@@ -250,9 +250,29 @@ func TestFindUserSourceSharedFixtures(t *testing.T) {
 	for _, fixture := range fixtures {
 		t.Run(fixture.Name, func(t *testing.T) {
 			message := domain.ConversationMessage{Role: domain.MessageRoleUser, Text: fixture.Source}
-			if got := findMessageText(message); got != fixture.Text {
+			if got := stripInlineImages(findMessageText(message), nil); got != fixture.Text {
 				t.Fatalf("source = %q; want %q", got, fixture.Text)
 			}
 		})
+	}
+}
+
+func TestFindSkipsRemoteControlNoticeOnlyReplies(t *testing.T) {
+	notice := "> **Remote Control connected:** Continue this session from claude.ai/code or the Claude mobile app: https://claude.ai/code/session_01\n> Run /remote-control off to disconnect."
+	hidden := domain.ConversationMessage{Role: domain.MessageRoleAssistant, Text: "\n\n" + notice + "\n\n" + notice + "\n\n"}
+	if blocks := findMessageBlocks(hidden); len(blocks) != 0 {
+		t.Fatalf("notice-only reply blocks = %q, want none", blocks)
+	}
+	for _, text := range []string{
+		"All done.\n\n" + notice,
+		"Example:\n\n```text\n> **Remote Control connected:** sample\n```",
+		"> **Note:** Remote Control connected",
+	} {
+		if remoteControlNoticeOnly(text) {
+			t.Fatalf("remoteControlNoticeOnly(%q) = true", text)
+		}
+	}
+	if blocks := findMessageBlocks(domain.ConversationMessage{Role: domain.MessageRoleUser, Text: notice}); len(blocks) == 0 {
+		t.Fatal("a person's message quoting the notice must stay searchable")
 	}
 }

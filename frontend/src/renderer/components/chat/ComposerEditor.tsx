@@ -161,6 +161,8 @@ export type ComposerEditorHandle = {
 	endDictation(keep: boolean): void;
 	/** Inserts a file reference chip at the caret (or the end) that sends `wire`. */
 	insertReference(path: string, display: string, wire: string): void;
+	/** Inserts a session or pull request chip at the caret (or the end), as the `@` menu would. */
+	insertChip(reference: ComposerReference): void;
 	/** Types text at the caret (or the end), as if the person had: `@` opens the mention menu. */
 	insertText(text: string): void;
 	/**
@@ -323,8 +325,7 @@ const DICTATION_FADE_MS = 300;
 /** Letters that arrive together fade in this far apart, left to right. */
 const DICTATION_LETTER_STAGGER_MS = 14;
 
-/** The draft's text sits this far inside the composer's padding on both sides. */
-const COMPOSER_TEXT_INSET = "px-[7px]";
+const COMPOSER_TEXT = "px-[7px] py-1 text-body! leading-6";
 /** Reserves the scrollbar edge so classic scrollbars do not reflow text or push the left edge past the toolbar. */
 const COMPOSER_SCROLL_GUTTER = "chat-composer-scrollbar [scrollbar-gutter:stable]";
 
@@ -591,6 +592,21 @@ function $insertComposerReference(path: string, display: string, wire: string): 
 	}
 	if (!$isRangeSelection(selection)) return;
 	selection.insertNodes([new ComposerTokenNode("file", path, display, wire), $createTextNode(" ")]);
+}
+
+function $insertComposerChip(reference: ComposerReference): void {
+	let selection = $getSelection();
+	if (!$isRangeSelection(selection)) {
+		$getRoot().selectEnd();
+		selection = $getSelection();
+	}
+	if (!$isRangeSelection(selection)) return;
+	// A chip reads as its name only on its own, so it is kept off the word before it.
+	const { anchor } = selection;
+	const before = anchor.type === "text" ? anchor.getNode().getTextContent().slice(0, anchor.offset) : "";
+	const nodes: LexicalNode[] = [$createTokenNode("file", reference), $createTextNode(" ")];
+	if (before && !/\s$/.test(before)) nodes.unshift($createTextNode(" "));
+	selection.insertNodes(nodes);
 }
 
 function $serializeComposer(): string {
@@ -1978,6 +1994,11 @@ const EditorBridge = forwardRef<
 		ref,
 		() => ({
 			focus: () => focusEditor(editor),
+			insertChip: (reference) => {
+				editor.update(() => {
+					$insertComposerChip(reference);
+				}, { discrete: true });
+			},
 			insertText: (text) => {
 				if (!editor.isEditable() || editor.isComposing()) return;
 				editor.update(() => {
@@ -2649,14 +2670,14 @@ export const ComposerEditor = forwardRef<
 	savedMentionsRef.current = savedMentions;
 	const readSavedMentions = useCallback(() => savedMentionsRef.current?.() ?? [], []);
 
+	const restingHeight = compact ? "min-h-9" : "min-h-14";
 	const placeholderNode = useCallback(
 		() => (
 			<div aria-hidden="true" className={cn(
-				"py-1 leading-relaxed text-muted-foreground",
-				compact ? "text-sm!" : "text-base!",
-				COMPOSER_TEXT_INSET,
+				COMPOSER_TEXT,
+				"text-muted-foreground",
 				suggestion
-					? "min-h-[4.5rem] whitespace-pre-wrap break-words"
+					? cn("whitespace-pre-wrap break-words", restingHeight)
 					// Same gutter as the field below, so the first typed character lands where the placeholder began.
 					: cn("pointer-events-none absolute inset-x-0 top-0 overflow-hidden", COMPOSER_SCROLL_GUTTER),
 			)}>
@@ -2673,7 +2694,7 @@ export const ComposerEditor = forwardRef<
 				)}
 			</div>
 		),
-		[placeholder, suggestion],
+		[dictating, placeholder, restingHeight, suggestion, t],
 	);
 
 	return (
@@ -2716,9 +2737,9 @@ export const ComposerEditor = forwardRef<
 								if (event.defaultPrevented) event.stopPropagation();
 							}}
 							className={cn(
-								"chat-composer-scrollbar max-h-40 has-[.chat-composer-code-block]:max-h-[min(24rem,50vh)] w-full overflow-y-auto overscroll-contain bg-transparent py-1 text-base! leading-relaxed text-foreground caret-foreground outline-none selection:bg-foreground selection:text-on-foreground",
-								compact ? "min-h-9 text-sm!" : "min-h-[4.5rem]",
-								COMPOSER_TEXT_INSET,
+								"chat-composer-scrollbar max-h-40 has-[.chat-composer-code-block]:max-h-[min(24rem,50vh)] w-full overflow-y-auto overscroll-contain bg-transparent text-foreground caret-foreground outline-none selection:bg-foreground selection:text-on-foreground",
+								restingHeight,
+								COMPOSER_TEXT,
 								COMPOSER_SCROLL_GUTTER,
 								suggestion && "absolute inset-0 overflow-visible overscroll-auto",
 								concealed ? "invisible" : disabled && "opacity-50",

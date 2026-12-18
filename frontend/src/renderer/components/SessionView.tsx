@@ -3,7 +3,6 @@ import { useSessionPaneCloseGuard } from "../hooks/useSessionPaneCloseGuard";
 import { SessionPaneContext, sessionPaneStaysMounted, useSessionPaneAutoFocus, useSessionPaneFocused } from "./session-pane-context";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clearQuickDetailsEntry, quickDetailsEntryPending } from "../lib/quick-details-entry";
-import { SessionApprovalDock } from "./approvals/ApprovalHost";
 import { DeviceRevealWatcher } from "./DeviceRevealWatcher";
 import { useDevicesEnabled } from "../lib/devices-enabled";
 import { getApiBaseUrl } from "../lib/api-client";
@@ -230,6 +229,8 @@ import { canArchiveWorkerSession, isOrchestratorSession, isScratchpadWorkspace, 
 import { terminalTargetBelongsToSession, type TerminalTarget } from "../types/terminal";
 import { useCloudSessionPresence } from "../hooks/useCloudSessionPresence";
 import { CloudSessionNotificationReader } from "./CloudSessionNotificationReader";
+import { SessionNotificationReader } from "./SessionNotificationReader";
+import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
 import { SessionPeopleControl } from "./SessionPeople";
 import { SessionAccessTag } from "./teams/SessionAccessTag";
 import { SharedProjectPanel } from "./SharedProjectPanel";
@@ -242,6 +243,7 @@ import { openComposerModelPicker, toggleComposerDictation } from "../lib/compose
 import { inspectorIsOpen, useResolvedTheme, useUiStore, type InspectorView } from "../stores/ui-store";
 import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
 import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
+import { useReportSessionRead } from "../hooks/useReportSessionRead";
 import { useSettings } from "../hooks/useSettings";
 import { useSideChatTab, useSideChatsAvailable } from "../lib/side-chats";
 import { useMulticaStore } from "../stores/multica-store";
@@ -817,6 +819,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const hostRefused = remoteCode === "BAD_PASSWORD" || remoteCode === "HOST_API_INCOMPATIBLE";
 	const session = hostId ? (!hostRefused && remoteSessionQuery.data?.workspaceId === (projectId ?? remoteSessionQuery.data?.workspaceId) ? remoteSessionQuery.data : undefined)
 		: ambiguousRoute ? undefined : listedSession ?? directCloudSession ?? scopedFallback;
+	useReportSessionRead(session, hostId);
 	// The Files review offers only what the session's kind of project has.
 	const remoteWorkspaceKind = useRemoteSessionProjectKind(sessionId, hostId);
 	const sessionWorkspace = hostId ? undefined : workspaces.find((workspace) => workspace.id === session?.workspaceId);
@@ -894,6 +897,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const quickDetailsWanted = useUiStore((state) => modularSidebarEnabled(state) && state.isQuickDetailsOpen);
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
 	const sideChatsAvailable = useSideChatsAvailable(session, hostId);
+	const [connectorsContainer, setConnectorsContainer] = useState<HTMLDivElement | null>(null);
+	const connectorsOn = useUiStore((state) => state.developerMode);
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
 	// The chat reports this while it lists any subagents; it clears it when it unmounts.
 	const subagentsAvailable = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.subagentsAvailable));
@@ -2544,7 +2549,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const renderedSessionMode = interfaceUi.renderedMode;
 	const showChatSurface =
 		session !== undefined &&
-		(renderedSessionMode === "chat" || session.needsResume) &&
+		(renderedSessionMode === "chat" || session.needsResume || (session.cloud && session.isTerminated)) &&
 		(chatTargetKind === "worker" || chatTargetKind === "reviewer" || chatTargetKind === "shell");
 	const chatViewActive =
 		session?.mode === "chat" &&
@@ -2734,13 +2739,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const reviewerInPane = Boolean(reviewerPaneKey && shownLayout?.leaves.has(reviewerPaneKey));
 	const reviewerVisible = reviewerInPane || Boolean(retainedReviewerChatId && mainReviewerChatId === retainedReviewerChatId);
 	const sessionPaneHidden = Boolean(shownLayout && !shownLayout.leaves.has(SESSION_TAB_KEY));
-	// A visible worker chat shows the session's browser approval at its end;
-	// anything else (a terminal, a file, PR or reviewer tab over it) gets the dock.
-	const chatShowsApprovals =
-		showChatSurface &&
-		!session?.cloud &&
-		chatTargetKind === "worker" &&
-		!(mainActiveFilePath || mainReviewerChatId || sessionPaneHidden || activePRUrl);
+	const notificationsRevamp = useNotificationsRevampEnabled();
 	const paneCreateMux = useMemo(
 		() => (remoteBase ? () => createTerminalMux(muxUrlFromApiBase(remoteBase)) : undefined),
 		[remoteBase],
@@ -3655,6 +3654,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		transitionInspectorView("subagents");
 		setInspectorOpenForSession(uiSessionId, true);
 	}, [setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
+	const reportSubagentsAvailable = useCallback(
+		(available: boolean) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
+		[uiSessionId],
+	);
 
 	const revealBrowserPanel = useCallback(() => {
 		setBrowserContentRevealed(uiSessionId, true);
@@ -4106,6 +4109,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					orgId={session.cloud.orgId}
 					sessionId={session.id}
 				/>
+			) : session && !session.cloud && notificationsRevamp ? (
+				<SessionNotificationReader
+					// The same rule, and the agent's own terminal must be the one shown.
+					conversationShown={routedTerminalTarget.kind === "worker" && !(mainActiveFilePath || activeWorkspaceTabKey || mainReviewerChatId || sessionPaneHidden || activePRUrl || filesPoppedOut)}
+					hostId={hostId}
+					sessionId={session.id}
+				/>
 			) : null}
 			<DeviceRevealWatcher enabled={deviceAvailable} onReveal={revealDevice} sessionId={sessionId} terminated={terminated} uiSessionId={uiSessionId} />
 
@@ -4148,7 +4158,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						{/* Offers Orchestrator Cloud to a long local task on a low battery, and, in the
 						    terminal, to an orchestrator's worker plan (Chat draws that card in the chat). */}
 						{session && !session.cloud && !hostId ? <CloudSuggestionSessionBanner sessionId={session.id} terminal={session.mode !== "chat"} /> : null}
-						{!session?.cloud && !chatShowsApprovals ? <SessionApprovalDock sessionId={sessionId} hostId={hostId} /> : null}
 						{session && freeCloudReason ? <FreeCloudUsedDock session={session} reason={freeCloudReason} /> : null}
 						<div
 							className="relative flex min-h-0 flex-1 overflow-hidden"
@@ -4233,6 +4242,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									reviewerChatSelected={Boolean(mainReviewerChatId)}
 									onOpenReviewerChat={handleOpenReviewerChat}
 									onOpenLinkInBrowser={browserView.openLink}
+									subagentContainer={subagentContainer}
+									onRevealSubagents={revealSubagentsPanel}
+									onSubagentsAvailableChange={reportSubagentsAvailable}
 								/>
 								</>
 							) : null}
@@ -4247,12 +4259,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									itemFilter={isOrchestrator ? orchestratorChatItems : undefined}
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
+									connectorsContainer={isQuickDetailsVisible ? connectorsContainer : null}
 									subagentContainer={subagentContainer}
 									onRevealSubagents={revealSubagentsPanel}
 									key={uiSessionId}
 									assetBaseUrl={remoteBase}
 									hostId={hostId}
-									showApprovals={chatShowsApprovals}
 									session={chatSession}
 									reviewerTerminal={reviewerTerminal}
 									reviewerChat={reviewerChat}
@@ -4548,6 +4560,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									topOffset={`calc(var(--size-toolbar) + ${QUICK_DETAILS_INSET_PX}px)`}
 								>
 									<SessionQuickDetailsPanel
+										connectorsRef={connectorsOn && showChatSurface && !session.cloud ? setConnectorsContainer : undefined}
 										hostId={hostId}
 										key={uiSessionId}
 										onClose={handleCloseQuickDetails}

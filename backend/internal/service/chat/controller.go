@@ -182,6 +182,7 @@ type Store interface {
 	ReconcileSpanningPlans(ctx context.Context, conversationID string, now time.Time) error
 	MarkCompacted(ctx context.Context, conversationID string, at time.Time) error
 	ResolveApproval(ctx context.Context, conversationID, requestID, detailJSON string, now time.Time) error
+	RecordSessionEngaged(ctx context.Context, id domain.SessionID, at time.Time) error
 	HasPendingConversationInteractions(ctx context.Context, conversationID string) (bool, error)
 	FailPendingApprovals(ctx context.Context, conversationID string, now time.Time) error
 	FailPendingInputs(ctx context.Context, conversationID string, now time.Time) error
@@ -244,10 +245,13 @@ type Controller struct {
 	dataDir string
 	// skillSharing reports the skill sharing setting; nil is off.
 	skillSharing func(context.Context) bool
-	started      time.Time
-	skillsMu     sync.Mutex
-	skillView    func(context.Context, domain.SessionID) (librarysvc.Result, error)
-	skillCurrent func(context.Context, *Controller) bool
+	// queuedDeliveryCheck is the Service's late-bound check for queued
+	// automated messages that no longer apply; nil when there is none.
+	queuedDeliveryCheck *queuedDeliveryCheckSlot
+	started             time.Time
+	skillsMu            sync.Mutex
+	skillView           func(context.Context, domain.SessionID) (librarysvc.Result, error)
+	skillCurrent        func(context.Context, *Controller) bool
 
 	conv                   ports.ChatConversation
 	backgroundMu           sync.Mutex
@@ -307,6 +311,8 @@ type Controller struct {
 	// the complete option catalog and updates durable next-turn settings, so
 	// concurrent writes could otherwise persist an older catalog last.
 	configMu sync.Mutex
+	// Each settings write replaces the full catalog and the settings for the next turn.
+	settingsGate controllerGate
 
 	mu sync.Mutex
 	// nativeSuggestions: the provider writes its own next-message suggestion
@@ -510,6 +516,7 @@ func newController(
 	reader SnapshotReader,
 ) *Controller {
 	c := &Controller{
+		settingsGate:           make(controllerGate, 1),
 		sessionID:              sessionID,
 		reviewID:               reviewOwnerID(owner),
 		conversation:           conversation,
@@ -2603,7 +2610,7 @@ func (c *Controller) dispatch(
 		var settleErr error
 		if holds, ok := c.store.(queueHoldStore); ok && domain.ParseConversationUsageLimit(err.Error(), &completedAt) != nil {
 			// A usage limit is a definite refusal, not an uncertain delivery: hold the queue behind it.
-			settleErr = holds.SettleRefusedBatchLead(ctx, turnID, followers, err.Error(), completedAt)
+			settleErr = holds.SettleRefusedBatchLead(context.WithoutCancel(ctx), turnID, followers, err.Error(), completedAt)
 		} else {
 			settleErr = c.store.SettleUncertainTurnDelivery(context.WithoutCancel(ctx), turnID, err.Error(), completedAt)
 		}
@@ -2681,7 +2688,7 @@ func (c *Controller) dispatch(
 			c.pendingTurnID = ""
 			c.mu.Unlock()
 			if settleErr := c.store.SettleTurnByID(
-				ctx, turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
+				context.WithoutCancel(ctx), turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
 				c.log.Error("failed to settle turn after deferred start error", "error", settleErr)
 			}
 			return domain.ConversationTurn{}, errors.Errorf("start turn: %w", err)
@@ -2931,6 +2938,10 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 		return nil
 	}
 
+	// A message queued behind a long turn may no longer apply; drop those
+	// before anything is claimed for dispatch.
+	c.dropStaleQueuedAutomation(ctx)
+
 	take := limit
 	for {
 		preview, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, limit)
@@ -3026,7 +3037,8 @@ type sessionAutoInjectStore interface {
 }
 
 func isAutoInjectReviewClientMessage(clientMessageID string) bool {
-	return strings.HasPrefix(clientMessageID, domain.ReviewFeedbackClientIDPrefix)
+	key, ok := domain.PRNudgeKeyFromClientID(clientMessageID)
+	return strings.HasPrefix(clientMessageID, domain.ReviewFeedbackClientIDPrefix) || (ok && strings.HasPrefix(key, "comment:"))
 }
 
 func reviewDoneRunID(clientMessageID string) (string, bool) {
@@ -3123,6 +3135,8 @@ func (c *Controller) cancelDisabledReviewTurnsInPreview(ctx context.Context, pre
 }
 
 func (c *Controller) claimSteerBatch(ctx context.Context) ([]domain.QueuedTurn, error) {
+	// Drop queued automation whose trigger no longer applies before folding the queue into a steer.
+	c.dropStaleQueuedAutomation(ctx)
 	for {
 		preview, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
 		if err != nil {
@@ -5423,6 +5437,7 @@ func (c *Controller) applyMCPServers(ctx context.Context, updates []ports.ChatMC
 			Status:        update.Status,
 			Error:         update.Error,
 			FailureReason: update.FailureReason,
+			Origin:        update.Origin,
 		}
 		c.mcpServerRevision++
 		c.mcpServerSeenRevision[update.Name] = c.mcpServerRevision
@@ -5526,6 +5541,7 @@ func (c *Controller) ReloadMCPServers(ctx context.Context) ([]domain.Conversatio
 			Status:        server.Status,
 			Error:         server.Error,
 			FailureReason: server.FailureReason,
+			Origin:        server.Origin,
 		}
 	}
 	c.mcpServers = fresh

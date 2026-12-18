@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
@@ -27,6 +28,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // clientName identifies AO to the provider. It shows up in the app-server's
@@ -40,6 +42,8 @@ const (
 	// extension. initialize plus model/list alone cannot prove those mutating
 	// methods without creating provider state during preflight.
 	minimumCodexVersion = "0.146.0"
+	// 0.163 has async_compaction but panics when a background summary fails.
+	asyncCompactionCodexVersion = "0.164.0"
 )
 
 // handshakeTimeout bounds initialize and thread open. These are local IPC calls
@@ -108,6 +112,9 @@ type Driver struct {
 	versionProbe versionProbeFunc
 	persistent   bool
 	connectHost  persistentConnectFunc
+	// asyncCompaction reports whether the last Codex that named its version can
+	// compact in the background.
+	asyncCompaction atomic.Bool
 }
 
 // New builds a Chat driver over the existing Codex agent plugin.
@@ -421,12 +428,14 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		return nil, errors.New("persistent chat host already owns a provider conversation for a fresh session")
 	}
 
-	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
+	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	if err := d.configureSkillRoots(ctx, conv, cfg.Env, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID)); err != nil {
 		_ = conv.Terminate()
 		return nil, err
 	}
 	conv.readOnly = cfg.ReadOnly
+	conv.noFileEdits = cfg.NoFileEdits
+	conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 	conv.disableNetwork = cfg.DisableNetwork
 	conv.launchMode = cfg.Permissions
 	params := map[string]any{"cwd": cfg.WorkspacePath}
@@ -508,6 +517,8 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// loaded thread. Host replay bridges output and unresolved server requests
 		// across the daemon detach without waiting for the active turn to settle.
 		conv.readOnly = cfg.ReadOnly
+		conv.noFileEdits = cfg.NoFileEdits
+		conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 		conv.launchMode = cfg.Permissions
 		// The surviving host kept whatever posture its earlier turns left, which this
 		// process never saw (the stored mode may be default while the thread still
@@ -523,12 +534,14 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		return conv, nil
 	}
 
-	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
+	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	if err := d.configureSkillRoots(ctx, conv, cfg.Env, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID)); err != nil {
 		_ = conv.Terminate()
 		return nil, err
 	}
 	conv.readOnly = cfg.ReadOnly
+	conv.noFileEdits = cfg.NoFileEdits
+	conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 	conv.launchMode = cfg.Permissions
 	params := map[string]any{
 		"threadId": cfg.ProviderConversationID,
@@ -648,6 +661,10 @@ const aoToolTimeoutSec = 210
 // closing read; the daemon allows that call two minutes.
 func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string]any {
 	config := map[string]any{}
+	if c.asyncCompaction {
+		// Codex then writes the compaction summary while the turn keeps running.
+		config["features.async_compaction"] = true
+	}
 	for key, value := range c.shellEnv {
 		config["shell_environment_policy.set."+key] = value
 	}
@@ -829,7 +846,7 @@ func (d *Driver) connectSession(
 		// A daemon stopped mid-initialize leaves a host whose app-server never
 		// was, failing every call "Not initialized". An initialized one refuses
 		// a second initialize and keeps its state.
-		fresh, err := initializeIfNeeded(ctx, conv.conn)
+		fresh, err := d.initializeIfNeeded(ctx, conv)
 		if err != nil {
 			_ = conv.Close()
 			return nil, false, err
@@ -841,7 +858,7 @@ func (d *Driver) connectSession(
 		return conv, false, nil
 	}
 	if transport.SharedCodex {
-		_, err = initializeIfNeeded(ctx, conv.conn)
+		_, err = d.initializeIfNeeded(ctx, conv)
 	} else {
 		err = d.initialize(ctx, conv)
 	}
@@ -892,33 +909,56 @@ func (d *Driver) configureSkillRoots(ctx context.Context, conv *conversation, en
 }
 
 func (d *Driver) initialize(ctx context.Context, conv *conversation) error {
-	return initializeConnection(ctx, conv.conn)
+	userAgent, err := initializeConnection(ctx, conv.conn)
+	if version, ok := parseCodexVersion(userAgent); ok {
+		oldest, _ := parseCodexVersion(asyncCompactionCodexVersion)
+		conv.asyncCompaction = !version.less(oldest)
+		d.asyncCompaction.Store(conv.asyncCompaction)
+	} else {
+		// A shared app-server answers only its first chat; later ones use that answer.
+		conv.asyncCompaction = d.asyncCompaction.Load()
+	}
+	if conv.asyncCompaction && (err == nil || alreadyInitialized(err)) {
+		// Thread config overrides the user's Codex config, so the key goes only
+		// where that config is known to leave it unset.
+		conv.asyncCompaction = conv.configLeavesUnset(ctx, "features.async_compaction")
+	}
+	return err
 }
 
 // initializeIfNeeded initializes an app-server reached through a live host. It
 // reports whether the app-server had not been initialized before.
-func initializeIfNeeded(ctx context.Context, connection *conn) (bool, error) {
-	err := initializeConnection(ctx, connection)
-	var refused *rpcError
-	if errors.As(err, &refused) && refused.Code == -32600 && strings.EqualFold(refused.Message, "Already initialized") {
+func (d *Driver) initializeIfNeeded(ctx context.Context, conv *conversation) (bool, error) {
+	err := d.initialize(ctx, conv)
+	if alreadyInitialized(err) {
 		return false, nil
 	}
 	return err == nil, err
 }
 
-func initializeConnection(ctx context.Context, connection *conn) error {
+func alreadyInitialized(err error) bool {
+	var refused *rpcError
+	return errors.As(err, &refused) && refused.Code == -32600 && strings.EqualFold(refused.Message, "Already initialized")
+}
+
+// initializeConnection returns the user agent, which carries the Codex version:
+// "agent-orchestrator/0.167.2 (Mac OS 27.0.1; arm64) ...".
+func initializeConnection(ctx context.Context, connection *conn) (string, error) {
+	var reply struct {
+		UserAgent string `json:"userAgent"`
+	}
 	initCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
 	if err := connection.request(initCtx, "initialize", map[string]any{
 		"clientInfo":   map[string]any{"name": clientName, "title": clientTitle, "version": clientVersion},
 		"capabilities": map[string]any{"experimentalApi": true, "optOutNotificationMethods": nil},
-	}, nil); err != nil {
-		return errors.Errorf("%w: initialize: %w", ports.ErrChatDriverIncompatible, err)
+	}, &reply); err != nil {
+		return "", errors.Errorf("%w: initialize: %w", ports.ErrChatDriverIncompatible, err)
 	}
 	if err := connection.notify("initialized", nil); err != nil {
-		return errors.Errorf("notify initialized: %w", err)
+		return "", errors.Errorf("notify initialized: %w", err)
 	}
-	return nil
+	return reply.UserAgent, nil
 }
 
 // approvalSettings maps AO's per-session permission mode onto Codex's approval
@@ -972,7 +1012,7 @@ func (c *conversation) SandboxAllowsNetwork(turnMode ports.PermissionMode) bool 
 	if c.disableNetwork {
 		return false
 	}
-	if c.readOnly {
+	if c.readOnly || c.noFileEdits {
 		return true
 	}
 	if turnMode == "" {
@@ -982,9 +1022,16 @@ func (c *conversation) SandboxAllowsNetwork(turnMode ports.PermissionMode) bool 
 	return sandbox == "danger-full-access"
 }
 
-func launchApprovalSettings(mode ports.PermissionMode, readOnly bool) (policy, sandbox, reviewer string) {
+// launchApprovalSettings maps a launch onto Codex's thread settings. A reviewer
+// (readOnly) never asks; a launch that may not edit files keeps the user's
+// approval policy inside the read-only sandbox, so apply_patch cannot write and
+// any escalation still reaches the user.
+func launchApprovalSettings(mode ports.PermissionMode, readOnly, noFileEdits bool) (policy, sandbox, reviewer string) {
 	if readOnly {
 		return "never", "read-only", "user"
+	}
+	if noFileEdits {
+		return noFileEditsApproval()
 	}
 	policy, sandbox = approvalSettings(mode)
 	return policy, sandbox, approvalReviewer(mode)
@@ -1009,6 +1056,23 @@ func setApprovalParams(params map[string]any, policy, sandbox, reviewer string) 
 	if sandbox != "" {
 		params["sandbox"] = sandbox
 	}
+}
+
+// noFileEditsApproval is the posture of an orchestrator that writes only its
+// artifacts, in every mode: the read-only sandbox, and on-request approvals the
+// user answers (never Codex's own reviewer), so each patch reaches AO, which
+// applies it only inside the artifacts folder, and any escalation reaches the user.
+func noFileEditsApproval() (policy, sandbox, reviewer string) {
+	return "on-request", "read-only", "user"
+}
+
+// writableDir is the one folder an orchestrator that may not edit files writes:
+// its session's artifacts folder.
+func writableDir(noFileEdits bool, dataDir string, sessionID, skillSessionID domain.SessionID) string {
+	if !noFileEdits {
+		return ""
+	}
+	return sessionartifacts.Dir(dataDir, ports.SkillsOf(sessionID, skillSessionID))
 }
 
 // appServerArgs are the arguments that start `codex app-server` for env,
@@ -1142,8 +1206,10 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 		_ = conv.Terminate()
 		return nil, err
 	}
-	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
+	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	conv.readOnly = cfg.ReadOnly
+	conv.noFileEdits = cfg.NoFileEdits
+	conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 	conv.disableNetwork = cfg.DisableNetwork
 	conv.launchMode = cfg.Permissions
 	params := map[string]any{

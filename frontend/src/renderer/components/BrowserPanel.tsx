@@ -3,6 +3,7 @@ import { sessionPreviewUnavailable } from "../lib/artifact-preview";
 import { BrowserIcon } from "./icons";
 import { BrowserSiteBlockRow, continueLabel, useUserBrowser } from "./BrowserContinueElsewhere";
 import { BrowserImportStart } from "./BrowserImportStart";
+import { RutoIllustration } from "./illustrations/RutoIllustration";
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import {
 	memo,
@@ -75,7 +76,6 @@ import {
 	X,
 } from "@/components/app-icons";
 import { apiErrorMessage } from "../lib/api-client";
-import { ApprovalModeMenuItems, ApprovalModeMenuRow } from "./approvals/ApprovalModeMenu";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useBrowserView, type BrowserViewModel } from "../hooks/useBrowserView";
 import { useBrowserRuntimeState } from "../hooks/useBrowserRuntimeState";
@@ -451,9 +451,6 @@ const BrowserPanelContent = memo(function BrowserPanelContent({
 	const focusPane = useContext(SessionPaneContext)?.focus;
 	const prefersReducedMotion = useReducedMotion();
 	const sessionEnded = Boolean(session && !sessionIsActive(session));
-	// Approval mode belongs to this machine's daemon; Cloud sessions keep theirs,
-	// and an ended or sessionless browser has no active agent to approve.
-	const approvalSessionId = session && !session.cloud && !sessionEnded ? session.id : undefined;
 	const {
 		viewId,
 		navState,
@@ -523,7 +520,7 @@ const BrowserPanelContent = memo(function BrowserPanelContent({
 	};
 	const [customDeviceWidth, setCustomDeviceWidth] = useState("390");
 	const customWidthInputRef = useRef<HTMLInputElement>(null);
-	const [controlsView, setControlsView] = useState<"root" | "devices" | "profiles" | "approvals">("root");
+	const [controlsView, setControlsView] = useState<"root" | "devices" | "profiles">("root");
 	const [controlsOpen, setControlsOpen] = useState(false);
 	const [runtimeReconnectPending, setRuntimeReconnectPending] = useState(false);
 	const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
@@ -1696,8 +1693,6 @@ const BrowserPanelContent = memo(function BrowserPanelContent({
 							/>
 						</DropdownMenuItem>
 							</>
-						) : controlsView === "approvals" && approvalSessionId ? (
-							<ApprovalModeMenuItems sessionId={approvalSessionId} hostId={session?.hostId} onBack={() => setControlsView("root")} />
 						) : controlsView === "profiles" ? (
 							<>
 								<DropdownMenuItem
@@ -1768,9 +1763,6 @@ const BrowserPanelContent = memo(function BrowserPanelContent({
 									</span>
 									<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 								</DropdownMenuItem>
-								{approvalSessionId ? (
-									<ApprovalModeMenuRow sessionId={approvalSessionId} hostId={session?.hostId} onOpen={() => setControlsView("approvals")} />
-								) : null}
 								<DropdownMenuItem
 									className="gap-2"
 									disabled={!canUseDevTools}
@@ -1795,11 +1787,11 @@ const BrowserPanelContent = memo(function BrowserPanelContent({
 								{signinsTarget ? (
 									<>
 										<DropdownMenuItem className="gap-2" onSelect={() => setSigninsOpen(true)}>
-											<Cookie aria-hidden="true" className="size-icon-md shrink-0" />
+											<Cookie aria-hidden="true" />
 											<span className="flex-1">{t("browser.signins.menuSend")}</span>
 										</DropdownMenuItem>
 										<DropdownMenuItem className="gap-2" onSelect={() => void clearSignins()}>
-											<CircleMinus aria-hidden="true" className="size-icon-md shrink-0" />
+											<CircleMinus aria-hidden="true" />
 											<span className="flex-1">{t("browser.signins.menuClear")}</span>
 										</DropdownMenuItem>
 									</>
@@ -1945,7 +1937,8 @@ const BrowserPanelContent = memo(function BrowserPanelContent({
 					<BrowserImportStart
 						blank={navState.url === ""}
 						fallback={
-							<div className="pointer-events-none absolute inset-0 grid place-items-center p-5 text-center text-xs text-muted-foreground">
+							<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-xs text-muted-foreground">
+								{navState.error ? null : <RutoIllustration className="mb-3" scene="browser" size="panel" />}
 								<p>{t("browser.emptyUrl")}</p>
 							</div>
 						}

@@ -747,6 +747,10 @@
     "mode": "held",
     "operation": "native_only"
   },
+  "POST /api/v1/projects/{id}/routines/{routineId}/pause": {
+    "mode": "held",
+    "operation": "native_only"
+  },
   "POST /api/v1/projects/{id}/tasks/prepare": {
     "mode": "held",
     "operation": "project.scoped"
@@ -999,6 +1003,10 @@
     "mode": "confirm",
     "operation": "session.scoped"
   },
+  "POST /api/v1/sessions/{sessionId}/conversation/fresh-session": {
+    "mode": "held",
+    "operation": "native_only"
+  },
   "POST /api/v1/sessions/{sessionId}/conversation/inputs/{requestId}/resolve": {
     "mode": "confirm",
     "operation": "conversation.held"
@@ -1135,6 +1143,14 @@
     "mode": "confirm",
     "operation": "exit"
   },
+  "POST /api/v1/sessions/{sessionId}/follow-ups": {
+    "mode": "held",
+    "operation": "native_only"
+  },
+  "POST /api/v1/sessions/{sessionId}/follow-ups/{followUpId}/cancel": {
+    "mode": "held",
+    "operation": "native_only"
+  },
   "POST /api/v1/sessions/{sessionId}/fork": {
     "mode": "held",
     "operation": "native_only"
@@ -1214,6 +1230,10 @@
   "POST /api/v1/sessions/{sessionId}/provider-switch": {
     "mode": "confirm",
     "operation": "switch"
+  },
+  "POST /api/v1/sessions/{sessionId}/read": {
+    "mode": "held",
+    "operation": "native_only"
   },
   "POST /api/v1/sessions/{sessionId}/renders": {
     "mode": "confirm",
@@ -1295,6 +1315,10 @@
     "mode": "held",
     "operation": "native_only"
   },
+  "POST /api/v1/sessions/{sessionId}/wake/done": {
+    "mode": "held",
+    "operation": "native_only"
+  },
   "POST /api/v1/sessions/{sessionId}/workspace/diffs": {
     "mode": "confirm",
     "operation": "session.scoped"
@@ -1302,6 +1326,10 @@
   "POST /api/v1/sessions/{sessionId}/workspace/history/selection": {
     "mode": "confirm",
     "operation": "session.scoped"
+  },
+  "POST /api/v1/settings/cloud-skills/pack": {
+    "mode": "held",
+    "operation": "native_only"
   },
   "POST /api/v1/share-links/access": {
     "mode": "held",
