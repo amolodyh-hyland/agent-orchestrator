@@ -158,7 +158,12 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// upstream's. The 9 upstream-only triggers are conversation_turn_settings_cdc_update and the
 	// pr_comment, pr_details and pr_reviews CDC triggers: their update conditions watch no
 	// timestamp column, and repair never inserts or deletes rows in those tables.
-	const reviewed = "7065ae63c6322358ddbff045aeb82960d1f003d3f0ff68d775ea8c5906318eae"
+	// The 7a5c7db8 sync adds only upstream's session_reads_cdc_insert and
+	// session_reads_cdc_update (migrations 20261215114559574 and 20261215125113438) to
+	// that union. They fire on inserts and on reply_at/read_at changes. Its rows only ever
+	// hold canonical timestamps (the table postdates the legacy encodings), and repair
+	// removes any emitted CDC rows transactionally.
+	const reviewed = "9ed894349159f13c93a03b1ed0d0a022125604961d47e447802596df120bda3f"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}

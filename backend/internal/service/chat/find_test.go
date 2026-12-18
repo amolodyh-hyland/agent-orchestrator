@@ -250,7 +250,7 @@ func TestFindUserSourceSharedFixtures(t *testing.T) {
 	for _, fixture := range fixtures {
 		t.Run(fixture.Name, func(t *testing.T) {
 			message := domain.ConversationMessage{Role: domain.MessageRoleUser, Text: fixture.Source}
-			if got := findMessageText(message); got != fixture.Text {
+			if got := stripInlineImages(findMessageText(message), nil); got != fixture.Text {
 				t.Fatalf("source = %q; want %q", got, fixture.Text)
 			}
 		})

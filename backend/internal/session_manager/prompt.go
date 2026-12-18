@@ -155,9 +155,10 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 	default:
 		return ""
 	}
+	v2OrchestratorRules := cfg.Role == sessionPromptRoleOrchestrator && cfg.V2
 	projectContextActive := strings.TrimSpace(cfg.SharedProjectInstructions) != "" ||
 		strings.TrimSpace(cfg.RoleProjectInstructions) != "" ||
-		strings.TrimSpace(cfg.ProjectRules) != "" || strings.TrimSpace(cfg.OrchestratorRules) != "" ||
+		strings.TrimSpace(cfg.ProjectRules) != "" || (strings.TrimSpace(cfg.OrchestratorRules) != "" && !v2OrchestratorRules) ||
 		strings.TrimSpace(cfg.ProjectAttachments) != ""
 	if projectContextActive {
 		sections = append(sections, projectContextBoundaryPrompt())
@@ -170,7 +171,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 	}
 	switch cfg.Role {
 	case sessionPromptRoleOrchestrator:
-		if rules := strings.TrimSpace(cfg.OrchestratorRules); rules != "" {
+		if rules := strings.TrimSpace(cfg.OrchestratorRules); rules != "" && !cfg.V2 {
 			sections = append(sections, "## Project-Specific Orchestrator Rules\n"+rules)
 		}
 	case sessionPromptRoleWorker:
