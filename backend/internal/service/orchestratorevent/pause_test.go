@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
@@ -172,8 +173,14 @@ func TestPausedProjectKeepsOldReportsFromExpiryAndSweep(t *testing.T) {
 	}
 }
 
+// nativeAcceptedChatStore reports every report batch as linked to a chat message the provider accepted.
+type nativeAcceptedChatStore struct{ *sqlite.Store }
+
+func (nativeAcceptedChatStore) ReportChatReceipt(context.Context, string) (domain.ReportDeliveryReceipt, bool, error) {
+	return domain.ReportDeliveryReceipt{State: domain.ReportReceiptNativeAccepted, TurnID: "turn-chat"}, true, nil
+}
+
 func TestChatWhilePausedTakesWaitingReportsAlong(t *testing.T) {
-	t.Skip("fork report delivery accepts a chat batch only through its linked conversation receipt (covered by service/chat report_acceptance tests); upstream passed a turn id here")
 	f := newFlow(t)
 	worker := f.session(domain.KindWorker)
 	h := f.healthLoop(domain.OrchestratorModeV2)
@@ -191,8 +198,16 @@ func TestChatWhilePausedTakesWaitingReportsAlong(t *testing.T) {
 	if !strings.Contains(batch.AppendToUserMessage("hi"), "which region?") {
 		t.Fatalf("chat message lacks the held report")
 	}
-	if err := f.coordinator.AcceptPiggyback(f.ctx, batch); err != nil {
+	// The chat service records the message and links it to the batch; native acceptance
+	// then settles the batch. The store here reports that linked, accepted receipt.
+	accepting := reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
+		Store: nativeAcceptedChatStore{f.store}, Delivery: f.delivery, Now: func() time.Time { return f.now },
+	})
+	if err := accepting.AcceptPiggyback(f.ctx, batch); err != nil {
 		t.Fatal(err)
+	}
+	if got := f.get(ask.ID); got.DeliveryState != domain.ReportAcknowledged {
+		t.Fatalf("report taken along by chat = %s, want acknowledged", got.DeliveryState)
 	}
 
 	f.setPaused(false)

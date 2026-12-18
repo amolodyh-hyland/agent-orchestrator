@@ -8137,6 +8137,20 @@ html[data-native-browser-composition="true"]:not([data-window-translucent="true"
 	border-radius: var(--radius-lg);
 }
 
+/* Several live pages at once (split panes): a single rect cannot clear them all, so the
+ * opaque window's chrome plate is masked by the union of every page's rect
+ * (--browser-hole-mask, set with the holes by browser-hole-mask.ts). */
+html[data-native-browser-composition="true"]:not([data-window-translucent="true"])[data-browser-holes="multi"]:is([data-browser-native-live], [data-browser-popout-open]) .app-shell-root::before {
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 100%;
+	border-radius: 0;
+	box-shadow: none;
+	background: var(--color-bg-sidebar);
+	mask: var(--browser-hole-mask);
+}
+
 /* The first-run onboarding covers the whole window. It is a dialog for
  * assistive tech, but visually it is the window's chrome, so in a translucent
  * window it takes the chrome treatment (clear canvases, the one 70% tint) back

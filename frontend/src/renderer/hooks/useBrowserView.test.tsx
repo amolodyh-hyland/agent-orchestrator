@@ -334,6 +334,32 @@ describe("useBrowserView", () => {
 		expect(mask()).toBe("");
 	});
 
+	it("clears the hole of every concurrent pane in an opaque window", async () => {
+		const bridge = setupBridge();
+		const root = document.documentElement;
+		const shell = document.createElement("div");
+		shell.className = "app-shell-root";
+		document.body.appendChild(shell);
+		const slots = [createSlot({ left: 12, right: 332 }), createSlot({ left: 352, right: 672 })];
+		const views = slots.map((_, index) => renderHook(() => useBrowserView({ sessionId: `opaque-${index}`, active: true, poppedOut: false })));
+		const mask = () => shell.style.getPropertyValue("--browser-hole-mask");
+		try {
+			await waitFor(() => views.forEach((view, index) => expect(view.result.current.viewId).toBe(`42:opaque-${index}`)));
+			act(() => views.forEach((view, index) => view.result.current.slotRef(slots[index])));
+			await waitFor(() => expect(mask()).toContain("352px 34px / 320px 240px"));
+			expect(mask()).toContain("12px 34px / 320px 240px");
+			// More than one pane: the chrome fill follows the mask, not a single rect.
+			expect(root).toHaveAttribute("data-browser-holes", "multi");
+			views[1].unmount();
+			await waitFor(() => expect(root).not.toHaveAttribute("data-browser-holes"));
+			expect(shell.style.getPropertyValue("--browser-hole-x")).toBe("12px");
+			expect(bridge.setOverlayOpen).not.toHaveBeenCalledWith(true);
+		} finally {
+			views.forEach((view) => view.unmount());
+		}
+		expect(root).not.toHaveAttribute("data-browser-hole");
+	});
+
 	it("ensures a scoped browser view and reports the measured slot bounds", async () => {
 		const bridge = setupBridge();
 		const slot = createSlot();

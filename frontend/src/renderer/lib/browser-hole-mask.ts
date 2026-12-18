@@ -10,6 +10,9 @@ export function publishBrowserHole(viewId: string, rect: BrowserRect | null): vo
 	else browserHoles.delete(viewId);
 	if (browserHoles.size) root.dataset.browserHole = "true";
 	else delete root.dataset.browserHole;
+	// One pane is cleared through the single-hole properties; several panes through the mask.
+	if (browserHoles.size > 1) root.dataset.browserHoles = "multi";
+	else delete root.dataset.browserHoles;
 	const shell = document.querySelector<HTMLElement>(".app-shell-root");
 	if (!shell) return;
 	if (!browserHoles.size) {

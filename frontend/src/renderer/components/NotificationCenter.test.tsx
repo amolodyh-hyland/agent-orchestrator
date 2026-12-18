@@ -1622,6 +1622,9 @@ describe("NotificationCenter mention rows", () => {
 	it("keeps a mention in the bell with Everything else off, and leaves it out with Cloud off", async () => {
 		useNotificationPreferencesStore.setState({ filters: { mutedKinds: ["other"], mutedSources: [] } });
 		const view = renderNotificationCenter();
+		// With "other" muted the bell still shows a count: the fork's unseen count, capped by the
+		// preference-filtered unread count, keeps the mention's unread cloud row.
+		expect(screen.getByRole("button", { name: /unread notifications/ })).toBeInTheDocument();
 		await clickOpen();
 		expect(screen.getByText("Chen Li mentioned you")).toBeInTheDocument();
 		expect(cloudMarkReadMock).not.toHaveBeenCalled();
