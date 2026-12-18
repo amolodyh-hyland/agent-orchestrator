@@ -1,10 +1,11 @@
 import { useTranslation } from "react-i18next";
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink, Loader2 } from "@/components/app-icons";
+import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
 import { cn } from "../../lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
-import { BubbleReplies, humanBubbleClass, LiveWorkingMarkOverride } from "./ChatTimelineItems";
+import { BubbleReplies, humanBubbleClass, LiveWorkingMarkOverride, MessageTimestamp } from "./ChatTimelineItems";
+import { CopyButton } from "./CopyButton";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import type { ConversationActivity } from "../../types/conversation";
 import { NativeInputActionButton, type NativeReplyTarget } from "../OuterNativeButton";
@@ -67,7 +68,7 @@ export function ElicitationDock({
 			{activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} nativeTarget={nativeTarget} disabled={submitting || unavailable} onResolve={resolve} />
 			) : (
-				<FormRequest activity={activity} harness={harness} nativeTarget={nativeTarget} disabled={submitting || unavailable} onResolve={resolve} />
+				<FormRequest submitting={submitting} activity={activity} harness={harness} nativeTarget={nativeTarget} disabled={submitting || unavailable} onResolve={resolve} />
 			)}
 
 			{error ? (
@@ -78,6 +79,9 @@ export function ElicitationDock({
 		</div>
 	);
 }
+
+/** Copy (and a time) beside a question or answer bubble, shown while its row is hovered or focused. */
+const HISTORY_ACTIONS_CLASS = "flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none";
 
 export function ElicitationHistory({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
 	const bubbles = useContext(BubbleReplies);
@@ -111,13 +115,28 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 					const answers = showsAnswers ? givenAnswers(question.fields, content) : [];
 					return (
 						<Fragment key={question.key}>
-							<div data-history-question="" className={REPLY_BUBBLE_CLASS}>
-								<ChatMarkdown safeOrigin text={question.prompt} className="whitespace-pre-wrap break-words" />
-								{!form && schema?.description ? <ChatMarkdown safeOrigin text={schema.description} className="whitespace-pre-wrap break-words" /> : null}
-								{!form && activity.detail?.inputMode === "url" && activity.detail.url ? <p className="break-all text-muted-foreground">{activity.detail.url}</p> : null}
+							{/* Each reads as a message, so each carries Copy on hover, as a reply's bubble does. */}
+							<div className="group/part flex min-w-0 items-center gap-1">
+								<div data-history-question="" className={REPLY_BUBBLE_CLASS}>
+									<ChatMarkdown safeOrigin text={question.prompt} className="whitespace-pre-wrap break-words" />
+									{!form && schema?.description ? <ChatMarkdown safeOrigin text={schema.description} className="whitespace-pre-wrap break-words" /> : null}
+									{!form && activity.detail?.inputMode === "url" && activity.detail.url ? <p className="break-all text-muted-foreground">{activity.detail.url}</p> : null}
+								</div>
+								<div className={HISTORY_ACTIONS_CLASS} data-bubble-copy="">
+									<div className="size-7 shrink-0">
+										<CopyButton text={question.prompt} label="Copy message as markdown" compact />
+									</div>
+									<MessageTimestamp createdAt={activity.createdAt} />
+								</div>
 							</div>
 							{answers.length > 0 ? (
-								<div className="flex justify-end" data-history-answer="">
+								<div className="group/part flex items-center justify-end gap-1" data-history-answer="">
+									{/* The answer's own time is not recorded, so it shows Copy alone. */}
+									<div className={HISTORY_ACTIONS_CLASS} data-bubble-actions="">
+										<div className="size-7 shrink-0">
+											<CopyButton text={answers.map(([name, property]) => `${question.labelled ? `${propertyLabel([name, property])}: ` : ""}${answerText(property, content?.[name])}`).join("\n")} label="Copy user message" compact />
+										</div>
+									</div>
 									<div className={cn(humanBubbleClass(), "break-words")}>
 										{answers.map(([name, property]) => (
 											<p key={name}>{question.labelled ? `${propertyLabel([name, property])}: ` : ""}{answerText(property, content?.[name])}</p>
@@ -125,8 +144,10 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 									</div>
 								</div>
 							) : index === asked.length - 1 ? (
-								// Not the user's words, so not their bubble.
-								<p className="text-xs text-muted-foreground">{showsAnswers ? (content ? "No answer provided" : "Answer unavailable") : outcome}</p>
+								// Not the user's words, so not their bubble: the bot says how its question ended.
+								<div data-history-ending="" className={cn(REPLY_BUBBLE_CLASS, "text-muted-foreground")}>
+									{showsAnswers ? (content ? "No answer provided" : "Answer unavailable") : outcome === "Question closed" ? "This question was not answered." : outcome}
+								</div>
 							) : null}
 						</Fragment>
 					);
@@ -401,6 +422,7 @@ function URLRequest({
 					</NativeInputActionButton>
 				) : null}
 				<Button
+					loading={opening} loadingLabel="Opening"
 					type="button"
 					variant="accent"
 					size="sm"
@@ -408,14 +430,7 @@ function URLRequest({
 					disabled={disabled || !parsed}
 					onClick={() => void consent()}
 				>
-					{opening ? (
-						<Loader2
-							aria-hidden="true"
-							className="size-icon-sm animate-spin"
-						/>
-					) : (
-						<ExternalLink aria-hidden="true" className="size-icon-sm" />
-					)}
+					<ExternalLink aria-hidden="true" className="size-icon-sm" />
 					Open {parsed?.hostname ?? "link"}
 				</Button>
 			</DockFooter>
@@ -424,6 +439,7 @@ function URLRequest({
 }
 
 function FormRequest({
+	submitting,
 	activity,
 	harness,
 	disabled,
@@ -433,6 +449,7 @@ function FormRequest({
 	nativeTarget?: NativeReplyTarget;
 	activity: ConversationActivity;
 	harness?: string;
+	submitting: boolean;
 	disabled: boolean;
 	onResolve: (
 		action: InputAction,
@@ -686,10 +703,10 @@ function FormRequest({
 						shape="pill"
 						className="min-w-20"
 						disabled={disabled}
+						loading={submitting} loadingLabel="Sending"
+						aria-label={submitting ? "Sending answer" : undefined}
 					>
-						{disabled ? (
-							<Loader2 aria-label="Sending answer" className="size-icon-sm animate-spin" />
-						) : hasNextQuestion ? (
+						{hasNextQuestion ? (
 							"Next"
 						) : (
 							<>

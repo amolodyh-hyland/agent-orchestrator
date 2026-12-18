@@ -398,6 +398,7 @@ const api = {
 		getVersion: () => ipcRenderer.invoke("app:getVersion") as Promise<string>,
 		chooseProjectContextLink: (input: ProjectContextLinkRequest) => ipcRenderer.invoke(CHOOSE_PROJECT_CONTEXT_CHANNEL, input) as Promise<ProjectContextLinkSelection | null>,
 		chooseDirectory: (input?: string | { title?: string; defaultPath?: string }) => ipcRenderer.invoke("app:chooseDirectory", input) as Promise<string | null>,
+		chooseZipFile: (title: string) => ipcRenderer.invoke("app:chooseZipFile", title) as Promise<string | null>,
 		checkGitRepository: (remoteUrl: string) => ipcRenderer.invoke("app:checkGitRepository", remoteUrl) as Promise<boolean>,
 		openExternal: (url: string) => ipcRenderer.invoke("app:openExternal", url) as Promise<void>,
 		showPrivacyGuide: (request: PrivacyGuideRequest) => ipcRenderer.invoke("app:showPrivacyGuide", request) as Promise<void>,

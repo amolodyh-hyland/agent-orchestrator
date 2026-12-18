@@ -4,6 +4,7 @@ import { EMPTY_LOCAL_SERVER_STATUS } from "../../shared/multica-local-server";
 import { EMPTY_AWARENESS_STATE } from "../../shared/multica-awareness";
 import { resetAgentLoginLifecycle } from "../lib/agent-login-lifecycle";
 import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
+import { setLoadingDelayForTest } from "../lib/loading-delay";
 
 // Login lifecycle state is module-wide; a retained disposal must not leak into
 // the next test.
@@ -12,6 +13,8 @@ beforeEach(() => resetAgentLoginLifecycle());
 // The Add Project Cloud tile's copy is a per-install experiment drawn at random:
 // tests see the control copy unless one pins another bucket.
 beforeEach(() => resetTileCopyBucketForTest(99));
+
+beforeEach(() => setLoadingDelayForTest(0));
 
 // Guard: Node-environment tests have no DOM, so skip loading jest-dom,
 // i18n catalogs, and DOM stubs unless a window exists.
@@ -217,6 +220,7 @@ if (typeof window !== "undefined") {
 			getVersion: async () => "0.0.0-test",
 			chooseProjectContextLink: async () => null,
 			chooseDirectory: async () => null,
+			chooseZipFile: async () => null,
 			checkGitRepository: async () => true,
 			openExternal: async () => undefined,
 			showPrivacyGuide: async () => undefined,

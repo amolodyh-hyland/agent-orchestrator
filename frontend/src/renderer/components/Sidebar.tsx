@@ -27,6 +27,7 @@ import {
 	ChevronRight,
 	Copy,
 	LayoutGrid,
+	Layers,
 	Package,
 	Gauge,
 	LogIn,
@@ -93,6 +94,7 @@ import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMen
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, useMenuKit, type MenuEntry } from "./menu-model";
+import { nestStackedSessions, reorderById, type SidebarStackPlacement } from "../lib/sidebar-stack";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { useEdgeFade } from "../hooks/useEdgeFade";
@@ -103,6 +105,7 @@ import { useMoveProject, useMoveTargets } from "../hooks/useMoveSession";
 import type { MoveTarget } from "../lib/move-runner";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
+import { prefetchSessionCard } from "../lib/prefetch-session-card";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
 import { resumeOrchestrator, spawnOrchestrator } from "../lib/spawn-orchestrator";
@@ -162,6 +165,8 @@ import { cn } from "../lib/utils";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { captureRendererException } from "../lib/telemetry";
 import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
+import { NotificationCenter } from "./NotificationCenter";
+import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
 import { MulticaSidebarRailButton, MulticaSidebarRow } from "./MulticaSidebarToggle";
 import { useProjectColors } from "./topbar-tabs/useProjectColors";
@@ -198,6 +203,7 @@ import { useConnectedHosts } from "../hooks/useHostConnection";
 import { labelForHost } from "../lib/host-clients";
 import { openPR } from "../lib/pr-tabs";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
+import { liftSidebarSession } from "../lib/reference-drag";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -369,17 +375,6 @@ function reorderAtProjectBoundary(
 	const targetIndex = next.indexOf(targetId);
 	next.splice(targetIndex + (placement === "after" ? 1 : 0), 0, activeId);
 	return next.every((id, index) => id === ids[index]) ? null : next;
-}
-
-function reorderById(ids: string[], activeId: string, overId: string): string[] | null {
-	if (activeId === overId) return null;
-	const from = ids.indexOf(activeId);
-	const to = ids.indexOf(overId);
-	if (from < 0 || to < 0) return null;
-	const next = [...ids];
-	const [moved] = next.splice(from, 1);
-	next.splice(to, 0, moved);
-	return next;
 }
 
 
@@ -764,8 +759,11 @@ export const Sidebar = memo(function Sidebar({
 	const remoteNavigate = useNavigate();
 	const selection = useSelection();
 	const { accentFor } = useProjectColors();
-	const { state, setOpen, toggleSidebar } = useSidebar();
+	const { isMobile, state, setOpen, toggleSidebar } = useSidebar();
 	const isCollapsed = state === "collapsed";
+	const notificationsRevamp = useNotificationsRevampEnabled();
+	const footerBell = !notificationsRevamp || isMobile || isCollapsed ? null : <NotificationCenter className={FOOTER_ICON_BUTTON_SIZE} placement="footer" size="none" />;
+	const railBell = notificationsRevamp && !isMobile && isCollapsed ? <NotificationCenter placement="rail" /> : null;
 	const collapsible = SIDEBAR_COLLAPSIBLE;
 	// List behavior (force-open sections, lifted Show more caps) belongs to the
 	// icon rail only; toggling an offcanvas sidebar must not change any list.
@@ -1586,9 +1584,11 @@ export const Sidebar = memo(function Sidebar({
 									<span className="tracking-tight">{t("settings.back")}</span>
 								</span>
 							</Pressable>
+							{footerBell}
 						</div>
 					) : (
 						<FooterAccountRow
+							notifications={footerBell}
 							onConnectMobile={() => selection.goConnectMobile()}
 							onOpenSettings={() => selection.goGlobalSettings()}
 							onOpenUsage={selection.goUsage}
@@ -1653,6 +1653,7 @@ export const Sidebar = memo(function Sidebar({
 							</TooltipTrigger>
 							<TooltipContent side="right">{t("settings.connectMobile")}</TooltipContent>
 						</Tooltip>
+						{railBell}
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Pressable
@@ -1678,8 +1679,9 @@ export const Sidebar = memo(function Sidebar({
 					<div
 						aria-hidden={!isCollapsed || undefined}
 						data-sidebar-rail-footer=""
-						className="pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex flex-col items-center justify-end opacity-0"
+						className={cn("pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex flex-col items-center justify-end opacity-0", railBell && "gap-1")}
 					>
+						{railBell}
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Pressable
@@ -1874,7 +1876,8 @@ const ProjectItem = memo(function ProjectItem({
 			: projectHasUnread
 				? ("unread" as const)
 				: null;
-	const { sessions, setSessionOrder, sessionLimit } = useSidebarGroup(visibleSessions, SIDEBAR_PROJECT_SESSION_LIMIT, "project");
+	const { sessions: orderedSessions, setSessionOrder, sessionLimit } = useSidebarGroup(visibleSessions, SIDEBAR_PROJECT_SESSION_LIMIT, "project");
+	const { ordered: sessions, placement: stackPlacement } = useMemo(() => nestStackedSessions(orderedSessions), [orderedSessions]);
 	// Publish the order shown here so keyboard navigation follows it.
 	useEffect(() => {
 		const sessionIds = sessions.map((session) => session.id);
@@ -2608,6 +2611,7 @@ const ProjectItem = memo(function ProjectItem({
 									hiddenSessionCount > 0 ? "pb-px" : "pb-1",
 								)}
 								sessions={listedSessions}
+								stackPlacement={stackPlacement}
 								sessionIds={listedSessionIds}
 								activeSessionId={selection.activeSessionId}
 								tree
@@ -2992,6 +2996,7 @@ const SortableSessionRow = memo(function SortableSessionRow({
 	consumeDragClick,
 	indented = true,
 	tree = false,
+	stack,
 	isListDraggingRef,
 	dropTransitionDisabled,
 	cloud,
@@ -3008,6 +3013,7 @@ const SortableSessionRow = memo(function SortableSessionRow({
 	cloud?: boolean;
 	indented?: boolean;
 	tree?: boolean;
+	stack?: SidebarStackPlacement;
 	isListDraggingRef: React.RefObject<boolean>;
 	dropTransitionDisabled: boolean;
 	onKilled?: (session: WorkspaceSession) => void;
@@ -3058,6 +3064,7 @@ const SortableSessionRow = memo(function SortableSessionRow({
 				onKilled={onKilled}
 				onOpen={open}
 				dragHandle={dragHandle}
+				stack={stack}
 			/>
 		</SidebarMenuSubItem>
 	);
@@ -3108,6 +3115,7 @@ function SessionReorderList({
 	indented = true,
 	tree = false,
 	cloudBadge = false,
+	stackPlacement,
 	onReorder,
 	onKilled,
 	onOpen,
@@ -3124,6 +3132,7 @@ function SessionReorderList({
 	tree?: boolean;
 	/** Badge Cloud sessions, in a list (the Scratchpad) that mixes them with local ones. */
 	cloudBadge?: boolean;
+	stackPlacement?: ReadonlyMap<string, SidebarStackPlacement>;
 	onReorder: (next: string[] | null) => void;
 	onKilled?: (session: WorkspaceSession) => void;
 	onOpen: (sessionId: string) => void;
@@ -3168,7 +3177,7 @@ function SessionReorderList({
 		}
 		// reorderById rejects any id that is not in THIS list, so a stray
 		// cross-list drop leaves both lists' orders untouched.
-		const next = reorderById(sessionIds, sessionId, String(over.id));
+		const next = reorderById(sessionIds, sessionId, String(over.id), stackPlacement);
 		// Commit the destination DOM order before dnd-kit removes its live transform.
 		// Otherwise the row briefly snaps back to its derived (usually top) position
 		// for a frame before the persisted order moves it to the destination.
@@ -3177,7 +3186,7 @@ function SessionReorderList({
 			setDropTransitionDisabledId(sessionId);
 		});
 		requestAnimationFrame(() => setDropTransitionDisabledId(null));
-	}, [dragClickGuard, endListDrag, onReorder, sessionIds, sessions]);
+	}, [dragClickGuard, endListDrag, onReorder, sessionIds, sessions, stackPlacement]);
 
 	const onDragCancel = useCallback(() => {
 		endListDrag();
@@ -3207,6 +3216,7 @@ function SessionReorderList({
 							cloud={cloudBadge && Boolean(session.cloud)}
 							indented={indented}
 							tree={tree}
+							stack={stackPlacement?.get(session.id)}
 							isListDraggingRef={listDraggingRef}
 							dropTransitionDisabled={dropTransitionDisabledId === session.id}
 							observationOnly={observationOnly}
@@ -3244,6 +3254,7 @@ const SessionRow = memo(function SessionRow({
 	onKilled,
 	onOpen,
 	dragHandle,
+	stack,
 }: {
 	accent?: string;
 	session: WorkspaceSession;
@@ -3263,9 +3274,17 @@ const SessionRow = memo(function SessionRow({
 	onOpen: () => void;
 	/** Present only for rows inside a reorderable project list. */
 	dragHandle?: SessionDragHandle;
+	stack?: SidebarStackPlacement;
 }) {
 	const { t } = useTranslation();
 	const accentStyle = accent === undefined ? undefined : ({ "--project-accent": accent } as CSSProperties);
+	const stackLabel = stack?.base ? t("shell.stackBase") : stack?.onNumber ? t("shell.stackedOn", { number: stack.onNumber }) : undefined;
+	const indent = [
+		undefined,
+		{ row: "pl-3.5", rename: "pl-5", elbow: "left-2.25" },
+		{ row: "pl-7", rename: "pl-8.5", elbow: "left-5.75" },
+		{ row: "pl-10.5", rename: "pl-12", elbow: "left-9.25" },
+	][Math.min(stack?.depth ?? 0, 3)];
 	const isDragging = Boolean(dragHandle?.isDragging);
 	// The open row keeps a full-contrast title, so it gets the spinner without
 	// the shimmer.
@@ -3302,8 +3321,9 @@ const SessionRow = memo(function SessionRow({
 	const hoverTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const marqueeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	// A remote chat prefetches its page too; only a local agent can be woken from here.
+	const canPreload = !session.cloud && !active && !isDragging;
 	// The Outer and Cockpit pages only observe: hovering a row there must not wake a chat.
-	const canPrefetchChat = !observationOnly && session.mode === "chat" && !session.cloud && !active && !isDragging;
+	const canPrefetchChat = !observationOnly && session.mode === "chat" && canPreload;
 	const canPrefetch = canPrefetchChat && !session.hostId;
 	// Pending callbacks must see the current route even when queued by an older render.
 	const canPrefetchRef = useRef(canPrefetch);
@@ -3327,7 +3347,9 @@ const SessionRow = memo(function SessionRow({
 		if (!active) warmSessionArtifactPreviews(session, queryClient, session.hostId, { speculative: true });
 	};
 	const prefetchConversation = () => {
-		if (!canPrefetchChatRef.current || isListDraggingRef?.current || (!session.hostId && !hasTrustedApiBaseUrl())) return;
+		if (!canPreload || isListDraggingRef?.current || (!session.hostId && !hasTrustedApiBaseUrl())) return;
+		prefetchSessionCard(queryClient, session);
+		if (!canPrefetchChatRef.current) return;
 		const cached = queryClient.getQueryState(conversationQueryKey(session.id, session.hostId));
 		if (cached?.data !== undefined) {
 			if (session.hostId) refreshRemoteConversationOnce(queryClient, session.id, session.hostId);
@@ -3336,8 +3358,8 @@ const SessionRow = memo(function SessionRow({
 		}
 		void queryClient.prefetchInfiniteQuery(conversationQueryOptions(session.id, session.hostId));
 	};
-	// Reads the chat once the pointer rests on the row, not as it passes over: every
-	// move restarts the wait, so sweeping down the list, however slowly, reads nothing.
+	// Reads the chat and its Quick Details once the pointer rests on the row, not as it
+	// passes over: every move restarts the wait, so a slow sweep down the list reads nothing.
 	const prefetchWhenResting = () => {
 		if (isListDraggingRef?.current) return;
 		clearTimeout(hoverTimerRef.current);
@@ -3372,7 +3394,7 @@ const SessionRow = memo(function SessionRow({
 			<div
 				className={cn(
 					"group/nav-row relative flex h-8 w-full items-center gap-1.5 rounded-lg py-0 pr-1",
-					tree ? "pl-0.5" : "pl-1.5",
+					indent?.rename ?? (tree ? "pl-0.5" : "pl-1.5"),
 					active && "text-foreground",
 				)}
 				data-session-row=""
@@ -3422,6 +3444,7 @@ const SessionRow = memo(function SessionRow({
 		<div
 			className={cn(
 				"group/session-row group/nav-row relative flex h-8 w-full items-center rounded-lg",
+				indent?.row,
 				"hover:text-foreground",
 				active && "text-foreground",
 			)}
@@ -3462,13 +3485,16 @@ const SessionRow = memo(function SessionRow({
 				/>
 			) : null}
 			<NavRowHighlight active={active} disabled={isDragging} />
+			{indent ? (
+				<span aria-hidden="true" className={cn("pointer-events-none absolute top-0 z-1 h-4 w-2.5 rounded-bl-sm border-b border-l border-border", indent.elbow)} data-testid="sidebar-stack-elbow" />
+			) : null}
 			<div className={cn("relative z-[1] flex min-w-0 flex-1", isDragging && "cursor-grabbing")}>
 				<Pressable
 					aria-current={active ? "page" : undefined}
 					data-testid={session.hostId ? "remote-session-row" : undefined}
 					aria-keyshortcuts="F2"
 					data-telemetry-id="sidebar.session_row"
-					aria-label={t("shell.openSession", { title: [session.title, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
+					aria-label={t("shell.openSession", { title: [session.title, stackLabel, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
 					className={cn(
 						"flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg py-0 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
 						// In the tree the pill starts after the arm, so the dot keeps the
@@ -3483,13 +3509,19 @@ const SessionRow = memo(function SessionRow({
 							"group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
 						isDragging && "!cursor-grabbing",
 					)}
-					onPointerDown={dragHandle?.onPointerDown}
+					onPointerDown={(event) => {
+						dragHandle?.onPointerDown(event);
+						// A press comes before the click, so even a quick one opens on a card already read.
+						prefetchConversation();
+						// Pulled out past the sidebar's side, a local session goes onto a chat as its chip.
+						if (!session.hostId && !session.cloud) liftSidebarSession(event, session);
+					}}
 					onMouseEnter={() => {
-						if (!canPrefetchChat || isListDraggingRef?.current) return;
+						if (!canPreload || isListDraggingRef?.current) return;
 						prefetchWhenResting();
 						if (canPrefetch) resumeTimerRef.current = setTimeout(warmUpAgent, AGENT_WARM_UP_HOVER_MS);
 					}}
-					onMouseMove={canPrefetchChat ? prefetchWhenResting : undefined}
+					onMouseMove={canPreload ? prefetchWhenResting : undefined}
 					onMouseLeave={() => {
 						clearTimeout(hoverTimerRef.current);
 						clearTimeout(resumeTimerRef.current);
@@ -3547,6 +3579,7 @@ const SessionRow = memo(function SessionRow({
 							<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
 							{shimmer ? <SidebarWorkingShimmer title={session.title} validating={indicator === "fixing_ci"} /> : null}
 						</span>
+						{stack?.base ? <span className="flex shrink-0 text-muted-foreground" title={t("shell.stackBase")}><Layers aria-hidden="true" className="size-icon-xs" /></span> : null}
 						{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 						{cloud ? <CloudMark /> : null}
 					</span>
@@ -3827,6 +3860,7 @@ function CloudSignInRailButton({ tabIndex }: { tabIndex: number }) {
  * is still loading the left side stays empty at full height, so nothing moves.
  */
 function FooterAccountRow({
+	notifications,
 	onConnectMobile,
 	onOpenSettings,
 	onOpenUsage,
@@ -3836,6 +3870,7 @@ function FooterAccountRow({
 	onConnectMobile: () => void;
 	onOpenSettings: () => void;
 	onOpenUsage: () => void;
+	notifications: ReactNode;
 	tabIndex: number;
 	usageActive: boolean;
 }) {
@@ -3890,6 +3925,7 @@ function FooterAccountRow({
 				<TooltipContent>{t("usage.title")}</TooltipContent>
 			</Tooltip>
 			<FooterMobileMenu onConnectMobile={onConnectMobile} tabIndex={tabIndex} />
+			{notifications}
 			{configured ? (
 				<Tooltip>
 					<TooltipTrigger asChild>

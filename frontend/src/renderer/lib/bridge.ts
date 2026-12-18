@@ -35,6 +35,7 @@ export const aoBridge: AoBridge =
 			getVersion: async () => "0.0.0-preview",
 			chooseProjectContextLink: async () => null,
 			chooseDirectory: async () => null,
+			chooseZipFile: async () => null,
 			checkGitRepository: async () => true,
 			openExternal: async (url: string) => {
 				window.open(url, "_blank", "noopener,noreferrer");

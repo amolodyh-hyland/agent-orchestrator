@@ -54,6 +54,8 @@ type ProjectRecord struct {
 	// Config holds the typed per-project configuration AO resolves at spawn. An
 	// IsZero value means unset.
 	Config ProjectConfig
+	// ConfigRevision identifies the stored config, so a read-edit-write can refuse to overwrite a newer change.
+	ConfigRevision string
 }
 
 // ProjectInstructions contains durable context guidance scoped by session role.

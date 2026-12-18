@@ -267,7 +267,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at
 FROM sessions WHERE id = ?
 `
 
@@ -364,6 +364,7 @@ type GetSessionRow struct {
 	OwnerName                        string
 	WorkspaceLayout                  string
 	IdentityRevisionTold             int64
+	EngagedAt                        sql.NullTime
 }
 
 func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessionRow, error) {
@@ -462,6 +463,7 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.OwnerName,
 		&i.WorkspaceLayout,
 		&i.IdentityRevisionTold,
+		&i.EngagedAt,
 	)
 	return i, err
 }
@@ -486,7 +488,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at
 FROM sessions WHERE automation_run_id = ?
 `
 
@@ -583,6 +585,7 @@ type GetSessionByAutomationRunIDRow struct {
 	OwnerName                        string
 	WorkspaceLayout                  string
 	IdentityRevisionTold             int64
+	EngagedAt                        sql.NullTime
 }
 
 func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRunID *domain.AutomationRunID) (GetSessionByAutomationRunIDRow, error) {
@@ -681,6 +684,7 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.OwnerName,
 		&i.WorkspaceLayout,
 		&i.IdentityRevisionTold,
+		&i.EngagedAt,
 	)
 	return i, err
 }
@@ -896,7 +900,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at
 FROM sessions ORDER BY project_id, num
 `
 
@@ -993,6 +997,7 @@ type ListAllSessionsRow struct {
 	OwnerName                        string
 	WorkspaceLayout                  string
 	IdentityRevisionTold             int64
+	EngagedAt                        sql.NullTime
 }
 
 func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, error) {
@@ -1097,6 +1102,7 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.OwnerName,
 			&i.WorkspaceLayout,
 			&i.IdentityRevisionTold,
+			&i.EngagedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1306,7 +1312,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at
 FROM sessions
 WHERE bot_id = ?1 AND is_task_preparation = 0
 ORDER BY created_at, id
@@ -1405,6 +1411,7 @@ type ListSessionsByBotRow struct {
 	OwnerName                        string
 	WorkspaceLayout                  string
 	IdentityRevisionTold             int64
+	EngagedAt                        sql.NullTime
 }
 
 // Every session one bot started, including its home session, oldest first.
@@ -1511,6 +1518,7 @@ func (q *Queries) ListSessionsByBot(ctx context.Context, botID *domain.BotID) ([
 			&i.OwnerName,
 			&i.WorkspaceLayout,
 			&i.IdentityRevisionTold,
+			&i.EngagedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1545,7 +1553,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at
 FROM sessions WHERE project_id IS ? ORDER BY num
 `
 
@@ -1642,6 +1650,7 @@ type ListSessionsByProjectRow struct {
 	OwnerName                        string
 	WorkspaceLayout                  string
 	IdentityRevisionTold             int64
+	EngagedAt                        sql.NullTime
 }
 
 func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.ProjectID) ([]ListSessionsByProjectRow, error) {
@@ -1746,6 +1755,7 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.OwnerName,
 			&i.WorkspaceLayout,
 			&i.IdentityRevisionTold,
+			&i.EngagedAt,
 		); err != nil {
 			return nil, err
 		}
