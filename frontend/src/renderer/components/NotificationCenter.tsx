@@ -343,11 +343,11 @@ export function NotificationRuntime() {
 	}, []);
 	// The same count as the bell's: nothing until the saved preferences load, so
 	// a count they would hide never reaches the launcher badge.
-	const badge = useNotificationBadge([
+	const unseenBadge = useNotificationBadge([
 		{ key: `local:${getApiBaseUrl()}`, items: getCachedNotifications(unreadQuery.data), total: getCachedUnreadCount(unreadQuery.data), countUnseen: countUnseenNotifications },
 		...remoteUnread.hosts.map((host) => ({ key: `remote:${host.hostId}`, items: host.data?.notifications ?? [], total: host.data?.unreadCount ?? 0, countUnseen: (seen: { at: number; ids: string[]; timestamp?: string }) => countRemoteUnseenNotifications(host.hostId, seen) })),
 	]) + cloudAll.unreadCount;
-	const unreadCount = preferencesLoaded ? Math.min(badge, bellUnreadCount(
+	const unreadCount = preferencesLoaded ? Math.min(unseenBadge, bellUnreadCount(
 		preferences,
 		unreadQuery.data,
 		remoteUnread,
@@ -680,12 +680,12 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		}))),
 	].sort((a, b) => b.notification.createdAt.localeCompare(a.notification.createdAt)), [notifications, remoteItems]);
 	// No count until the saved preferences load, as the runtime's badge.
-	const badge = useNotificationBadge([
+	const unseenBadge = useNotificationBadge([
 		{ key: `local:${getApiBaseUrl()}`, items: getCachedNotifications(unreadQuery.data), total: getCachedUnreadCount(unreadQuery.data), countUnseen: countUnseenNotifications },
 		...remoteUnread.hosts.map((host) => ({ key: `remote:${host.hostId}`, items: host.data?.notifications ?? [], total: host.data?.unreadCount ?? 0, countUnseen: (seen: { at: number; ids: string[]; timestamp?: string }) => countRemoteUnseenNotifications(host.hostId, seen) })),
 		{ key: cloudAll.badgeKey ?? "cloud", items: cloudItems, total: cloudAll.unreadCount, countUnseen: cloudAll.countUnseen },
 	], open);
-	const unreadCount = preferencesLoaded ? Math.min(badge, bellUnreadCount(
+	const unreadCount = preferencesLoaded ? Math.min(unseenBadge, bellUnreadCount(
 		preferences,
 		unreadQuery.data,
 		remoteUnread,

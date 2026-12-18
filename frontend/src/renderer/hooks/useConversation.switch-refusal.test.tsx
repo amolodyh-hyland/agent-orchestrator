@@ -99,7 +99,7 @@ it("retries a queued reset with its original ID after an unmarked server error",
 	function Compose() {
 		const commands = useConversationCommands(scope);
 		return <TooltipProvider><ChatComposer freshSessionEnabled draftSessionId={scope}
-			onSend={(text, _, clientMessageId, _retained, _excerpts, _files, _display, _mentions, resetContext) =>
+			onSend={(text, _, clientMessageId, _retained, _excerpts, _files, _skill, _display, _mentions, _queueOnly, resetContext) =>
 				commands.send({ text, clientMessageId, resetContext, providerSwitch: { targetHarness: "codex" } })} /></TooltipProvider>;
 	}
 	render(<Compose />, { wrapper });

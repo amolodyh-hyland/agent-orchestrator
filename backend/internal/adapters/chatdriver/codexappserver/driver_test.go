@@ -1310,17 +1310,17 @@ func TestOnlyExplicitBypassRequestsDangerFullAccess(t *testing.T) {
 	for _, mode := range []ports.PermissionMode{
 		ports.PermissionModeDefault, ports.PermissionModeAcceptEdits, ports.PermissionModeAuto,
 	} {
-		if _, sandbox, _ := launchApprovalSettings(mode, false); sandbox == "danger-full-access" {
+		if _, sandbox, _ := launchApprovalSettings(mode, false, false); sandbox == "danger-full-access" {
 			t.Errorf("mode %q launches a thread with danger-full-access", mode)
 		}
 		params := map[string]any{}
-		applyTurnSettings(params, ports.ChatTurnSettings{Approval: mode}, false, false)
+		applyTurnSettings(params, ports.ChatTurnSettings{Approval: mode}, false, false, false)
 		if reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "dangerFullAccess"}) {
 			t.Errorf("mode %q sends a dangerFullAccess turn", mode)
 		}
 	}
 	params := map[string]any{}
-	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeBypassPermissions}, false, false)
+	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeBypassPermissions}, false, false, false)
 	if !reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "dangerFullAccess"}) ||
 		params["approvalPolicy"] != "never" {
 		t.Errorf("explicit bypass turn = %#v, want never/dangerFullAccess", params)
@@ -1332,7 +1332,7 @@ func TestOnlyExplicitBypassRequestsDangerFullAccess(t *testing.T) {
 // install may reject.
 func TestDefaultModeTurnSendsNoApprovalFields(t *testing.T) {
 	params := map[string]any{}
-	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeDefault}, false, false)
+	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeDefault}, false, false, false)
 	for _, key := range []string{"approvalPolicy", "approvalsReviewer", "sandboxPolicy"} {
 		if _, present := params[key]; present {
 			t.Errorf("default turn sent %q: %#v", key, params)
@@ -1342,7 +1342,7 @@ func TestDefaultModeTurnSendsNoApprovalFields(t *testing.T) {
 
 func TestApproveForMeTurnPinsWorkspaceWriteWithAutoReview(t *testing.T) {
 	params := map[string]any{}
-	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, false, false)
+	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, false, false, false)
 	if params["approvalPolicy"] != "on-request" || params["approvalsReviewer"] != "auto_review" ||
 		!reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "workspaceWrite"}) {
 		t.Fatalf("approve-for-me turn = %#v", params)

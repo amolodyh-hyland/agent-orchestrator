@@ -2421,7 +2421,7 @@ func (e *Engine) releaseUnlaunchedReviewer(ctx stdctx.Context, worker domain.Ses
 	if err != nil || !ok || row.IsArchived || row.ReviewerHandleID != "" || row.ReviewerActivityState != domain.ActivityActive {
 		return err
 	}
-	_, err = e.upsertReview(ctx, worker, harness, "", row.AgentSessionID, "", domain.ActivityExited, e.clock())
+	_, err = e.upsertReview(ctx, worker, harness, "", row.AgentSessionID, "", "", domain.ActivityExited, e.clock())
 	return err
 }
 

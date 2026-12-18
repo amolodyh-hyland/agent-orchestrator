@@ -307,6 +307,10 @@ type Controller struct {
 	forkCancel context.CancelFunc
 	forkDone   chan struct{}
 	interrupts int
+	// configMu serializes live provider setting changes. Each response replaces
+	// the complete option catalog and updates durable next-turn settings, so
+	// concurrent writes could otherwise persist an older catalog last.
+	configMu sync.Mutex
 	// Each settings write replaces the full catalog and the settings for the next turn.
 	settingsGate controllerGate
 

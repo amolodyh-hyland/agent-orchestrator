@@ -15,7 +15,6 @@ import { ComposerMenuRow } from "./TurnSettingsBar";
 import { Code } from "@/components/app-icons";
 import { ChatComposer, type ChatComposerHandle } from "./ChatComposer";
 import { SessionPaneContext } from "../session-pane-context";
-import { ChatComposer } from "./ChatComposer";
 import { SendsDirectly } from "./chatBubble";
 import { captureFileReference } from "../../../shared/chat-file-reference";
 import { sendReferenceToChat } from "../../lib/chat-context-bus";

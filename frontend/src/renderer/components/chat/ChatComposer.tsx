@@ -71,7 +71,6 @@ import {
 	Code,
 	CornerUpRight,
 	Eye,
-	Loader2,
 	Pencil,
 	Play,
 	Paperclip,
@@ -2950,7 +2949,7 @@ export const ChatComposer = memo(function ChatComposer({
 		const delivery = prepared.mutation;
 		setResetContext(Boolean(prepared.draft.composer.resetContext));
 		const send: typeof onSend = delivery.resetContext
-			? (...args) => onSend(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], true)
+			? (...args) => onSend(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], true)
 			: onSend;
 		// The saved delivery carries its comments' text and ids: a retry, even
 		// from a remounted composer, sends them with it and marks them sent.

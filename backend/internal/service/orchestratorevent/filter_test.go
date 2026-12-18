@@ -25,14 +25,14 @@ type fakeDelivery struct {
 	err      error
 }
 
-func (d *fakeDelivery) Submit(_ context.Context, id domain.SessionID, message, key string) (string, error) {
+func (d *fakeDelivery) Submit(_ context.Context, id domain.SessionID, message string, batch reportsvc.PreparedBatch) (domain.ReportDeliveryReceipt, error) {
 	if d.err != nil {
-		return "", d.err
+		return domain.ReportDeliveryReceipt{}, d.err
 	}
-	d.sent = append(d.sent, submission{string(id), message, key})
+	d.sent = append(d.sent, submission{string(id), message, batch.DeliveryKey()})
 	err := d.failNext
 	d.failNext = nil
-	return "turn-" + strconv.Itoa(len(d.sent)), err
+	return domain.ReportDeliveryReceipt{State: domain.ReportReceiptPromptSubmitted, TurnID: "turn-" + strconv.Itoa(len(d.sent))}, err
 }
 
 func (d *fakeDelivery) Interrupt(context.Context, domain.SessionID) error { return nil }
