@@ -44,7 +44,7 @@ export function validateManifest(value) {
 		if (seen.has(file.path.toLowerCase()) || !Number.isSafeInteger(file.size) || file.size < 0 || !/^[a-f0-9]{64}$/.test(file.sha256) || file.path === manifestName || file.path === "SHA256SUMS") throw new Error("Invalid manifest file entry");
 		seen.add(file.path.toLowerCase());
 	}
-	for (const name of [`app/${executable}`, "app/resources/app.asar", "app/resources/daemon/ao.exe", "app/resources/ao-updates-disabled", "app/resources/multica-desktop/renderer/index.html", "app/resources/multica-cli/multica.exe", "app/resources/multica-cli/LICENSE", "app/resources/multica-cli/NOTICE", "app/resources/multica-cli/multica.sha256", "app/resources/dictation-helper/ao-dictation.exe", "app/resources/acp-runtime/node/node.exe", "app/resources/agent-browser/agent-browser.exe", "app/resources/agent-browser/LICENSE-agent-browser", "app/resources/agent-browser/LICENSE-axe-core", "app/resources/agent-browser/LICENSE-axe-core-THIRD-PARTY", "app/resources/browser-extension/manifest.json", "app/resources/browser-extension/background.js", "app/resources/browser-extension/content.js"]) {
+	for (const name of [`app/${executable}`, "app/resources/app.asar", "app/resources/daemon/ao.exe", "app/resources/ao-updates-disabled", "app/resources/multica-desktop/renderer/index.html", "app/resources/multica-cli/multica.exe", "app/resources/multica-cli/LICENSE", "app/resources/multica-cli/NOTICE", "app/resources/multica-cli/multica.sha256", "app/resources/acp-runtime/node/node.exe", "app/resources/agent-browser/agent-browser.exe", "app/resources/agent-browser/LICENSE-agent-browser", "app/resources/agent-browser/LICENSE-axe-core", "app/resources/agent-browser/LICENSE-axe-core-THIRD-PARTY", "app/resources/browser-extension/manifest.json", "app/resources/browser-extension/background.js", "app/resources/browser-extension/content.js"]) {
 		if (!seen.has(name.toLowerCase())) throw new Error(`Manifest missing integrated resource: ${name}`);
 	}
 	if (!seen.has("app/resources/multica-desktop/preload/index.js") && !seen.has("app/resources/multica-desktop/preload/index.cjs")) throw new Error("Missing Multica preload");
@@ -83,7 +83,7 @@ export async function verifyBuild(directory) {
 }
 
 async function verifyResources(directory, manifest) {
-	for (const name of [`app/${executable}`, "app/resources/daemon/ao.exe", "app/resources/multica-cli/multica.exe", "app/resources/dictation-helper/ao-dictation.exe", "app/resources/acp-runtime/node/node.exe", "app/resources/agent-browser/agent-browser.exe"]) await verifyPE(path.join(directory, name));
+	for (const name of [`app/${executable}`, "app/resources/daemon/ao.exe", "app/resources/multica-cli/multica.exe", "app/resources/acp-runtime/node/node.exe", "app/resources/agent-browser/agent-browser.exe"]) await verifyPE(path.join(directory, name));
 	if ((await readFile(path.join(directory, "app/resources/multica-cli/multica.sha256"), "utf8")).trim().split(/\s+/)[0] !== await hash(path.join(directory, "app/resources/multica-cli/multica.exe"))) throw new Error("Multica CLI resource checksum mismatch");
 	for (const file of manifest.files.filter((file) => /(?:LICENSE|NOTICE|\/index\.(?:html|cjs|js)|\/browser-extension\/(?:manifest.json|background.js|content.js))$/.test(file.path))) if (file.size === 0) throw new Error(`Empty packaged app resource: ${file.path}`);
 }

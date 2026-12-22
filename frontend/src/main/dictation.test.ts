@@ -71,13 +71,16 @@ describe("registerDictationIpc", () => {
 		expect(helpers).toHaveLength(1);
 	});
 
-	it("passes the chosen language and on-device only to the helper, dropping anything else", () => {
+	it("always starts the helper on-device only, and passes only a valid language", () => {
 		call("dictation:start", page, 1, { onDeviceOnly: true, language: "de-DE" });
 		expect(spawnMock).toHaveBeenLastCalledWith("/helper", ["--on-device-only", "--language", "de-DE"], expect.anything());
 		call("dictation:start", page, 2, { language: "--not-a-tag" });
-		expect(spawnMock).toHaveBeenLastCalledWith("/helper", [], expect.anything());
-		call("dictation:start", page, 3, { language: "pt-BR" });
-		expect(spawnMock).toHaveBeenLastCalledWith("/helper", ["--language", "pt-BR"], expect.anything());
+		expect(spawnMock).toHaveBeenLastCalledWith("/helper", ["--on-device-only"], expect.anything());
+		// A surface cannot opt out: the fork never sends audio to Apple's servers.
+		call("dictation:start", page, 3, { onDeviceOnly: false, language: "pt-BR" });
+		expect(spawnMock).toHaveBeenLastCalledWith("/helper", ["--on-device-only", "--language", "pt-BR"], expect.anything());
+		call("dictation:start", page, 4);
+		expect(spawnMock).toHaveBeenLastCalledWith("/helper", ["--on-device-only"], expect.anything());
 	});
 
 	it("tags the helper's events with the owner's run", async () => {

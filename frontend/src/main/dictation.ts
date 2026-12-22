@@ -8,9 +8,10 @@ const languageTag = /^[a-zA-Z]{2,3}(?:[-_][a-zA-Z0-9]{2,8})*$/;
 
 /** The helper's arguments for a start request; exported for its test. */
 export function dictationHelperArgs(options?: unknown): string[] {
-	const args: string[] = [];
-	const parsed = typeof options === "object" && options !== null ? (options as { onDeviceOnly?: unknown; language?: unknown }) : {};
-	if (parsed.onDeviceOnly === true) args.push("--on-device-only");
+	// Fork policy: audio never leaves the Mac. The helper refuses a language without on-device
+	// recognition instead of falling back to Apple's servers, whatever the surface asked for.
+	const args: string[] = ["--on-device-only"];
+	const parsed = typeof options === "object" && options !== null ? (options as { language?: unknown }) : {};
 	const language = typeof parsed.language === "string" ? parsed.language.trim() : "";
 	if (language && language.length <= 35 && languageTag.test(language)) args.push("--language", language);
 	return args;

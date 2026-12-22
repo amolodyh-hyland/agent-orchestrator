@@ -15,7 +15,7 @@ export const LANES = {
   'product-ui': [/^packages\/product-ui\//],
   // The app copies the desktop's harness marks; its parity test reads them and the daemon's harness list.
   mobile: [/^packages\/(mobile|shared)\//, /^frontend\/src\/renderer\/(assets\/agents\/|components\/AgentAvatar\.tsx$)/, /^backend\/internal\/domain\/harness\.go$/],
-  'mac-native': [/^frontend\/native\//, /^frontend\/scripts\/build-(mac|update|wake|dictation)/, /^frontend\/scripts\/noetaxis[.\/-]/, /^frontend\/scripts\/test-dictation-windows\.ps1$/, /^frontend\/assets\/(icon\.icns$|dmg\/)/],
+  'mac-native': [/^frontend\/native\//, /^frontend\/scripts\/build-(mac|update|wake|dictation)/, /^frontend\/scripts\/noetaxis[.\/-]/, /^frontend\/assets\/(icon\.icns$|dmg\/)/],
   config: [/^\.github\//, /^scripts\//, /^integrations\/grok-bot\//],
 };
 

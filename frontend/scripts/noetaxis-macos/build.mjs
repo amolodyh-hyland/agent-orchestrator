@@ -709,7 +709,7 @@ async function buildWithRegistry(options, registry, npmEnv, goEnv, cleanup, iden
 		const dictationBundle = path.join(resources, "dictation-helper", "Orchestrator.app");
 		const dictationHelper = path.join(dictationBundle, "Contents", "MacOS", "Orchestrator");
 		if (!(await lstat(dictationHelper)).isFile()) throw new Error("Packaged dictation helper app executable is missing");
-		const dictationEntitlements = path.join(frontendDir, "native/dictation/entitlements.plist");
+		const dictationEntitlements = path.join(frontendDir, "native/dictation-helper/entitlements.plist");
 		await run("/usr/bin/codesign", ["--force", "--sign", identity, "--timestamp=none", "--entitlements", dictationEntitlements, dictationBundle]);
 		await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", dictationBundle]);
 		await run("/usr/bin/codesign", ["--force", "--deep", "--preserve-metadata=entitlements", "--sign", identity, "--timestamp=none", packagedApp]);

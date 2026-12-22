@@ -308,7 +308,8 @@ const DICTATION_HELPER_PATHS = [
 	"/Contents/Resources/dictation-helper/Orchestrator.app",
 	"/Contents/Resources/dictation-helper/Orchestrator.app/Contents/MacOS/Orchestrator",
 ];
-const DICTATION_HELPER_ENTITLEMENTS = ["com.apple.security.device.audio-input"];
+// Fork policy: dictation is on-device speech recognition, so the helper also keeps the speech-recognition entitlement.
+const DICTATION_HELPER_ENTITLEMENTS = ["com.apple.security.device.audio-input", "com.apple.security.personal-information.speech-recognition"];
 
 export function macSignOptionsForFile(filePath: string): { entitlements?: string[] } {
 	if (DICTATION_HELPER_PATHS.some((helper) => filePath.endsWith(helper))) return { entitlements: DICTATION_HELPER_ENTITLEMENTS };
