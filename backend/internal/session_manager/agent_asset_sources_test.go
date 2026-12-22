@@ -19,6 +19,10 @@ func (d assetDefaults) DefaultSessionMode(context.Context) domain.SessionMode {
 	return domain.SessionModeTUI
 }
 
+func (d assetDefaults) DefaultPermissions(context.Context, domain.AgentHarness) domain.PermissionMode {
+	return ""
+}
+
 func TestAgentAssetLaunchMappingPreservesReservedGeneration(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

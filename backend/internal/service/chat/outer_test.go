@@ -16,7 +16,7 @@ import (
 func outerHarness(t *testing.T) (*harness, *outer.Service) {
 	t.Helper()
 	provider := &outerEagerConversation{fakeConversation: newFakeConversation()}
-	h := newHarnessWithConversation(t, provider)
+	h := newCodexHarnessWithConversation(t, provider)
 	h.conv = provider.fakeConversation
 	return h, bindOuterHarness(t, h)
 }
@@ -102,7 +102,7 @@ func TestOuterDeferredActualWriteRechecksAuthority(t *testing.T) {
 	for _, mode := range []string{"expiry", "pause", "settings", "restart"} {
 		t.Run(mode, func(t *testing.T) {
 			provider := &outerDeferredConversation{reportDeferredConversation: &reportDeferredConversation{fakeConversation: newFakeConversation()}}
-			h := newHarnessWithConversation(t, provider)
+			h := newCodexHarnessWithConversation(t, provider)
 			h.conv = provider.fakeConversation
 			s := bindOuterHarness(t, h)
 			ctx := context.Background()
@@ -142,7 +142,7 @@ func TestOuterDeferredActualWriteRechecksAuthority(t *testing.T) {
 
 func TestOuterEagerActualWriteRechecksAfterProviderWait(t *testing.T) {
 	provider := &outerEagerConversation{fakeConversation: newFakeConversation()}
-	h := newHarnessWithConversation(t, provider)
+	h := newCodexHarnessWithConversation(t, provider)
 	h.conv = provider.fakeConversation
 	s := bindOuterHarness(t, h)
 	provider.beforeWrite = func() { h.advance(3 * time.Minute) }
@@ -219,7 +219,7 @@ func TestOuterAmbiguousWriteKeepsSingleUseReceiptAcrossRestart(t *testing.T) {
 }
 
 func TestOuterPromptSuggestionsDoNotStartBackgroundTurns(t *testing.T) {
-	h := newHarness(t)
+	h := newCodexHarness(t)
 	turnID := settledSuggestionTurn(t, h)
 	bindOuterHarness(t, h)
 	called := false

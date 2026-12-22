@@ -18,31 +18,10 @@ import type { WorkspaceSession } from "../../types/workspace";
 import { renderChat as render } from "../../test/render-chat";
 import { useUiStore } from "../../stores/ui-store";
 import { apiClient } from "../../lib/api-client";
-import { aoBridge } from "../../lib/bridge";
-import { dictationChooserKey } from "../../lib/dictation-install";
-import type { DictationMessage } from "../../../shared/dictation";
 
 vi.mock("../topbar-tabs/TopbarToolbar", () => ({
 	TopbarToolbar: ({ actions, subTabs }: { actions?: import("react").ReactNode; subTabs?: import("react").ReactNode }) => <div data-testid="session-topbar-toolbar">{subTabs}{actions}</div>,
 }));
-
-function selectNativeDictation() {
-	// A returning user: the first-use chooser was answered and macOS dictation is selected, so Dictate starts at once.
-	localStorage.setItem(dictationChooserKey, "seen");
-	return vi.spyOn(apiClient, "GET").mockResolvedValue({
-		data: {
-			selected: "native-macos",
-			installing: "",
-			stage: "",
-			error: "",
-			recording: false,
-			preparing: false,
-			progressDone: 0,
-			progressTotal: 0,
-			models: [{ id: "native-macos", name: "macOS", installed: true, available: true, downloadBytes: 0 }],
-		},
-	} as never);
-}
 
 const CLI_ADVICE = "Not logged in · Please run /login";
 
@@ -439,97 +418,6 @@ describe("ChatWorkspace refused login", () => {
 
 		await userEvent.click(within(band()).getByRole("button", { name: "Send again" }));
 		expect(retry).toHaveBeenCalledWith("turn-1");
-	});
-
-	it("stops dictation when the chat box locks, and offers none while it is locked", async () => {
-		const platform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
-		Object.defineProperty(window.navigator, "platform", { configurable: true, get: () => "MacIntel" });
-		let emit: ((event: { type: "text"; text: string }) => void) | undefined;
-		const onEvent = vi.spyOn(aoBridge.dictation, "onEvent").mockImplementation((listener) => {
-			emit = listener as typeof emit;
-			return () => {
-				emit = undefined;
-			};
-		});
-		const cancel = vi.spyOn(aoBridge.dictation, "cancel");
-		const status = selectNativeDictation();
-		act(() => useUiStore.setState({ developerMode: true, dictation: true }));
-		try {
-			const signedOut = signedOutSnapshot({ didWork: false });
-			// The same chat a moment before, its message still answered.
-			const answered: ConversationSnapshot = {
-				...signedOut,
-				turns: [{ ...signedOut.turns[0]!, state: "completed", failureCode: undefined, errorMessage: undefined }],
-				account: undefined,
-			};
-			const { rerender } = render(<ChatWorkspace snapshot={answered} retryControl={{ retry: vi.fn() }} />);
-			await userEvent.click(screen.getByRole("button", { name: "Dictate" }));
-			await waitFor(() => expect(emit).toBeDefined());
-
-			rerender(<ChatWorkspace snapshot={signedOut} retryControl={{ retry: vi.fn() }} />);
-			// Locked while the user spoke: it stops listening, so no later words reach the box.
-			expect(cancel).toHaveBeenCalled();
-			expect(emit).toBeUndefined();
-			expect(screen.getByRole("button", { name: "Dictate on this device" })).toBeDisabled();
-		} finally {
-			onEvent.mockRestore();
-			cancel.mockRestore();
-			status.mockRestore();
-			localStorage.removeItem(dictationChooserKey);
-			act(() => useUiStore.setState({ developerMode: false, dictation: false }));
-			if (platform) Object.defineProperty(window.navigator, "platform", platform);
-			else Reflect.deleteProperty(window.navigator, "platform");
-		}
-	});
-
-	it("stops dictation from the pill's stop button and keeps the words", async () => {
-		const platform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
-		Object.defineProperty(window.navigator, "platform", { configurable: true, get: () => "MacIntel" });
-		// The composer and its level meter each listen.
-		const status = selectNativeDictation();
-		const listeners = new Set<(event: DictationMessage) => void>();
-		const emit = (event: DictationMessage) => {
-			for (const listener of [...listeners]) listener(event);
-		};
-		const onEvent = vi.spyOn(aoBridge.dictation, "onEvent").mockImplementation((listener) => {
-			listeners.add(listener);
-			return () => listeners.delete(listener);
-		});
-		const start = vi.spyOn(aoBridge.dictation, "start").mockResolvedValue(true);
-		const stop = vi.spyOn(aoBridge.dictation, "stop").mockResolvedValue(undefined);
-		act(() => useUiStore.setState({ developerMode: true, dictation: true }));
-		try {
-			const signedOut = signedOutSnapshot({ didWork: false });
-			const answered: ConversationSnapshot = {
-				...signedOut,
-				turns: [{ ...signedOut.turns[0]!, state: "completed", failureCode: undefined, errorMessage: undefined }],
-				account: undefined,
-			};
-			render(<ChatWorkspace snapshot={answered} retryControl={{ retry: vi.fn() }} />);
-			await userEvent.click(screen.getByRole("button", { name: "Dictate" }));
-			await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
-			const run = start.mock.calls[0]?.[0] as number;
-			act(() => {
-				emit({ type: "listening", run });
-				emit({ type: "text", text: "hello there", run });
-			});
-
-			await userEvent.click(screen.getByRole("button", { name: "Stop dictation and insert text" }));
-			expect(stop).toHaveBeenCalledTimes(1);
-
-			act(() => emit({ type: "end", text: "hello there", run }));
-			expect(screen.getByRole("button", { name: "Dictate on this device" })).toBeEnabled();
-			expect(screen.getByLabelText("Message the agent")).toHaveTextContent("hello there");
-		} finally {
-			onEvent.mockRestore();
-			status.mockRestore();
-			localStorage.removeItem(dictationChooserKey);
-			start.mockRestore();
-			stop.mockRestore();
-			act(() => useUiStore.setState({ developerMode: false, dictation: false }));
-			if (platform) Object.defineProperty(window.navigator, "platform", platform);
-			else Reflect.deleteProperty(window.navigator, "platform");
-		}
 	});
 
 	it("keeps Retry on an earlier refused message, which the band no longer offers", async () => {

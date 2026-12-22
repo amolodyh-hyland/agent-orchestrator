@@ -229,7 +229,7 @@ func TestWorkerGuardRefusesV2AgentsSwitchingASessionToBypass(t *testing.T) {
 	for body, want := range map[string]int{
 		`{"targetHarness":"claude-code","permissionMode":"bypass-permissions"}`:   http.StatusForbidden,
 		`{"targetHarness":"claude-code","permissionMode":" bypass-permissions "}`: http.StatusForbidden,
-		`{"targetHarness":"codex","permissionMode":"default"}`:                    http.StatusForbidden,
+		`{"targetHarness":"codex","permissionMode":"default"}`:                    http.StatusOK,
 		`{"permissionMode":"default"}`:                                            http.StatusForbidden,
 		`{"targetHarness":"unreal-agent"}`:                                        http.StatusForbidden,
 		`{`:                                                                       http.StatusForbidden,

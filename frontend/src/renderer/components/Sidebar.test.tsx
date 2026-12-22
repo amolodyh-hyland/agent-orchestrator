@@ -686,6 +686,10 @@ describe("Sidebar", () => {
 
 	it.each(["cockpit", "observation board"])("disables hover warm-up and cancels pending timers on %s", async (route) => {
 		trustedApi.current = true;
+		// The previous test's warm-up keeps settling after it ends; its reads are not this route's.
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1500)); });
+		getMock.mockClear();
+		postMock.mockClear();
 		const stopped: WorkspaceSession = {
 			...session, mode: "chat", status: "exited",
 			activity: { state: "exited", lastActivityAt: "2026-06-30T00:00:00Z" },

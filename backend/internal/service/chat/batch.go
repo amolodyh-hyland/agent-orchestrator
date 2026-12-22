@@ -210,7 +210,18 @@ func (c *Controller) restoreOverflow(ctx context.Context, text string) error {
 	return nil
 }
 
+// exactInput reports a session whose provider input must stay byte-for-byte what was
+// authorized: the Outer orchestrator seals each request by payload digest, so its text is
+// never replaced by a file pointer. An unreadable binding is treated as exact (fail closed).
+func (c *Controller) exactInput(ctx context.Context) bool {
+	bound, err := domain.IsOuterControlledSession(ctx, c.store, c.sessionID)
+	return err != nil || bound
+}
+
 func (c *Controller) fitAgentText(ctx context.Context, items []batchInputItem) []batchInputItem {
+	if c.exactInput(ctx) {
+		return items
+	}
 	var texts []string
 	first, steer := -1, false
 	for i, item := range items {

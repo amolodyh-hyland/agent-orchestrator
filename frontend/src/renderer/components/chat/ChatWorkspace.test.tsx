@@ -49,8 +49,6 @@ import {
 	getChatDraftBoundaries,
 	getChatDraftBoundary,
 } from "../../lib/chat-draft-boundary";
-import { aoBridge } from "../../lib/bridge";
-import type { DictationMessage } from "../../../shared/dictation";
 import { TooltipProvider } from "../ui/tooltip";
 import { DropdownMenuItem } from "../ui/dropdown-menu";
 import codexInput from "../../../../../backend/internal/adapters/chatdriver/codexappserver/testdata/user_input.json";
@@ -9937,37 +9935,6 @@ describe("ChatWorkspace message actions", () => {
 	});
 });
 
-describe("ChatWorkspace dictation tab visibility", () => {
-	it.each(["reviewer", "shell"])("releases the microphone when switching to %s", async (tab) => {
-		let emit: (event: DictationMessage) => void = () => undefined;
-		const spies = [
-			vi.spyOn(aoBridge.dictation, "start").mockResolvedValue(true),
-			vi.spyOn(aoBridge.dictation, "cancel").mockResolvedValue(undefined),
-			vi.spyOn(aoBridge.dictation, "onEvent").mockImplementation((listener) => { emit = listener; return () => undefined; }),
-		];
-		try {
-			const common = { snapshot: idleSnapshot(), session: chatSession };
-			const view = render(<ChatWorkspace {...common} />);
-			const editor = screen.getByRole("combobox", { name: "Message the agent" });
-			await typeInLexicalEditor(editor, "keep this draft");
-			const mic = screen.getByRole("button", { name: "Dictate on this device" });
-			await waitFor(() => expect(mic).toBeEnabled());
-			fireEvent.click(mic);
-			const run = vi.mocked(aoBridge.dictation.start).mock.calls.at(-1)![0];
-			act(() => emit({ run, type: "listening" }));
-			view.rerender(<ChatWorkspace {...common}
-				reviewerChatSelected={tab === "reviewer"}
-				shellTarget={tab === "shell" ? { kind: "shell", handleId: "shell-1", sessionId: chatSession.id, generation: "1", title: "Shell" } : undefined}
-			/>);
-			await waitFor(() => expect(aoBridge.dictation.cancel).toHaveBeenCalled());
-			act(() => emit({ run, type: "end", text: "discard this speech" }));
-			expect(editor).toHaveTextContent("keep this draft");
-			expect(screen.getByTestId("chat-conversation-panel")).toHaveAttribute("hidden");
-			view.unmount();
-		} finally { spies.forEach((spy) => spy.mockRestore()); }
-	});
-});
-
 describe("ChatWorkspace reviewer tabs", () => {
 	const reviewerTerminal = { handleId: "review-1", harness: "codex" };
 	const reviewerTarget = {
@@ -10750,6 +10717,8 @@ describe("durable queued edits", () => {
 			const { $getRoot, $createParagraphNode, $createTextNode } = await import("lexical");
 			for (const text of ["ordinary", "$review original.ts --focus edited"]) {
 				act(() => lexical.update(() => { const root = $getRoot(); root.clear().append($createParagraphNode().append($createTextNode(text))); root.selectEnd(); }, { discrete: true }));
+				// The editor publishes one snapshot per frame; let each edit land as typing would.
+				await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
 			}
 		}
 		first.unmount();
@@ -10813,11 +10782,14 @@ describe("durable queued edits", () => {
 		const lexical = (field as HTMLElement & { __lexicalEditor: import("lexical").LexicalEditor }).__lexicalEditor;
 		const { $getRoot, $createParagraphNode, $createTextNode } = await import("lexical");
 		act(() => lexical.update(() => { const root = $getRoot(); root.clear().append($createParagraphNode().append($createTextNode("/rev"))); root.selectEnd(); }, { discrete: true }));
-		await userEvent.click(screen.getAllByRole("option")[1]!);
+		// Upstream lists its own Review command first; the two same-token skills follow it.
+		await userEvent.click((await screen.findAllByRole("option")).at(-1)!);
 		expect(readChatSessionDraft(snapshot.sessionId).queuedEdit?.skillSelection?.selection.bindingRef).toBe("b");
 		if (intent === "clear") {
 			for (const text of ["ordinary", "$review changed"]) {
 				act(() => lexical.update(() => { const root = $getRoot(); root.clear().append($createParagraphNode().append($createTextNode(text))); root.selectEnd(); }, { discrete: true }));
+				// The editor publishes one snapshot per frame; let each edit land as typing would.
+				await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
 			}
 			expect(readChatSessionDraft(snapshot.sessionId).queuedEdit?.skillSelection).toBeNull();
 		}

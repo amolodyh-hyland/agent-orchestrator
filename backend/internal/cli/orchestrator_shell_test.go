@@ -21,6 +21,8 @@ var orchestratorRefusedCommands = []string{
 	"connector remove", "connector test", "daemon", "dev", "device setup", "hooks", "import", "launch", "login", "logout",
 	"mcp", "opencode-v2-auth", "pane run", "pane send", "pty-host", "remote", "remote-host", "review post-github", "serve",
 	"service", "setup", "skills", "start", "stop", "token create", "token revoke", "triage", "unreal-provider", "update",
+	// Commands this fork adds: none is on the orchestrator allowlist, so each is refused.
+	"__multica_daemon", "library", "multica", "outer", "run", "settings",
 }
 
 func TestEveryCommandIsAllowedOrRefusedForAnOrchestrator(t *testing.T) {

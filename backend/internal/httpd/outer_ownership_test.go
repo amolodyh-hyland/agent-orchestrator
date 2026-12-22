@@ -47,7 +47,7 @@ func seedOuterRouteOwners(t *testing.T, st *sqlite.Store, worker domain.SessionI
 	if err := st.WritePR(ctx, domain.PullRequest{URL: "https://github.com/test/selected/pull/41", Number: 41, SessionID: worker, UpdatedAt: now}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	document, _ := json.Marshal(domain.AwakeDocument{Sessions: []domain.AwakeSession{{ID: "selected-awake", Scope: "session", SessionID: string(worker)}}})
+	document, _ := json.Marshal(domain.AwakeDocument{Sessions: []domain.AwakeSession{{ID: "selected-awake", Scope: "ao"}}})
 	if err := st.SaveAwake(ctx, string(document)); err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,8 @@ func TestOuterNativeRelayAndLocalCredentialsResolveTheSameStoredOwners(t *testin
 				owned = owned || pattern == owner.Prefix || strings.HasPrefix(pattern, owner.Prefix+"/")
 			}
 			creation := key == "POST /api/v1/sessions" || key == "POST /api/v1/runs" || key == "POST /api/v1/reports" || key == "POST /api/v1/awake/sessions" || key == "POST /api/v1/orchestrators" || key == "POST /api/v1/orchestrators/delegate"
-			allowed := (owned || creation) && operation != "native_only" && operation != "mailbox.scoped"
+			// Stay Awake requests are global, so a project-local caller owns none of them and stays held.
+			allowed := (owned || creation) && operation != "native_only" && operation != "mailbox.scoped" && !strings.HasPrefix(pattern, "/api/v1/awake/sessions/{awakeId}")
 			body := outerOwnerBody(ids, !creation)
 			req := httptest.NewRequest(method, path, strings.NewReader(body))
 			req.Header.Set("X-AO-Scope-Credential", token)

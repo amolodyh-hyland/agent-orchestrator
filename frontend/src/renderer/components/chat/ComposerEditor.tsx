@@ -177,7 +177,7 @@ export type ComposerEditorHandle = {
 	 * caret has moved by the time staging finishes.
 	 */
 	reserveImages(): string | undefined;
-	reserveAttachments(): string | undefined;
+	reserveAttachments(replaceSelection?: boolean): string | undefined;
 	/** Replace a reservation with one chip per staged image path (none removes it). */
 	fillImages(reservation: string, paths: string[]): void;
 	fillAttachments(reservation: string, paths: string[]): void;
@@ -1498,7 +1498,9 @@ function $runSurroundings(run: { anchor: NodeKey; keys: NodeKey[] }): { before: 
 	return { before, after };
 }
 
-function $reserveImages(spaced = true): string | undefined {
+// replaceSelection keeps a non-collapsed selection so the placeholder replaces it (an accepted attachment
+// that was staged over selected text); otherwise a selection collapses to its focus and nothing is deleted.
+function $reserveImages(spaced = true, replaceSelection = false): string | undefined {
 	const reservation = $createComposerTokenNode("image", "");
 	const nodes: LexicalNode[] = spaced ? [reservation, $createTextNode(" ")] : [reservation];
 	let selection = $getSelection();
@@ -1508,7 +1510,7 @@ function $reserveImages(spaced = true): string | undefined {
 		selection = $getSelection();
 	}
 	if (!$isRangeSelection(selection)) return undefined;
-	if (!selection.isCollapsed()) {
+	if (!replaceSelection && !selection.isCollapsed()) {
 		const { focus } = selection;
 		const node = focus.getNode();
 		if ($isTextNode(node) || $isElementNode(node)) node.select(focus.offset, focus.offset);
@@ -2370,14 +2372,14 @@ const EditorBridge = forwardRef<
 				}, { discrete: true });
 				flushPendingRef.current();
 			},
-			reserveAttachments: () => {
+			reserveAttachments: (replaceSelection = true) => {
 				let reservation: string | undefined;
 				const bookmark: { selection?: RangeSelection } = {};
 				editor.update(() => {
 					const saved = lastSelection.current;
 					if (saved && $getNodeByKey(saved.anchor.key) && $getNodeByKey(saved.focus.key)) $setSelection(saved.clone());
 					const selection = $getSelection();
-					if ($isRangeSelection(selection) && !selection.isCollapsed()) {
+					if (replaceSelection && $isRangeSelection(selection) && !selection.isCollapsed()) {
 						reservation = `attachment-range-${++attachmentRangeId.current}`;
 						bookmark.selection = selection.clone();
 					} else {
@@ -2419,7 +2421,7 @@ const EditorBridge = forwardRef<
 						if (!valid || !$hasComposerNodeVersions(nodes)) return;
 						$setSelection(selection.clone());
 						$addUpdateTag(HISTORY_PUSH_TAG);
-						const replacement = $reserveImages(false);
+						const replacement = $reserveImages(false, true);
 						if (replacement) $fillImages(replacement, paths, true);
 					} else {
 						$fillImages(reservation, paths, true);
@@ -2544,12 +2546,16 @@ const EditorBridge = forwardRef<
 				const selection = $getSelection();
 				if ($isRangeSelection(selection)) lastSelection.current = selection.clone();
 			});
-			if (tags.has(COMPOSER_MARKDOWN_FORMAT_TAG)) return;
+			const textChanged = editorState.read($serializeComposer) !== prevEditorState.read($serializeComposer);
+			// A presentation-only pass publishes nothing. Text typed while one was pending joins its
+			// update and carries its tag, so it is only skipped when the text did not change.
+			if (tags.has(COMPOSER_MARKDOWN_FORMAT_TAG) && !textChanged) return;
 			if (
+				!tags.has(COMPOSER_MARKDOWN_FORMAT_TAG) &&
 				!tags.has(PROGRAMMATIC_TEXT_UPDATE_TAG) &&
 				!tags.has(COMPOSER_CODE_LANGUAGE_TAG) &&
 				!tags.has(HISTORIC_TAG) &&
-				editorState.read($serializeComposer) !== prevEditorState.read($serializeComposer)
+				textChanged
 			) {
 				formatAfterTextUpdate();
 			}

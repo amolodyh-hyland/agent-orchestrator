@@ -550,16 +550,30 @@ async function findAppBundle(directory) {
 	return "";
 }
 
-export function packagingSteps(packageJson) {
+const PREPARE_PACKAGE_COMMAND = "node ./scripts/prepare-package.mjs";
+
+// The desktop tasks prepare-package.mjs runs, in order, read from its DESKTOP_TASKS literal.
+function preparePackageTasks(source) {
+	const block = /const DESKTOP_TASKS = \[([\s\S]*?)\n\];/.exec(source ?? "");
+	const names = block ? [...block[1].matchAll(/\{ name: "([A-Za-z0-9][A-Za-z0-9:_-]*)", script: "[A-Za-z0-9._-]+" \}/g)].map((match) => match[1]) : [];
+	if (names.length === 0) throw new Error("Unsupported frontend prepackage prerequisite; prepare-package.mjs lists no desktop tasks");
+	return names;
+}
+
+export function packagingSteps(packageJson, preparePackageSource) {
 	const prepackage = packageJson.scripts?.prepackage;
 	if (typeof prepackage !== "string" || !prepackage.trim()) throw new Error("Missing frontend prepackage prerequisites");
-	return prepackage.split("&&").map((step) => {
+	// Upstream runs the prerequisites in parallel from one script. The builder keeps running them one by one
+	// through their own npm scripts, so every step stays a verified, option-free `npm run <script>`.
+	const steps = prepackage.trim() === PREPARE_PACKAGE_COMMAND ? preparePackageTasks(preparePackageSource) : prepackage.split("&&").map((step) => {
 		const match = /^npm run ([A-Za-z0-9][A-Za-z0-9:_-]*)$/.exec(step.trim());
-		if (!match || typeof packageJson.scripts[match[1]] !== "string") {
-			throw new Error("Unsupported frontend prepackage prerequisite; expected npm run <script> with no shell options");
-		}
+		if (!match) throw new Error("Unsupported frontend prepackage prerequisite; expected npm run <script> with no shell options");
 		return match[1];
 	});
+	for (const step of steps) {
+		if (typeof packageJson.scripts[step] !== "string") throw new Error("Unsupported frontend prepackage prerequisite; expected npm run <script> with no shell options");
+	}
+	return steps;
 }
 
 export async function verifyBrowserResources(directory) {
@@ -619,7 +633,10 @@ async function buildWithRegistry(options, registry, npmEnv, goEnv, cleanup, iden
 		const matched = options.multicaInput ? await stageMatchedMultica(options.multicaInput, options.multicaInputSha256, workDir, goMod) : undefined;
 		const multicaPin = matched ? undefined : parseMulticaPin(goMod);
 		const frontendDir = path.join(sourceWorktree, "frontend");
-		const prerequisites = packagingSteps(JSON.parse(await readFile(path.join(frontendDir, "package.json"), "utf8")));
+		const prerequisites = packagingSteps(
+			JSON.parse(await readFile(path.join(frontendDir, "package.json"), "utf8")),
+			await readFile(path.join(frontendDir, "scripts/prepare-package.mjs"), "utf8").catch(() => undefined),
+		);
 		const productUiDir = path.join(sourceWorktree, "packages/product-ui");
 		const multicaDir = path.join(workDir, "multica");
 		for (const directory of [sourceWorktree, frontendDir, productUiDir, path.join(frontendDir, "acp-runtime")]) await prepareRegistry(directory, registry);

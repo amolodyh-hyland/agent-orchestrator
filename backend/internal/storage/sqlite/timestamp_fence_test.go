@@ -160,7 +160,14 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// that union. They fire on inserts and on reply_at/read_at changes. Its rows only ever
 	// hold canonical timestamps (the table postdates the legacy encodings), and repair
 	// removes any emitted CDC rows transactionally.
-	const reviewed = "9ed894349159f13c93a03b1ed0d0a022125604961d47e447802596df120bda3f"
+	// The 089ec48d sync only redefines and removes upstream triggers. Migration 20261219210000000
+	// drops the bots tables with their CDC triggers. 20261220211156101 redefines
+	// conversation_messages_cdc_insert/update, which fire only on inserts or revision changes,
+	// neither of which repair writes. 20261220215437495 redefines sessions_cdc_update (it already
+	// watched the same timestamp-valued columns, so the exposure is unchanged and the added
+	// conditions are text columns) and review_cdc_insert/update, which fire on inserts or updates
+	// OF non-timestamp columns. The fork adds no trigger in this sync.
+	const reviewed = "de966a6819f154f7634eefc60f7f2db32b214cd3f7bdd3841cc4ffb2f45cc9ed"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}

@@ -125,7 +125,7 @@ func TestInterfaceTransitionClaudeCompactionCheckpoint(t *testing.T) {
 				Runtime: runtime, Workspace: &fakeWorkspace{path: workspace}, Messenger: &fakeMessenger{}, DataDir: dir,
 				LookPath: func(string) (string, error) { return "/bin/true", nil }, Executable: func() (string, error) { return filepath.Join(binDir, "ao"), nil }, Logger: slog.New(slog.DiscardHandler)})
 			useFastInterfaceTransitionTimings(m)
-			if _, err := m.resumeChatController(ctx, "initial", sess, project, ports.WorkspaceInfo{Path: workspace, Branch: "main"}, false, false, "", domain.SessionInterfaceTransitionHistoryStrict); err != nil {
+			if _, err := m.resumeChatController(ctx, "initial", sess, project, ports.WorkspaceInfo{Path: workspace, Branch: "main"}, false, false, ""); err != nil {
 				t.Fatal(err)
 			}
 			wait := func(id string) domain.SessionInterfaceTransition {

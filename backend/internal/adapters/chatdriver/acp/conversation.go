@@ -1215,18 +1215,10 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	refusal := ""
 	if modeFor != nil {
 		if mode := modeFor(effectiveApproval); mode != "" {
-			// Some ACP agents rebuild their permission modes after a model switch.
-			// Claude, for example, removes Auto for Haiku and clamps itself back to
-			// Default. Respect that authoritative catalog instead of immediately
-			// reapplying AO's default Auto choice and aborting session creation.
-			if ports.NormalizePermissionMode(effectiveApproval) == ports.PermissionModeAuto {
-				if offered, known := c.configOptionOffers("mode", mode); known && !offered {
-					if fallbackOffered, _ := c.configOptionOffers("mode", "default"); fallbackOffered {
-						mode = "default"
-						effectiveApproval = ports.PermissionModeDefault
-					}
-				}
-			}
+			// Some ACP agents rebuild their permission modes after a model switch (Claude removes
+			// Auto for Haiku, for example). The fork refuses a mode the catalog no longer offers with
+			// a typed rejection, so the Chat service's permission ladder lowers it and records why,
+			// instead of this driver silently running another mode.
 			// A mode the session still does not offer is refused, so the Chat service can fall
 			// back to a permission mode the provider does offer.
 			if offered, known := c.configOptionOffers("mode", mode); known && !offered {

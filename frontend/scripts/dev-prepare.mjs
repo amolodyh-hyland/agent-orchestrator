@@ -226,7 +226,6 @@ export function steps({ platform = process.platform, arch = process.arch } = {})
 				};
 			},
 		},
-		},
 		{
 			name: "agent-browser",
 			outDir: "agent-browser",

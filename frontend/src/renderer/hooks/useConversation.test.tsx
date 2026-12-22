@@ -2697,7 +2697,7 @@ it.each(["unchanged", "changed", "failed"])("waits for an unresolved catalog ref
 	getMock.mockReturnValue(refresh.promise);
 	let refreshing!: Promise<void>;
 	act(() => { refreshing = queryClient.invalidateQueries({ queryKey: conversationSkillsQueryKey("refresh-session") }); });
-	await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
+	await waitFor(() => expect(getMock.mock.calls.filter(([path]) => String(path).endsWith("/conversation/skills"))).toHaveLength(2));
 	await userEvent.keyboard("{Enter}");
 	expect(send).not.toHaveBeenCalled();
 	expect(screen.queryByRole("alert")).toBeNull();

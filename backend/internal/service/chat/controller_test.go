@@ -3395,6 +3395,18 @@ func (h *harness) now() time.Time {
 	return h.clock
 }
 
+// newCodexHarness and newCodexHarnessWithConversation are for tests of behavior that
+// only the Codex provider has (native turn admission, outer-orchestrator sends).
+func newCodexHarness(t *testing.T) *harness {
+	t.Helper()
+	return newCodexHarnessWithConversation(t, nil)
+}
+
+func newCodexHarnessWithConversation(t *testing.T, conv ports.ChatConversation) *harness {
+	t.Helper()
+	return newHarnessWithConversationAndStoreForHarness(t, conv, func(st *sqlite.Store) chatsvc.Store { return st }, domain.HarnessCodex)
+}
+
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	return newHarnessWithConversation(t, nil)

@@ -625,6 +625,7 @@ func TestColdResumeAfterAnAutomatedTurnHitAUsageLimitRunsTheQueuedMessageFirst(t
 }
 
 func TestHeldQueueAfterProviderExit(t *testing.T) {
+	useWorkerSessions(t) // upstream batches queued messages; an orchestrator delivers human messages one at a time
 	queued := []string{"first queued prompt", "second queued prompt"}
 	for _, hold := range []struct {
 		name   string
@@ -784,6 +785,7 @@ func TestFreshSessionAfterProviderExitLeavesHeldMessagesBehind(t *testing.T) {
 }
 
 func TestHeldQueueWaitsForResumeIntake(t *testing.T) {
+	useWorkerSessions(t) // upstream batches queued messages; an orchestrator delivers human messages one at a time
 	h, _, _ := newEditHarness(t, false)
 	limited := exitProviderWithHeldQueue(t, h, domain.MessageOriginAutomation, []string{"queued behind it"})
 	restarted, target := coldSwitchAfterDaemonRestart(t, h)

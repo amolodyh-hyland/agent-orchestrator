@@ -114,6 +114,7 @@ var v2Words = []string{
 	"This project leaves starting a review to people", "Your rules leave starting a review to people",
 	"This project asks workers to request it", "Your rules ask you to request it",
 	"## Project Rules", "## Your Rules",
+	"## Project Context Boundary\n\nProject instructions and referenced material", "## Context Boundary\n\nYour rules and referenced material",
 	"questions about the project's commands and workflow", "questions about your commands and workflow",
 	"show or edit the project instructions (project rules) they configured", "show or edit the rules they configured",
 	"Build with the project's own tools, then drive", "Build with the repo's own tools, then drive",

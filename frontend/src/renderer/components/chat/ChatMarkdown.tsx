@@ -144,6 +144,11 @@ export const ActivityTitle = memo(function ActivityTitle({ text }: { text: strin
  * literal `<br>` tags as line breaks, the one HTML tag agents rely on (inside
  * table cells). It becomes a markdown break node, not raw HTML.
  */
+/** The workspace paths a parse of this text can depend on: those named in it. */
+function relevantWorkspacePaths(workspacePaths: readonly string[], text: string): string {
+	return workspacePaths.filter((path) => path && /[\\/]/.test(path) && text.includes(path)).join("\n");
+}
+
 const PLUGINS = [remarkGfm, remarkSessionLinks, remarkChatAddresses, remarkHtmlBreaks];
 const CODE_TEXT_PARSER = unified().use(remarkParse).use(PLUGINS).use(remarkRehype);
 const MATH_PLUGINS = [...PLUGINS, remarkMath];
@@ -434,7 +439,8 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 }) {
 	const renderMath = useUiStore((state) => state.renderMath);
 	const { workspacePaths } = useContext(OpenChatLink);
-	const pathsKey = workspacePaths.join("\n");
+	// Only the workspace paths that appear in the text can change how it parses, so only they key the cache.
+	const pathsKey = useMemo(() => relevantWorkspacePaths(workspacePaths, text), [workspacePaths, text]);
 	const addresses = useMemo<[typeof remarkChatAddresses, { workspacePaths: string[] }]>(() => [remarkChatAddresses, { workspacePaths }], [workspacePaths]);
 	const hasCustomPlugins = Boolean(remarkPlugins?.length || rehypePlugins?.length);
 	const settledElement = useMemo(() => {
@@ -1492,7 +1498,8 @@ export const UserMarkdown = memo(function UserMarkdown({ text, renderText, findO
 	renderText?: (text: string) => ReactNode;
 }) {
 	const { workspacePaths } = useContext(OpenChatLink);
-	const pathsKey = workspacePaths.join("\n");
+	// Only the workspace paths that appear in the text can change how it parses, so only they key the cache.
+	const pathsKey = useMemo(() => relevantWorkspacePaths(workspacePaths, text), [workspacePaths, text]);
 	const element = useMemo(
 		() =>
 			settledMarkdownCache.getOrRender(`u:${findOnly ? 1 : 0}:${pathsKey}:${text}`, text.length, () =>

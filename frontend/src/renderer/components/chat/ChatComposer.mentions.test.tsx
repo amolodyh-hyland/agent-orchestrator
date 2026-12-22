@@ -238,7 +238,7 @@ describe("mention chips", () => {
 		await userEvent.keyboard("{Enter}");
 		await waitFor(() => expect(onSend).toHaveBeenCalled());
 		expect(onSend.mock.calls[0]![0]).toBe("@Ben Ortiz");
-		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "person", id: "u-ben", name: "Ben Ortiz" }]);
+		expect(onSend.mock.calls[0]![8]).toEqual([{ kind: "person", id: "u-ben", name: "Ben Ortiz" }]);
 	});
 
 	it("rejects a stale pointer pick when the live trigger moved to a different key", async () => {

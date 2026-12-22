@@ -148,7 +148,6 @@ export function ComposerSuggestMenu({
 function MenuRow({ id, item, kind, active, onPick }: { id: string; item: Suggestion; kind: TriggerKind; active: boolean; onPick: (value: string) => void }) {
 	const { t } = useTranslation();
 	const opens = Boolean(item.opens) && !item.back;
-	const badge = displayBadge(item.badge);
 	return (
 		<Pressable
 			tabIndex={-1}
@@ -187,7 +186,6 @@ function MenuRow({ id, item, kind, active, onPick }: { id: string; item: Suggest
 				{item.skill?.trustState ? <span className="shrink-0 text-caption text-muted-foreground">{t(item.skill.trustState === "approved" ? "library.approved" : item.skill.trustState === "native_unverified" ? "library.nativeUnverified" : item.skill.trustState === "revoked" ? "library.revoked" : "library.unapproved")}</span> : null}
 				{item.disabled ? <span className="shrink-0 text-caption text-muted-foreground">{t("library.unavailable", { reason: item.skill?.reasonCode || item.skill?.status })}</span> : null}
 				{item.skill?.entryId && item.token ? <span className="shrink-0 text-caption text-muted-foreground">{item.token}</span> : null}
-				{badge ? <span className="shrink-0 text-caption text-muted-foreground">{badge}</span> : null}
 			{opens ? <ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" /> : null}
 		</Pressable>
 	);
@@ -245,9 +243,4 @@ function iconFor(icon: SuggestionIcon): ReactNode {
 					return <Users className={ICON} />;
 			}
 	}
-}
-
-function displayBadge(badge?: string): string | undefined {
-	if (!badge || badge.toLowerCase() === "agent") return undefined;
-	return badge.toLowerCase() === "ao" ? "Orchestrator" : badge;
 }

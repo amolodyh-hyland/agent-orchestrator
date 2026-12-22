@@ -2866,7 +2866,8 @@ func (c *Controller) dispatch(
 	if hasDeferredStart {
 		waitBaseline()
 		c.waitSnapshotReady(context.WithoutCancel(ctx))
-		if err := startLibraryDeferredTurn(ctx, deferred, ref.ProviderTurnID, excerptDeliveryMessage(msg).Text, func(turnCtx context.Context, text string) (func(), error) {
+		// The provider accepted the turn, so it starts even when the request that sent it has ended.
+		if err := startLibraryDeferredTurn(context.WithoutCancel(ctx), deferred, ref.ProviderTurnID, excerptDeliveryMessage(msg).Text, func(turnCtx context.Context, text string) (func(), error) {
 			final := excerptDeliveryMessage(msg)
 			final.Text = text
 			libraryRelease, err := c.acquireLibraryInput(turnCtx, text)

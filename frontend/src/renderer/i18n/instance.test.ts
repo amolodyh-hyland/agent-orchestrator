@@ -52,7 +52,7 @@ it("limits Turkish English fallback to explicit older fork keys", () => {
 it("limits Russian English fallback to the reviewed fork-only key list", () => {
 	const missing = Object.keys(enMessages).filter((key) => !(key in ruMessages)).sort();
 	expect([...russianFallbackKeys].sort()).toEqual(missing);
-	expect(RUSSIAN_FORK_ENGLISH_FALLBACK_KEYS).toHaveLength(636);
+	expect(RUSSIAN_FORK_ENGLISH_FALLBACK_KEYS).toHaveLength(634);
 	expect(russianFallbackKeys.size).toBe(RUSSIAN_FORK_ENGLISH_FALLBACK_KEYS.length);
 	for (const key of russianPluralFallbackKeys) {
 		const base = key.replace(/_(zero|one|two|few|many|other)$/, "");

@@ -41,8 +41,6 @@ export const RUSSIAN_FORK_ENGLISH_FALLBACK_KEYS = [
 	"chat.dictation.starting",
 	"chat.dictation.stop",
 	"chat.dictation.stopping",
-	"chat.path.actionFailed",
-	"chat.path.copy",
 	"chat.path.openSidePanel",
 	"chat.path.panelUnavailable",
 	"chat.path.reveal",

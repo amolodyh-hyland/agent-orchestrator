@@ -982,6 +982,8 @@ export const ChatComposer = memo(function ChatComposer({
 	const queuedSelectionCleared = useRef(false);
 	const preservedSkillToken = useRef<string | undefined>(undefined);
 	const selectedSkill = useRef<ComposerSkillSelection | undefined>(draftScope ? readChatSessionDraft(draftScope).composer.skillSelection : undefined);
+	// A picked or dropped skill is saved with the next draft write at once, not after the debounce.
+	const persistSkillNow = useRef(false);
 	/**
 	 * What Enter does while the agent is working.
 	 *
@@ -1217,7 +1219,8 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!scope) return;
 		const scopeKey = chatDraftScopeKey(scope);
 		draftWriteSeq.current += 1;
-		const result = writeChatComposerText(scope, text);
+		// The selected skill belongs to the draft being edited; a write for another scope leaves its own alone.
+		const result = writeChatComposerText(scope, text, undefined, undefined, scopeKey === activeDraftScopeKeyRef.current ? (selectedSkill.current ?? null) : undefined);
 		if (result.ok || (updateRefs && mountedRef.current)) clearFailedInactiveDraftWrite(scopeKey);
 		if (!result.ok && (!updateRefs || !mountedRef.current)) {
 			const baseRevision = updateRefs
@@ -1290,6 +1293,10 @@ export const ChatComposer = memo(function ChatComposer({
 			pendingDraftPersistTimer.current = undefined;
 			flushPendingDraftPersist();
 		}, DRAFT_PERSIST_DEBOUNCE_MS);
+		if (persistSkillNow.current) {
+			persistSkillNow.current = false;
+			flushPendingDraftPersist();
+		}
 	}, [draftScope, draftScopeKey, flushPendingDraftPersist, registeredDraftFlush]);
 	const persistComposerText = useCallback((text: string) => {
 		if (!draftScope) return;
@@ -2759,6 +2766,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (nativeSession) setNativeText(snapshot.text);
 		if (selectedSkill.current && !selectedTokenPresent(snapshot.text, selectedSkill.current.selection.token)) {
 			selectedSkill.current = undefined;
+			persistSkillNow.current = true;
 			queuedSelectionCleared.current = true;
 		}
 		if (preservedSkillToken.current && !selectedTokenPresent(snapshot.text, preservedSkillToken.current)) queuedSelectionCleared.current = true;
@@ -2833,7 +2841,11 @@ export const ChatComposer = memo(function ChatComposer({
 				selectedSkill.current = undefined;
 				editor.current?.setText(text);
 				const snapshot = editor.current?.getSnapshot();
-				if (snapshot) onEditorChange(snapshot);
+				if (snapshot) {
+					onEditorChange(snapshot);
+					// The same text can replace the draft while its skill selection is cleared, so write it anyway.
+					scheduleDraftPersist(snapshot.text, snapshot.mentionChips ?? snapshot.mentions ?? EMPTY_MENTIONS);
+				}
 				flushPendingDraftPersist();
 				editor.current?.focus();
 			},
@@ -2903,6 +2915,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (chosen.artifact && !acceptsFilesRef.current()) return;
 		if (chosen?.skill) {
 			selectedSkill.current = selectSkill(chosen.skill);
+			persistSkillNow.current = true;
 			queuedSelectionCleared.current = !selectedSkill.current;
 		}
 		if (currentTrigger.kind === "skill") markSlashPick();
@@ -2979,6 +2992,7 @@ export const ChatComposer = memo(function ChatComposer({
 			if (chosen.artifact && !acceptsFilesRef.current()) return KEEP_TRIGGER;
 			if (chosen.skill) {
 				selectedSkill.current = selectSkill(chosen.skill);
+				persistSkillNow.current = true;
 				queuedSelectionCleared.current = !selectedSkill.current;
 			}
 			if (currentTrigger.kind === "skill") markSlashPick();
@@ -3900,7 +3914,8 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!files.length) return Promise.resolve([] as FileAttachment[]);
 		setArtifactReadError(null);
 		// Reserve the spots now: staging can take a while, and the user keeps typing.
-		const reservation = editor.current?.reserveAttachments();
+		// Pasted or picked files keep any selected text; only an accepted folder replaces it.
+		const reservation = editor.current?.reserveAttachments(false);
 		return fileAttachments.addFiles(files, ids).then((added) => {
 			if (reservation) {
 				editor.current?.fillAttachments(reservation, added.flatMap((attachment) =>

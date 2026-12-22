@@ -2069,7 +2069,9 @@ describe("ChatMarkdown settled LRU cache", () => {
 				<ChatMarkdown text={text} />
 			</ChatLinkProvider>,
 		);
-		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(1);
+		// The fork's address plugin reads the workspace paths named in the text while parsing, so a
+		// session that does not know src/app.ts parses its own copy instead of reusing the others'.
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(2);
 		expect(screen.queryByRole("button", { name: "Open src/app.ts in Files" })).not.toBeInTheDocument();
 		sessionC.unmount();
 	});
