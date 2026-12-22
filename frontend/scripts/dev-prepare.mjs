@@ -200,7 +200,7 @@ export function steps({ platform = process.platform, arch = process.arch } = {})
 		darwin && {
 			name: "wake-helper",
 			outDir: "wake-helper",
-			sentinels: ["ao-wake", "THIRD_PARTY_NOTICES.md"],
+			sentinels: ["ao-wake"],
 			command: ["scripts/build-wake-helper.mjs", "--if-supported"],
 			inputs() {
 				const files = gitSourceFiles(repoRoot, ["frontend/native/wake-helper"]);
@@ -210,18 +210,14 @@ export function steps({ platform = process.platform, arch = process.arch } = {})
 				return { files: [...files, frontendFile("scripts/build-wake-helper.mjs")], extra: { swift, arch } };
 			},
 		},
-		(darwin || win) && {
+		darwin && {
 			name: "dictation-helper",
 			outDir: "dictation-helper",
-			sentinels: win ? ["ao-dictation.exe"] : ["Orchestrator.app/Contents/MacOS/Orchestrator", "Orchestrator.app/Contents/Info.plist"],
+			sentinels: ["Orchestrator.app/Contents/MacOS/Orchestrator", "Orchestrator.app/Contents/Info.plist"],
 			command: ["scripts/build-dictation-helper.mjs", "--if-supported"],
 			inputs() {
-				const files = gitSourceFiles(repoRoot, ["frontend/native/dictation-helper", "frontend/native/dictation"]);
+				const files = gitSourceFiles(repoRoot, ["frontend/native/dictation-helper"]);
 				if (!files) return { uncacheable: "not a git checkout" };
-				if (win) {
-					const framework = path.win32.join(process.env.WINDIR || "C:\\Windows", "Microsoft.NET", "Framework64", "v4.0.30319");
-					return { files: [...files, frontendFile("scripts/build-dictation-helper.mjs"), path.win32.join(framework, "csc.exe"), path.win32.join(framework, "WPF", "System.Speech.dll")], extra: { arch } };
-				}
 				const swift = swiftToolchain();
 				if (!swift) return { uncacheable: "swiftc is unavailable" };
 				return {
@@ -229,6 +225,7 @@ export function steps({ platform = process.platform, arch = process.arch } = {})
 					extra: { swift, arch },
 				};
 			},
+		},
 		},
 		{
 			name: "agent-browser",
@@ -260,6 +257,8 @@ export function steps({ platform = process.platform, arch = process.arch } = {})
 						"acp-runtime/package.json",
 						"acp-runtime/package-lock.json",
 						"acp-runtime/claude-host.mjs",
+						"acp-runtime/sandbox-launcher.mjs",
+						"acp-runtime/sandbox-policy.mjs",
 						"scripts/build-acp-runtime.mjs",
 						"scripts/build-acp-runtime-helpers.mjs",
 					].map(frontendFile),

@@ -204,6 +204,22 @@ func (q *Queries) DismissNotification(ctx context.Context, id string) (int64, er
 	return result.RowsAffected()
 }
 
+const dismissNotificationsByType = `-- name: DismissNotificationsByType :execrows
+UPDATE notifications
+SET dismissed_at = CURRENT_TIMESTAMP,
+    status = 'read'
+WHERE type = ?
+  AND dismissed_at IS NULL
+`
+
+func (q *Queries) DismissNotificationsByType(ctx context.Context, type_ domain.NotificationType) (int64, error) {
+	result, err := q.db.ExecContext(ctx, dismissNotificationsByType, type_)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const dismissNotificationsThrough = `-- name: DismissNotificationsThrough :execrows
 UPDATE notifications SET dismissed_at = CURRENT_TIMESTAMP, status = 'read'
 WHERE dismissed_at IS NULL

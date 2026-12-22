@@ -36,6 +36,16 @@ type chatServiceDeps struct {
 	PRChanged           func(domain.SessionID)
 	PRCreated           func(domain.SessionID, []string)
 	TurnsDispatched     func(domain.SessionID, []string)
+	// Notify, ResolveNotification and RepliesNotify feed the notification center
+	// and V2Orchestrator marks the orchestrator sessions that run under it.
+	Notify              func(context.Context, ports.NotificationIntent) error
+	ResolveNotification func(context.Context, ports.NotificationResolution) error
+	RepliesNotify       func(context.Context) bool
+	V2Orchestrator      func(context.Context, domain.SessionRecord) bool
+	// OrchestratorPermissionsFixed reports that orchestrators run with permissions
+	// bypassed and offer no mode picker.
+	OrchestratorPermissionsFixed func(context.Context) (bool, error)
+	SideCleanupStartDelay        time.Duration
 }
 
 // chatAgentService is what the Codex account hooks need from the agent service.
@@ -93,18 +103,24 @@ func newChatServiceOptions(ctx context.Context, deps chatServiceDeps) (chatsvc.O
 		return agents
 	}
 	return chatsvc.Options{
-		Store:               deps.Store,
-		PRChanged:           deps.PRChanged,
-		TurnsDispatched:     deps.TurnsDispatched,
-		PRCreated:           deps.PRCreated,
-		Sessions:            deps.Store,
-		Renders:             attachmentstore.New(deps.DataDir),
-		DataDir:             deps.DataDir,
-		VersionRefresh:      deps.VersionRefresh,
-		AppRunID:            deps.AppRunID,
-		ReconcileOutputType: deps.Activity.ReconcileSessionOutputType,
-		HibernationEnabled:  deps.HibernationEnabled,
-		SkillSharingEnabled: deps.SkillSharingEnabled,
+		Store:                        deps.Store,
+		PRChanged:                    deps.PRChanged,
+		TurnsDispatched:              deps.TurnsDispatched,
+		Notify:                       deps.Notify,
+		ResolveNotification:          deps.ResolveNotification,
+		RepliesNotify:                deps.RepliesNotify,
+		V2Orchestrator:               deps.V2Orchestrator,
+		OrchestratorPermissionsFixed: deps.OrchestratorPermissionsFixed,
+		SideCleanupStartDelay:        deps.SideCleanupStartDelay,
+		PRCreated:                    deps.PRCreated,
+		Sessions:                     deps.Store,
+		Renders:                      attachmentstore.New(deps.DataDir),
+		DataDir:                      deps.DataDir,
+		VersionRefresh:               deps.VersionRefresh,
+		AppRunID:                     deps.AppRunID,
+		ReconcileOutputType:          deps.Activity.ReconcileSessionOutputType,
+		HibernationEnabled:           deps.HibernationEnabled,
+		SkillSharingEnabled:          deps.SkillSharingEnabled,
 		StopProviderHost: func(ctx context.Context, id domain.SessionID) error {
 			return persistenthost.Shutdown(ctx, deps.DataDir, string(id))
 		},

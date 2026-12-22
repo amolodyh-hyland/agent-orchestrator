@@ -36,6 +36,10 @@ func (*hibernationSettingsStore) SetSessionRetentionDays(context.Context, int, t
 func (*hibernationSettingsStore) SetAccountHandoff(context.Context, bool, time.Time) error {
 	return nil
 }
+func (*hibernationSettingsStore) SetStandaloneDefault(context.Context, domain.StandaloneDefault, time.Time) error {
+	return nil
+}
+
 func (*hibernationSettingsStore) SetArchiveOnMerge(context.Context, bool, time.Time) error {
 	return nil
 }

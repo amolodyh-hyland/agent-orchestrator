@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	eventStreamBaseUrl,
+	mediaBaseUrl,
 	apiClient,
 	apiErrorDetails,
 	apiErrorMessage,
@@ -331,10 +332,6 @@ describe("subscribeApiBaseUrl", () => {
 });
 
 describe("normalizeApiOperation", () => {
-    it("normalizes Stay Awake source identifiers", () => {
-        expect(normalizeApiOperation("POST", "/api/v1/awake/sessions/private-source/end")).toBe("POST /api/v1/awake/sessions/:id/end");
-        expect(normalizeApiOperation("GET", "/api/v1/awake")).toBe("GET /api/v1/awake");
-    });
 	it("never leaks identifiers from routes missing a template", () => {
 		expect(normalizeApiOperation("PUT", "/api/v1/sessions/ao-7/conversation/side-chats/24109bad-e350-4680-9ddd-76caf539d12a/draft")).toBe(
 			"PUT /api/v1/sessions/:id/conversation/side-chats/:id/draft",
@@ -638,5 +635,21 @@ describe("Project context API contracts", () => {
 		expect(String(fetchMock.mock.calls[0][0] instanceof Request ? fetchMock.mock.calls[0][0].url : fetchMock.mock.calls[0][0])).toBe("http://127.0.0.1:43001/api/v1/sessions/research-1/project-context");
 		expect(normalizeApiOperation("POST", "/api/v1/projects/containers")).toBe("POST /api/v1/projects/containers");
 		expect(normalizeApiOperation("GET", "/api/v1/sessions/research-1/project-context")).toBe("GET /api/v1/sessions/:id/project-context");
+	});
+});
+
+// Chat media loads at low priority; on the API host it queued behind every request.
+describe("mediaBaseUrl", () => {
+	afterEach(() => setApiDaemonStatus({ state: "stopped" }));
+
+	it("moves the loopback daemon to its own media host while it serves [::1]", () => {
+		expect(mediaBaseUrl("http://127.0.0.1:3001/", true)).toBe("http://ao-media.localhost:3001");
+		expect(mediaBaseUrl("http://127.0.0.1:3001", false)).toBe("http://127.0.0.1:3001");
+		setApiDaemonStatus({ state: "ready", port: 3001, pid: 1, ipv6Loopback: true });
+		expect(mediaBaseUrl("http://127.0.0.1:3001")).toBe("http://ao-media.localhost:3001");
+	});
+
+	it("leaves remote hosts alone", () => {
+		expect(mediaBaseUrl("https://box-a.example.ts.net:8443/", true)).toBe("https://box-a.example.ts.net:8443");
 	});
 });

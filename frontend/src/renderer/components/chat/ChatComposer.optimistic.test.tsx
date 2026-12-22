@@ -70,7 +70,7 @@ describe("optimistic message delivery", () => {
 		});
 		try {
 			await typeInLexicalEditor(field, "unsaved next draft");
-			expect(screen.getByRole("alert")).toHaveTextContent("couldn’t be saved");
+			await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("couldn’t be saved"));
 
 			await act(async () => pending.resolve());
 
@@ -310,7 +310,7 @@ describe("optimistic message delivery", () => {
 		});
 		try {
 			await typeInLexicalEditor(field, "next draft during read failure");
-			expect(screen.getByRole("alert")).toHaveTextContent("couldn’t be saved");
+			await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("couldn’t be saved"));
 		} finally {
 			getItem.mockRestore();
 		}
@@ -337,7 +337,7 @@ describe("optimistic message delivery", () => {
 		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
 		await typeInLexicalEditor(field, "saved next draft");
 		expect(field).toHaveTextContent("saved next draft");
-		expect(readChatSessionDraft(sessionId).composer.text).toBe("saved next draft");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe("saved next draft"));
 		const read = window.localStorage.getItem.bind(window.localStorage);
 		const getItem = vi.spyOn(window.localStorage, "getItem").mockImplementation((key) => {
 			if (key === draftKey) throw new DOMException("temporarily unreadable", "SecurityError");
@@ -435,7 +435,7 @@ describe("optimistic message delivery", () => {
 		await act(async () => { editor.dispatchCommand(REDO_COMMAND, undefined); });
 
 		expect(field).toHaveTextContent("draft B");
-		expect(readChatSessionDraft(sessionId).composer.text).toBe("draft B");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe("draft B"));
 		expect(pending.onSend).toHaveBeenCalledOnce();
 	});
 

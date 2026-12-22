@@ -42,6 +42,10 @@ export const shortcutLabelKeys: Record<AppShortcutId, MessageKey> = {
 	"toggle-multica": "shortcut.toggle-multica",
 };
 
+export function shortcutLabelKey(id: AppShortcutId, orchestratorV2: boolean): MessageKey {
+	return orchestratorV2 && id === "jump-to-session" ? "shortcut.jump-to-orchestrator" : shortcutLabelKeys[id];
+}
+
 export const shortcutCategoryLabelKeys: Record<ShortcutCategory, MessageKey> = {
 	General: "shortcut.category.general",
 	Navigation: "shortcut.category.navigation",

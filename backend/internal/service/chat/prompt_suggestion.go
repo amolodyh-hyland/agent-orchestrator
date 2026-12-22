@@ -129,8 +129,7 @@ func (s *Service) PromptSuggestion(ctx context.Context, id domain.SessionID, tur
 		cancelSample()
 	}
 	if err != nil {
-		// ACP providers vary in system-prompt support, so the task also carries its instructions.
-		raw, err = s.runPromptSuggestion(runCtx, id, turnID, promptSuggestionSystemPrompt, promptSuggestionSystemPrompt+"\n\nRecent transcript:\n"+transcript)
+		raw, err = s.runPromptSuggestion(runCtx, id, turnID, promptSuggestionSystemPrompt, "Recent transcript:\n"+transcript)
 	}
 	if err != nil {
 		// Provider startup, timeouts, and interaction requests are expected failures

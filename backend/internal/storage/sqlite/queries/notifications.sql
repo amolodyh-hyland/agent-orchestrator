@@ -187,3 +187,10 @@ UPDATE notifications SET dismissed_at = CURRENT_TIMESTAMP, status = 'read'
 WHERE dismissed_at IS NULL
   AND (created_at < sqlc.arg(through_at)
     OR (created_at = sqlc.arg(through_at) AND (id < sqlc.arg(through_id) OR (id = sqlc.arg(through_id) AND NOT sqlc.arg(exclude_equal)))));
+
+-- name: DismissNotificationsByType :execrows
+UPDATE notifications
+SET dismissed_at = CURRENT_TIMESTAMP,
+    status = 'read'
+WHERE type = ?
+  AND dismissed_at IS NULL;

@@ -111,6 +111,7 @@ type Service struct {
 	dataDir          string
 	projectFiles     FilesWriter
 	supportsChat     func(domain.AgentHarness) bool
+	mode             func(context.Context) (domain.OrchestratorMode, error)
 	// addMu serialises the whole body of Add. Workspace registration performs
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
@@ -157,6 +158,8 @@ type Deps struct {
 	// whose orchestrator agent has none is not shown as an Orchestrator V2
 	// orchestrator. Left nil, every agent counts as supported.
 	SupportsChat func(domain.AgentHarness) bool
+	// OrchestratorMode is the V1/V2 setting; left nil, it is V1.
+	OrchestratorMode func(context.Context) (domain.OrchestratorMode, error)
 }
 
 // New returns a project service backed by the given durable store.
@@ -183,6 +186,7 @@ func NewWithDeps(d Deps) *Service {
 		dataDir:        d.DataDir,
 		supportsChat:   d.SupportsChat,
 		projectFiles:   d.ProjectFiles,
+		mode:           d.OrchestratorMode,
 	}
 	if s.clock == nil {
 		s.clock = time.Now
@@ -201,6 +205,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 	}
 	out := make([]Summary, 0, len(projects))
 	views := m.identities(projects)
+	renames, _ := m.store.ListRepositoryRenames(ctx)
 	for _, row := range projects {
 		folderMissing := false
 		if row.Path != "" {
@@ -211,6 +216,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 				folderMissing = !exists
 			}
 		}
+		key := summaryRepoKey(row)
 		out = append(out, Summary{
 			ID:                domain.ProjectID(row.ID),
 			Name:              projectDisplayName(row),
@@ -220,7 +226,8 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 			OrchestratorAgent: row.Config.Orchestrator.Harness,
 			FolderMissing:     folderMissing,
 			Repo:              domain.CloneURL(row.RepoOriginURL),
-			RepoKey:           summaryRepoKey(row),
+			RepoKey:           key,
+			CurrentRepoKey:    domain.CurrentRepoKey(key, renames),
 			IntakeMovePending: row.Config.TrackerIntake.MoveHostID != "" && !row.Config.TrackerIntake.Enabled,
 			RootManaged:       row.RootManaged,
 		})
@@ -1107,6 +1114,9 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := m.routineIDsFree(ctx, string(id), in.Config.Routines); err != nil {
 		return Project{}, err
 	}
+	if err := m.refuseAgentAccessChange(ctx, string(id), in.Config); err != nil {
+		return Project{}, err
+	}
 	instructions := in.Instructions
 	var contextSources []domain.ProjectContextLocalSourceRecord
 	if instructions != nil {
@@ -1192,6 +1202,9 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	m.addMu.Lock()
 	defer m.addMu.Unlock()
 	if err := m.routineIDsFree(ctx, row.ID, in.Config.Routines); err != nil {
+		return Project{}, err
+	}
+	if err := m.refuseAgentAccessChange(ctx, row.ID, in.Config); err != nil {
 		return Project{}, err
 	}
 	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, in.BaseRevision, in.Config)

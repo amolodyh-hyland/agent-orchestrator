@@ -11,7 +11,8 @@ import { rehypeExcerptSource, excerptElementProps } from "../../lib/rehype-excer
  * Raw HTML is escaped, not rendered. Agent output is only as trustworthy as the
  *     files it just read, so `rehype-raw` runs only where a caller passes it with a
  *     sanitizer (GitHub review bodies); otherwise markdown-only is
- *     the whole sanitization story and there is no schema to get wrong, with two
+ *     the whole sanitization story (a bare `<br>` becomes a markdown line break
+ *     via `remark-html-breaks`, never raw HTML) and there is no schema to get wrong, with two
  *     exceptions: ```mermaid fences render as diagrams through `MermaidBlock`,
  *     whose SVG passes through mermaid's strict mode plus DOMPurify with
  *     active-content tags forbidden; and formulas render through `MathFormula`,
@@ -37,6 +38,7 @@ import {
 	useState,
 	type ComponentPropsWithRef,
 	type MouseEvent as ReactMouseEvent,
+	type ReactElement,
 	type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -70,8 +72,9 @@ import { splitInlineImagePaths } from "./messageAttachments";
 import { useCodeThemeStyle } from "../../hooks/useCodeThemeStyle";
 import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISLAND, LINK_ISLAND, codeBlockIsland, codeIsland, headingIslands, imageIsland, islandHref, linkIsland, proseIslands, unescapeHtml } from "../../lib/stream-islands";
 import { pageHidden } from "../../lib/page-hidden";
-import { ChatEntrance, isChatQuiet } from "./chat-entrance";
+import { ChatEntrance, isChatQuiet, isComposerActivelyTyping } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
+import { remarkHtmlBreaks } from "../../lib/remark-html-breaks";
 import { useUiStore } from "../../stores/ui-store";
 import { isAppLink } from "../../lib/app-links";
 import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, parseSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
@@ -96,6 +99,7 @@ import { ArtifactLinkPreviewCard, SessionLinkPreviewCard, type SessionLinkPrevie
 import { SessionPanePreviewMenu } from "../SessionPanePreviewMenu";
 import {
 	explicitWorkspaceFilePath,
+	escapesCurrency,
 	createWorkspaceFileLookup,
 	isAbsoluteFileReference,
 	normalizeWorkspaceFileReference,
@@ -135,16 +139,84 @@ export const ActivityTitle = memo(function ActivityTitle({ text }: { text: strin
 	);
 });
 
-/** GitHub-flavoured markdown: tables, strikethrough, task lists, autolinks. */
-const PLUGINS = [remarkGfm, remarkSessionLinks, remarkChatAddresses];
+/**
+ * GitHub-flavoured markdown: tables, strikethrough, task lists, autolinks — plus
+ * literal `<br>` tags as line breaks, the one HTML tag agents rely on (inside
+ * table cells). It becomes a markdown break node, not raw HTML.
+ */
+const PLUGINS = [remarkGfm, remarkSessionLinks, remarkChatAddresses, remarkHtmlBreaks];
 const CODE_TEXT_PARSER = unified().use(remarkParse).use(PLUGINS).use(remarkRehype);
 const MATH_PLUGINS = [...PLUGINS, remarkMath];
+const DEFAULT_EXCERPT_REHYPE_PLUGINS: NonNullable<Options["rehypePlugins"]> = [[rehypeExcerptSource, { offset: 0 }]];
 const STREAM_FADE = { animation: "fadeIn", duration: MOTION_MS.slow } as const;
 const MATH_FENCE = /(`{3,}|~{3,})[ \t]*math\b/i;
-const MATH_SYNTAX = /\$|\\[([]/;
 const MATH_SVG = /^<svg[^>]*data-markdown="math(-display)?"[^>]*aria-label="([^"]*)"/;
 
 const CollapseCodeBlocks = createContext(false);
+export const SETTLED_MARKDOWN_CACHE_MAX_CHARS = 500_000;
+const SETTLED_MARKDOWN_CACHE_MAX_ENTRIES = 2_000;
+
+interface SettledMarkdownCacheEntry {
+	element: ReactElement;
+	chars: number;
+}
+
+class SettledMarkdownCache {
+	private readonly entries = new Map<string, SettledMarkdownCacheEntry>();
+	private totalChars = 0;
+	private parseCount = 0;
+
+	constructor(
+		private readonly maxChars = SETTLED_MARKDOWN_CACHE_MAX_CHARS,
+		private readonly maxEntries = SETTLED_MARKDOWN_CACHE_MAX_ENTRIES,
+	) {}
+
+	getOrRender(key: string, chars: number, render: () => ReactElement): ReactElement {
+		const cached = this.entries.get(key);
+		if (cached !== undefined) {
+			this.entries.delete(key);
+			this.entries.set(key, cached);
+			return cached.element;
+		}
+		this.parseCount += 1;
+		const element = render();
+		const cost = Math.max(1, chars);
+		if (cost > this.maxChars) return element;
+		while (
+			this.entries.size > 0 &&
+			(this.totalChars + cost > this.maxChars || this.entries.size >= this.maxEntries)
+		) {
+			const oldest = this.entries.entries().next().value;
+			if (!oldest) break;
+			this.entries.delete(oldest[0]);
+			this.totalChars -= oldest[1].chars;
+		}
+		this.entries.set(key, { element, chars: cost });
+		this.totalChars += cost;
+		return element;
+	}
+
+	clear(): void {
+		this.entries.clear();
+		this.totalChars = 0;
+		this.parseCount = 0;
+	}
+
+	stats(): { entries: number; chars: number; parses: number } {
+		return { entries: this.entries.size, chars: this.totalChars, parses: this.parseCount };
+	}
+}
+
+const settledMarkdownCache = new SettledMarkdownCache();
+
+export function resetSettledMarkdownCacheForTests(): void {
+	settledMarkdownCache.clear();
+}
+
+export function getSettledMarkdownCacheStatsForTests(): { entries: number; chars: number; parses: number } {
+	return settledMarkdownCache.stats();
+}
+
 const InsideMarkdownLink = createContext(false);
 /** Inside a file chip, code takes the chip's surface and colour, not its own. */
 const InsideFileChip = createContext(false);
@@ -362,15 +434,36 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 }) {
 	const renderMath = useUiStore((state) => state.renderMath);
 	const { workspacePaths } = useContext(OpenChatLink);
-	const plugins = useMemo(() => {
-		const base = renderMath ? MATH_PLUGINS : PLUGINS;
-		const addresses: [typeof remarkChatAddresses, { workspacePaths: string[] }] = [remarkChatAddresses, { workspacePaths }];
-		return remarkPlugins ? [...base, addresses, ...remarkPlugins] : [...base, addresses];
-	}, [renderMath, remarkPlugins, workspacePaths]);
-	const settledPlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
-		() => [...(rehypePlugins ?? []), [rehypeExcerptSource, { offset: sourceOffset }]],
-		[rehypePlugins, sourceOffset],
-	);
+	const pathsKey = workspacePaths.join("\n");
+	const addresses = useMemo<[typeof remarkChatAddresses, { workspacePaths: string[] }]>(() => [remarkChatAddresses, { workspacePaths }], [workspacePaths]);
+	const hasCustomPlugins = Boolean(remarkPlugins?.length || rehypePlugins?.length);
+	const settledElement = useMemo(() => {
+		if (streaming) return null;
+		const baseRemark = renderMath ? MATH_PLUGINS : PLUGINS;
+		if (hasCustomPlugins) {
+			const mergedRemark = remarkPlugins?.length ? [...baseRemark, addresses, ...remarkPlugins] : [...baseRemark, addresses];
+			const mergedRehype: NonNullable<Options["rehypePlugins"]> = [
+				...(rehypePlugins ?? []),
+				[rehypeExcerptSource, { offset: sourceOffset }],
+			];
+			return (
+				<Markdown remarkPlugins={mergedRemark} rehypePlugins={mergedRehype} components={COMPONENTS} urlTransform={chatUrlTransform}>
+					{text}
+				</Markdown>
+			);
+		}
+		// The address plugin reads the workspace paths, so they are part of the cache key.
+		const key = `c:${renderMath ? 1 : 0}:${sourceOffset}:${pathsKey}:${text}`;
+		return settledMarkdownCache.getOrRender(key, text.length, () =>
+			Markdown({
+				remarkPlugins: [...baseRemark, addresses],
+				rehypePlugins: sourceOffset === 0 ? DEFAULT_EXCERPT_REHYPE_PLUGINS : [[rehypeExcerptSource, { offset: sourceOffset }]],
+				components: COMPONENTS,
+				urlTransform: chatUrlTransform,
+				children: text,
+			}),
+		);
+	}, [addresses, hasCustomPlugins, pathsKey, rehypePlugins, remarkPlugins, renderMath, sourceOffset, streaming, text]);
 
 	return (
 		<SafeOriginContent.Provider value={safeOrigin}>
@@ -384,13 +477,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					className,
 				)}
 			>
-				{streaming ? (
-					<StreamingMarkdown text={text} math={renderMath} />
-				) : (
-					<Markdown remarkPlugins={plugins} rehypePlugins={settledPlugins} components={COMPONENTS} urlTransform={chatUrlTransform}>
-						{text}
-					</Markdown>
-				)}
+				{streaming ? <StreamingMarkdown text={text} math={renderMath} /> : settledElement}
 			</div>
 			</LinkPreviews.Provider>
 			</InertImages.Provider>
@@ -538,13 +625,16 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 	// Reads mutable ChatEntrance gate timestamps and a stateful dollarDelimiters closure.
 	"use no memo";
 	const gate = useContext(ChatEntrance);
-	const [mounted, setMounted] = useState(false);
-	useEffect(() => {
-		setMounted(true);
-		return () => setMounted(false);
-	}, []);
 	const quiet = isChatQuiet(gate);
-	const katex = useKatex(MATH_FENCE.test(text) || (math && MATH_SYNTAX.test(text)));
+	const [mounted, setMounted] = useState(quiet);
+	useEffect(() => {
+		if (mounted) return;
+		setMounted(true);
+	}, [mounted]);
+	const needsKatex =
+		((text.includes("```") || text.includes("~~~")) && MATH_FENCE.test(text)) ||
+		(math && (text.includes("$") || text.includes("\\(") || text.includes("\\[")));
+	const katex = useKatex(needsKatex);
 	const [dollarDelimiters] = useState(createDollarDelimiters);
 	const { components, plugins } = useMemo(() => {
 		const typeset = new Map<string, string>();
@@ -588,7 +678,7 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 	return (
 		<WordsMarkdown
 			isAnimating
-			animated={mounted && !quiet && !pageHidden() && STREAM_FADE}
+			animated={mounted && !quiet && !pageHidden() && !isComposerActivelyTyping() && STREAM_FADE}
 			math={math}
 			components={components}
 			plugins={plugins}
@@ -849,7 +939,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			rel="noreferrer noopener"
 			data-chat-chip={fileChip ? "" : undefined}
 			data-message-token={sessionChip ? "session" : undefined}
-			className={sessionChip ? cn(composerChipClass("session"), COMPOSER_CHIP_LINK_CLASS) : chip ? cn(PULL_REQUEST_CHIP_CLASS, userMessage && "mx-0.5 align-middle") : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
+			data-pr-chip={!sessionChip && chip ? "" : undefined}
+			className={sessionChip ? cn(composerChipClass("session"), COMPOSER_CHIP_LINK_CLASS) : chip ? cn(PULL_REQUEST_CHIP_CLASS, userMessage && "mx-0.5") : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
 		>
 			{sessionChip && route ? (
 				canReadSessions
@@ -1126,7 +1217,9 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 	const grammar = canonicalLanguage(defaultLanguage);
 	const codeStyle = useCodeThemeStyle();
 	const text = typeof children === "string" ? children : undefined;
-	const file = useWorkspaceFile(text);
+	// An escaped amount (`~\$235/mo`) is text: its backslash is no path separator.
+	const pathText = text && !escapesCurrency(text) ? text : undefined;
+	const file = useWorkspaceFile(pathText);
 	if (isInlineMath(className)) return <span {...positions} data-excerpt-block=""><MathFormula tex={text ?? ""} /></span>;
 	// An artifact's name is not code: it reads in the UI font, like its rows and
 	// headers. It is still inline code in the source, so excerpts map it as one.
@@ -1146,8 +1239,8 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 		// files, cut short, a folder) still wears its icon, on a plain chip.
 		const named = text ? namedPath(text, findDir) : undefined;
 		const plain = named ? <NamedPathChip named={named}><code {...positions} data-excerpt-kind="inline-code" className="[overflow-wrap:anywhere]">{children}</code></NamedPathChip> : code;
-		if (text?.includes("/") && openSession) return <ArtifactPathCode text={text} unlisted={plain}>{name}</ArtifactPathCode>;
-		const path = text ? explicitWorkspaceFilePath(text) : undefined;
+		if (pathText?.includes("/") && openSession) return <ArtifactPathCode text={pathText} unlisted={plain}>{name}</ArtifactPathCode>;
+		const path = pathText ? explicitWorkspaceFilePath(pathText) : undefined;
 		return path ? <ChatPathMenu path={path}>{plain}</ChatPathMenu> : plain;
 	}
 	const openFile = () => file.open(workspaceFileReferenceLine(text ?? ""));
@@ -1399,18 +1492,28 @@ export const UserMarkdown = memo(function UserMarkdown({ text, renderText, findO
 	renderText?: (text: string) => ReactNode;
 }) {
 	const { workspacePaths } = useContext(OpenChatLink);
-	const plugins = useMemo<Options["remarkPlugins"]>(() => [
-		...USER_PLUGINS,
-		...(findOnly ? [remarkFindUserImages] : [[remarkChatAddresses, { workspacePaths }] as [typeof remarkChatAddresses, { workspacePaths: string[] }]]),
-		remarkSoftBreaks,
-	], [findOnly, workspacePaths]);
+	const pathsKey = workspacePaths.join("\n");
+	const element = useMemo(
+		() =>
+			settledMarkdownCache.getOrRender(`u:${findOnly ? 1 : 0}:${pathsKey}:${text}`, text.length, () =>
+				Markdown({
+					remarkPlugins: [
+						...USER_PLUGINS,
+						...(findOnly ? [remarkFindUserImages] : [[remarkChatAddresses, { workspacePaths }] as [typeof remarkChatAddresses, { workspacePaths: string[] }]]),
+						remarkSoftBreaks,
+					] as Options["remarkPlugins"],
+					components: findOnly ? USER_FIND_COMPONENTS : USER_COMPONENTS,
+					urlTransform: chatUrlTransform,
+					children: text,
+				}),
+			),
+		[findOnly, pathsKey, text, workspacePaths],
+	);
 	return (
 		<UserTextRenderer.Provider value={findOnly ? undefined : renderText}>
 			<UserMessageChips.Provider value>
 				<CollapseCodeBlocks.Provider value={!findOnly}>
-					<Markdown remarkPlugins={plugins} components={findOnly ? USER_FIND_COMPONENTS : USER_COMPONENTS} urlTransform={chatUrlTransform}>
-						{text}
-					</Markdown>
+					{element}
 				</CollapseCodeBlocks.Provider>
 			</UserMessageChips.Provider>
 		</UserTextRenderer.Provider>

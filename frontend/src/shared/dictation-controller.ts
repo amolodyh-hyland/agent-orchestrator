@@ -1,10 +1,7 @@
-import type { DictationErrorCode, DictationMessage } from "./dictation";
+import type { DictationMessage } from "./dictation";
 import type { DictationTransport } from "./dictation-ipc";
 
 export type DictationPhase = "idle" | "starting" | "listening" | "finishing";
-
-/** How a run ended: its final wording arrived, the surface halted it, another surface took over, or it failed or was refused. */
-export type DictationOutcome = "result" | "halted" | "superseded" | "failed" | "refused";
 
 /** What a surface does with its dictation: the chat composer (useDictation) or the annotation composer. */
 type DictationSurface = {
@@ -12,20 +9,14 @@ type DictationSurface = {
 	/** Shows the transcript so far in place of the previous one. */
 	onText(text: string): void;
 	/** The run ended: its words kept as typed text, or removed. */
-	onEnd(keep: boolean, outcome?: DictationOutcome): void;
+	onEnd(keep: boolean): void;
 	/** The helper failed; the run has already ended. */
-	onError(message: string, code?: DictationErrorCode): void;
-	/**
-	 * Whether a failed run keeps the words dictated so far (the default) or
-	 * removes them. The chat composer removes them, as a cancelled run does.
-	 */
-	keepOnError?: boolean;
+	onError(message: string): void;
 };
 
 export type DictationController = {
 	readonly phase: DictationPhase;
-	/** `locale` is a BCP 47 tag; main falls back to the app's own when it is omitted. */
-	start(locale?: string): void;
+	start(): void;
 	/** Ends the audio and waits for the recognizer's final wording. */
 	stop(): void;
 	/** Ends the run here, without telling main (which already replaced the helper). */
@@ -53,12 +44,12 @@ export function createDictationController(transport: DictationTransport, surface
 		unsubscribe?.();
 		unsubscribe = null;
 	};
-	const end = (keep = true, outcome: DictationOutcome = "halted") => {
+	const end = (keep = true) => {
 		if (phase === "idle") return;
 		release();
 		run = 0;
 		setPhase("idle");
-		surface.onEnd(keep, outcome);
+		surface.onEnd(keep);
 	};
 
 	const onEvent = (event: DictationMessage) => {
@@ -74,18 +65,18 @@ export function createDictationController(transport: DictationTransport, surface
 				break;
 			case "end":
 				surface.onText(event.text);
-				end(true, "result");
+				end();
 				break;
 			case "error":
-				end(surface.keepOnError ?? true, "failed");
-				surface.onError(event.message, event.code);
+				end();
+				surface.onError(event.message);
 				break;
 			case "exit":
-				end(surface.keepOnError ?? true, "failed");
-				surface.onError("Dictation stopped unexpectedly.", "failed");
+				end();
+				surface.onError("Dictation stopped unexpectedly.");
 				break;
 			case "superseded":
-				end(true, "superseded");
+				end();
 				break;
 		}
 	};
@@ -94,7 +85,7 @@ export function createDictationController(transport: DictationTransport, surface
 		get phase() {
 			return phase;
 		},
-		start(locale) {
+		start() {
 			if (phase !== "idle") return;
 			const started = ++lastRun;
 			run = started;
@@ -103,15 +94,9 @@ export function createDictationController(transport: DictationTransport, surface
 			// Main refuses a surface that may not dictate now (a hidden tab, say) and
 			// sends nothing for it, so end the run here rather than wait.
 			const refused = () => {
-				if (run === started) end(true, "refused");
+				if (run === started) end();
 			};
-			// A start that throws is a failure to report; a refusal is not.
-			const failed = () => {
-				if (run !== started) return;
-				end(surface.keepOnError ?? true, "failed");
-				surface.onError("Dictation could not start.", "failed");
-			};
-			transport.start(started, locale).then((ok) => ok || refused(), failed);
+			transport.start(started).then((ok) => ok || refused(), refused);
 		},
 		stop() {
 			if (phase === "idle" || phase === "finishing") return;
