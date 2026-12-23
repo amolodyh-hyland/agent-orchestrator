@@ -134,24 +134,33 @@ request must already be in AO's PR store (AO records PRs it observes for its
 sessions); `ao run record` does not discover or import PRs. The daemon then
 reads it live through the existing provider read path, with the same GitHub
 credential AO already uses and no extra scopes. The pull request must be merged,
-its head must equal `approvedHeadSha`, its source branch must equal the run's
-bound branch for that repository, and its merge commit must equal `mergeSha` and
-be contained in the target branch. The merge must also match the method:
+its recorded head must equal `approvedHeadSha`, its source branch must equal the
+run's bound branch for that repository, and its merge commit must equal
+`mergeSha` and be contained in the target branch. GitHub's own record is the
+proof for both methods: merges use `--match-head-commit`, so GitHub only merges
+when the head matched. The parent count must also match the method: one parent
+for `squash` and two for `merge`.
 
-- `squash`: the merge commit has one parent and its tree is identical to the
-  approved head's tree, so the merged content is exactly what was approved. A
-  squash of a branch that was behind its target therefore holds.
-- `merge`: the merge commit has two parents, the second being the approved head.
+Two extra signals are recorded on `observed` and never hold a receipt.
+`treeEqual` is true when the merge commit's tree equals the approved head's
+tree; it is expected to be false for a squash of a branch that was behind its
+target. `approvedHeadParent` is true when a merge commit's second parent is the
+approved head.
 
 No provider write is performed.
 
 The service overwrites `verified` and `observed` with its own result. A match
-sets `verified: true` with no native confirmation step. Any mismatch appends the
+sets `verified: true` with no native confirmation step. Completion and review
+receipts are agent claims the daemon cannot verify, so they wait for native
+confirmation; a ship receipt is checked by the daemon itself against the
+provider, so confirming it would add ceremony without adding assurance. Anything
+the check cannot establish, such as an unavailable provider or a branch
+mismatch, leaves the receipt unverified with a visible blocker. Any mismatch appends the
 receipt with `verified: false` and `<repo>:ship_*` blockers
 (`ship_approval_missing`, `ship_approval_stale`, `ship_pr_unavailable`,
 `ship_not_merged`, `ship_head_moved`, `ship_merge_sha_mismatch`,
-`ship_merge_not_on_target`, `ship_branch_mismatch`, `ship_merge_method_mismatch`,
-`ship_merge_tree_mismatch`). Earlier events are
+`ship_merge_not_on_target`, `ship_branch_mismatch`,
+`ship_merge_method_mismatch`). Earlier events are
 never rewritten; a corrected claim is a new receipt. Ship receipts do not change
 the run stage or the handoff gate. Merge verification currently reads GitHub
 only; other providers, an unknown PR or a failed read hold the receipt as

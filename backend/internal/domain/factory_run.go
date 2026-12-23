@@ -131,6 +131,9 @@ type RunShipObservation struct {
 	MergeTree      string   `json:"mergeTree"`
 	HeadTree       string   `json:"headTree"`
 	OnTarget       bool     `json:"onTarget"`
+	// TreeEqual and ApprovedHeadParent are signals only and never hold a receipt.
+	TreeEqual          bool `json:"treeEqual"`
+	ApprovedHeadParent bool `json:"approvedHeadParent"`
 }
 
 // RunShipReceipt records a merge claim; the daemon sets Verified and Observed from its own provider read.

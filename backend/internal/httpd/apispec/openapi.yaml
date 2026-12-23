@@ -39869,6 +39869,8 @@ components:
       type: object
     RunShipObservation:
       properties:
+        approvedHeadParent:
+          type: boolean
         headSha:
           type: string
         headTree:
@@ -39889,6 +39891,8 @@ components:
           type: string
         targetBranch:
           type: string
+        treeEqual:
+          type: boolean
       required:
       - merged
       - headSha
@@ -39899,6 +39903,8 @@ components:
       - mergeTree
       - headTree
       - onTarget
+      - treeEqual
+      - approvedHeadParent
       type: object
     RunShipReceipt:
       properties:

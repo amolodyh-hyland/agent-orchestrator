@@ -14011,6 +14011,7 @@ export interface components {
             verdict: "approved" | "changes_requested";
         };
         RunShipObservation: {
+            approvedHeadParent: boolean;
             headSha: string;
             headTree: string;
             mergeCommitSha: string;
@@ -14020,6 +14021,7 @@ export interface components {
             onTarget: boolean;
             sourceBranch: string;
             targetBranch: string;
+            treeEqual: boolean;
         };
         RunShipReceipt: {
             approvedHeadSha: string;

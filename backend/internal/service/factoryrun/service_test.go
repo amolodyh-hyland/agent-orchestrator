@@ -817,16 +817,17 @@ func TestFactoryRunShipReceiptVerifiesMergeIndependently(t *testing.T) {
 		reader func(*shipReader)
 		ship   func(*domain.RunShipReceipt)
 		want   string
+		signal func(domain.RunShipObservation) bool
 	}{
 		{name: "unsupported provider", want: "ship_pr_unavailable"},
-		{name: "squash"},
+		{name: "squash", signal: func(o domain.RunShipObservation) bool { return o.TreeEqual && !o.ApprovedHeadParent }},
+		{name: "squash with moved base", reader: func(r *shipReader) { r.commit.Tree = "tree-with-main" }, signal: func(o domain.RunShipObservation) bool { return !o.TreeEqual }},
 		{name: "merge", reader: func(r *shipReader) {
 			r.pr.MergeCommitSHA, r.commit.Parents, r.commit.Tree = mergeSHA, []string{f.base, head}, "tree-with-main"
-		}, ship: func(s *domain.RunShipReceipt) { s.MergeMethod, s.MergeSHA = "merge", mergeSHA }},
+		}, ship: func(s *domain.RunShipReceipt) { s.MergeMethod, s.MergeSHA = "merge", mergeSHA }, signal: func(o domain.RunShipObservation) bool { return !o.TreeEqual && o.ApprovedHeadParent }},
 		{name: "merge without approved head parent", reader: func(r *shipReader) {
 			r.pr.MergeCommitSHA, r.commit.Parents = mergeSHA, []string{f.base, strings.Repeat("8", 40)}
-		}, ship: func(s *domain.RunShipReceipt) { s.MergeMethod, s.MergeSHA = "merge", mergeSHA }, want: "ship_merge_method_mismatch"},
-		{name: "squash tree differs", reader: func(r *shipReader) { r.commit.Tree = "tree-with-main" }, want: "ship_merge_tree_mismatch"},
+		}, ship: func(s *domain.RunShipReceipt) { s.MergeMethod, s.MergeSHA = "merge", mergeSHA }, signal: func(o domain.RunShipObservation) bool { return !o.ApprovedHeadParent }},
 		{name: "branch mismatch", reader: func(r *shipReader) { r.pr.SourceBranch = "someone/else" }, want: "ship_branch_mismatch"},
 		{name: "head moved", reader: func(r *shipReader) { r.pr.HeadSHA = strings.Repeat("7", 40) }, want: "ship_head_moved"},
 		{name: "no approval", ship: func(s *domain.RunShipReceipt) { s.ReviewReceiptID = "runev_missing" }, want: "ship_approval_missing"},
@@ -859,6 +860,9 @@ func TestFactoryRunShipReceiptVerifiesMergeIndependently(t *testing.T) {
 		}
 		if tc.want == "" && (!ship.Ship.Verified || len(ship.Blockers) != 0 || ship.Ship.Observed == nil || ship.Ship.Observed.HeadSHA != head) {
 			t.Fatalf("%s: matching ship not verified without confirmation: %+v %v", tc.name, ship.Ship, ship.Blockers)
+		}
+		if tc.signal != nil && !tc.signal(*ship.Ship.Observed) {
+			t.Fatalf("%s: signals not recorded: %+v", tc.name, ship.Ship.Observed)
 		}
 		if tc.want != "" && (ship.Ship.Verified || !strings.Contains(strings.Join(ship.Blockers, ","), tc.want)) {
 			t.Fatalf("%s: want held %q; got verified=%v %v", tc.name, tc.want, ship.Ship.Verified, ship.Blockers)

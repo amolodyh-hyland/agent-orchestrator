@@ -46,7 +46,6 @@ func (s *Service) verifyShip(ctx context.Context, run domain.FactoryRun, current
 	if !ok {
 		return claim, append(blockers, prefix+"ship_pr_unavailable"), nil
 	}
-	claim.Observed = &observed
 	if !observed.Merged {
 		blockers = append(blockers, prefix+"ship_not_merged")
 	}
@@ -65,14 +64,16 @@ func (s *Service) verifyShip(ctx context.Context, run domain.FactoryRun, current
 	}
 	parents := observed.MergeParents
 	squash := len(parents) == 1 && claim.MergeSHA != claim.ApprovedHeadSHA
-	merge := len(parents) == 2 && parents[1] == claim.ApprovedHeadSHA
+	merge := len(parents) == 2
 	if (claim.MergeMethod == "squash" && !squash) || (claim.MergeMethod == "merge" && !merge) {
 		blockers = append(blockers, prefix+"ship_merge_method_mismatch")
 	}
-	// A squash commit carries no link to the approved head; only an identical tree proves it shipped that content.
-	if claim.MergeMethod == "squash" && squash && (observed.MergeTree == "" || observed.MergeTree != observed.HeadTree) {
-		blockers = append(blockers, prefix+"ship_merge_tree_mismatch")
-	}
+	// GitHub's merged state, recorded head and target containment are the proof.
+	// Tree equality and the second parent are recorded signals only: a squash of a
+	// branch that was behind its target legitimately has a different tree.
+	observed.TreeEqual = observed.MergeTree != "" && observed.MergeTree == observed.HeadTree
+	observed.ApprovedHeadParent = merge && parents[1] == claim.ApprovedHeadSHA
+	claim.Observed = &observed
 	claim.Verified = len(blockers) == 0
 	return claim, blockers, nil
 }

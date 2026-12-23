@@ -373,6 +373,10 @@ func (s *Service) Record(ctx context.Context, id string, in RecordInput) (domain
 		return domain.RunDetail{}, err
 	}
 	if in.Ship != nil {
+		// Completion and review receipts are agent claims the daemon cannot verify, so
+		// they wait for native confirmation. A ship receipt is checked here against the
+		// provider itself; confirming it would add ceremony without adding assurance.
+		// Anything the check cannot establish stays unverified with visible blockers.
 		receipt, blockers, err := s.verifyShip(ctx, run, history, *in.Ship)
 		if err != nil {
 			return domain.RunDetail{}, err
