@@ -148,6 +148,7 @@ export function ProjectMulticaRoles({ project, disabled, onSaved }: { project: P
 			</div>
 		</SettingsRow>
 		{targets.length === 0 ? <p className="settings-content-row text-control text-muted-foreground">{t("multica.roles.empty")}</p> : null}
+		{targets.length > 0 && !targets.some((target) => target.kind === "chief_of_staff") ? <p className="settings-content-row text-control text-muted-foreground">{t("multica.roles.mikaHint")}</p> : null}
 		{duplicate ? <p role="alert" className="settings-content-row text-control text-destructive">{t("multica.roles.duplicate")}</p> : null}
 		{error ? <p role="alert" className="settings-content-row text-control text-destructive">{error}</p> : null}
 	</SettingsSection>;

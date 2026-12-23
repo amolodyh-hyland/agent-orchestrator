@@ -7286,6 +7286,7 @@
 	"multica.roles.addPlaceholder": "角色名称",
 	"multica.roles.add": "添加角色",
 	"multica.roles.empty": "还没有 Multica 智能体。在 设置 > Multica 中关注一个工作区即可列出其智能体和小队。",
+	"multica.roles.mikaHint": "在 Multica 中使用“Start with Mika”后，Chief of Staff（Mika）会显示在这里。",
 	"multica.roles.duplicate": "已存在同名角色。",
 	"multica.roles.conflict": "项目已在其他地方更改。现已显示最新的角色映射，请重新选择。",
 	"notify.clearAllAfter": "清除此条及之后的所有通知",

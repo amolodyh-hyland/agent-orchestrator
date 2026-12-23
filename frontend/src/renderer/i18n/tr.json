@@ -18,6 +18,7 @@
 	"multica.roles.addPlaceholder": "Rol adı",
 	"multica.roles.add": "Rol ekle",
 	"multica.roles.empty": "Henüz Multica ajanı yok. Ajanlarını ve ekiplerini listelemek için Ayarlar > Multica'da bir çalışma alanını izleyin.",
+	"multica.roles.mikaHint": "Chief of Staff (Mika), Multica'da \"Start with Mika\" kullandıktan sonra burada görünür.",
 	"multica.roles.duplicate": "Bu adda bir rol zaten var.",
 	"multica.roles.conflict": "Proje başka bir yerde değişti. En güncel rol haritası gösteriliyor, yeniden seçin.",
 	"settings.agentAssetSources.projectTitle": "Kurallar ve beceriler",

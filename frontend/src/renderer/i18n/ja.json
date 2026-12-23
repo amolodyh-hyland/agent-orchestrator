@@ -7304,6 +7304,7 @@
 	"multica.roles.addPlaceholder": "ロール名",
 	"multica.roles.add": "ロールを追加",
 	"multica.roles.empty": "Multica エージェントはまだありません。設定 > Multica でワークスペースを監視すると、エージェントとスクワッドが表示されます。",
+	"multica.roles.mikaHint": "Multica で「Start with Mika」を使うと、Chief of Staff (Mika) がここに表示されます。",
 	"multica.roles.duplicate": "この名前のロールは既に存在します。",
 	"multica.roles.conflict": "プロジェクトが別の場所で変更されました。最新のロールマップを表示しているので、もう一度選択してください。",
 	"notify.clearAllAfter": "これ以降をすべてクリア",

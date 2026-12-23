@@ -7372,6 +7372,7 @@
 	"multica.roles.addPlaceholder": "Role name",
 	"multica.roles.add": "Add role",
 	"multica.roles.empty": "No Multica agents yet. Watch a workspace in Settings > Multica to list its agents and squads.",
+	"multica.roles.mikaHint": "Chief of Staff (Mika) appears here after you use Start with Mika in Multica.",
 	"multica.roles.duplicate": "A role with this name already exists.",
 	"multica.roles.conflict": "The project changed elsewhere. The latest role map is shown, so choose again.",
 	"notify.clearAllAfter": "Clear all after this",

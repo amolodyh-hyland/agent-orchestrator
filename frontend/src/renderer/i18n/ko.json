@@ -7304,6 +7304,7 @@
 	"multica.roles.addPlaceholder": "역할 이름",
 	"multica.roles.add": "역할 추가",
 	"multica.roles.empty": "아직 Multica 에이전트가 없습니다. 설정 > Multica에서 워크스페이스를 감시하면 에이전트와 스쿼드가 표시됩니다.",
+	"multica.roles.mikaHint": "Multica에서 \"Start with Mika\"를 사용하면 Chief of Staff(Mika)가 여기에 표시됩니다.",
 	"multica.roles.duplicate": "이 이름의 역할이 이미 있습니다.",
 	"multica.roles.conflict": "프로젝트가 다른 곳에서 변경되었습니다. 최신 역할 맵이 표시되니 다시 선택하세요.",
 	"notify.clearAllAfter": "이 알림부터 모두 지우기",

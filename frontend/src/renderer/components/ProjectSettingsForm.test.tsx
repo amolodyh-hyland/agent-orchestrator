@@ -288,6 +288,21 @@ describe("ProjectSettingsForm", () => {
 		})));
 	});
 
+	it("keeps a role map saved after the form loaded and sends the latest revision", async () => {
+		const loaded = { id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/one", revision: 1, config: {
+			worker: { agent: "codex" }, orchestrator: { agent: "claude-code" },
+		} };
+		mockProject(loaded);
+		renderSettings();
+		const control = await screen.findByRole("button", { name: "Todo placement" });
+		const multicaRoles = [{ role: "developer", target: { kind: "agent", serverKey: "s", workspaceId: "w", targetId: "a1", name: "Ada" } }];
+		mockProject({ ...loaded, revision: 2, config: { ...loaded.config, multicaRoles } });
+		await chooseOption(control, "Top-right");
+		await waitFor(() => expect(putMock).toHaveBeenCalledWith("/api/v1/projects/{id}", expect.objectContaining({
+			body: expect.objectContaining({ expectedRevision: 2, config: expect.objectContaining({ todoPlacement: "top-right", multicaRoles }) }),
+		})));
+	});
+
 	it("loads the saved Todo placement", async () => {
 		mockProject({ id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/one", config: {
 			todoPlacement: "top-right", worker: { agent: "codex" }, orchestrator: { agent: "claude-code" },

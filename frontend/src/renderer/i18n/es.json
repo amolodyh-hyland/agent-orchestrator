@@ -7514,6 +7514,7 @@
 	"multica.roles.addPlaceholder": "Nombre del rol",
 	"multica.roles.add": "Añadir rol",
 	"multica.roles.empty": "Aún no hay agentes de Multica. Observa un espacio de trabajo en Ajustes > Multica para ver sus agentes y squads.",
+	"multica.roles.mikaHint": "Chief of Staff (Mika) aparece aquí después de usar «Start with Mika» en Multica.",
 	"multica.roles.duplicate": "Ya existe un rol con este nombre.",
 	"multica.roles.conflict": "El proyecto cambió en otro lugar. Se muestra el mapa de roles más reciente; vuelve a elegir.",
 	"notify.clearAllAfter": "Borrar todas desde aquí",

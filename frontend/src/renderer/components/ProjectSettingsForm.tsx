@@ -317,9 +317,16 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			const renamed = await client.PATCH("/api/v1/projects/{id}/identity", { params: { path: { id: projectId } }, body: { name: displayName } });
 			if (renamed.error) throw apiErrorException(renamed.error);
 		}
+		// The role map saves on its own, so keep its stored value instead of this form's snapshot,
+		// and let a write that lands in between fail as a conflict rather than be overwritten.
+		const latest = await client.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
+		if (latest.error) throw apiErrorException(latest.error);
+		if (latest.data?.status !== "ok") throw new Error(t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
+		const current = latest.data.project as Project;
+		next.multicaRoles = current.config?.multicaRoles;
 		const { data, error } = await client.PUT("/api/v1/projects/{id}", {
 			params: { path: { id: projectId } },
-			body: { displayName: asOrchestrator ? project.name : displayName, config: next },
+			body: { displayName: asOrchestrator ? project.name : displayName, config: next, expectedRevision: current.revision },
 		});
 		if (error) throw apiErrorException(error);
 		const stored = data?.project?.config?.orchestrator;
