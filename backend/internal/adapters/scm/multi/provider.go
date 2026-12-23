@@ -371,6 +371,23 @@ func (m *Provider) HeadChecks(ctx context.Context, repo ports.SCMRepo, sha strin
 	return reader.HeadChecks(ctx, repo, sha)
 }
 
+// MergeCommit delegates to the sub-provider matching repo.Provider when that
+// provider can read a commit's parents and branch containment.
+func (m *Provider) MergeCommit(ctx context.Context, repo ports.SCMRepo, branch, sha string) (ports.SCMMergeCommit, error) {
+	if m == nil {
+		return ports.SCMMergeCommit{}, errors.Errorf("%w: merge commit provider is unavailable", ports.ErrSCMUnsupported)
+	}
+	p, err := m.resolve(repo.Provider)
+	if err != nil {
+		return ports.SCMMergeCommit{}, err
+	}
+	reader, ok := p.(ports.SCMMergeCommitReader)
+	if !ok {
+		return ports.SCMMergeCommit{}, errors.Errorf("%w: merge commit for provider %q", ports.ErrSCMUnsupported, repo.Provider)
+	}
+	return reader.MergeCommit(ctx, repo, branch, sha)
+}
+
 // CanMergeAsAdmin delegates to the sub-provider matching pr.Repo.Provider when
 // that provider can tell whether the account may bypass branch rules.
 func (m *Provider) CanMergeAsAdmin(ctx context.Context, pr ports.SCMPRRef) (bool, error) {

@@ -1439,6 +1439,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	var prPreview controllers.PRPreviewService
 	if prReader != nil {
 		prPreview = prpreviewsvc.New(prReader)
+		factoryRunSvc.SetShipReader(prReader)
 	}
 	prMerger := newMultiSCMMerger(cfg.GitLab, log)
 	if prReader != nil && prMerger != nil {

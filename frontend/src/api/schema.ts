@@ -13347,6 +13347,7 @@ export interface components {
             /** Format: int64 */
             expectedVersion: number;
             review?: components["schemas"]["RunReviewReceipt"];
+            ship?: components["schemas"]["RunShipReceipt"];
         };
         RecordSnapshotShareRequest: {
             /** @enum {string} */
@@ -13856,12 +13857,13 @@ export interface components {
             decision: string;
             id: string;
             /** @enum {string} */
-            kind: "created" | "completion" | "review" | "advance" | "hold" | "specialist_result";
+            kind: "created" | "completion" | "review" | "advance" | "hold" | "specialist_result" | "ship";
             observed: components["schemas"]["RunRepoFacts"][];
             /** Format: date-time */
             recordedAt: string;
             review?: components["schemas"]["RunReviewReceipt"];
             runId: string;
+            ship?: components["schemas"]["RunShipReceipt"];
             specialistResult?: components["schemas"]["RunResultReceipt"];
             stage: string;
             /** Format: int64 */
@@ -14007,6 +14009,25 @@ export interface components {
             sha: string;
             /** @enum {string} */
             verdict: "approved" | "changes_requested";
+        };
+        RunShipObservation: {
+            headSha: string;
+            mergeCommitSha: string;
+            mergeParents: string[];
+            merged: boolean;
+            onTarget: boolean;
+            targetBranch: string;
+        };
+        RunShipReceipt: {
+            approvedHeadSha: string;
+            /** @enum {string} */
+            mergeMethod: "squash" | "merge";
+            mergeSha: string;
+            observed?: components["schemas"]["RunShipObservation"];
+            prUrl: string;
+            repoName: string;
+            reviewReceiptId: string;
+            verified: boolean;
         };
         RunSource: {
             issueId?: string;

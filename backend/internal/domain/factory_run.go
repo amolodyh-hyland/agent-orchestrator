@@ -120,12 +120,34 @@ type RunReviewReceipt struct {
 	Artifact          RunArtifact  `json:"artifact"`
 }
 
+// RunShipObservation is what the provider reported about the shipped pull request.
+type RunShipObservation struct {
+	Merged         bool     `json:"merged"`
+	HeadSHA        string   `json:"headSha"`
+	MergeCommitSHA string   `json:"mergeCommitSha"`
+	TargetBranch   string   `json:"targetBranch"`
+	MergeParents   []string `json:"mergeParents"`
+	OnTarget       bool     `json:"onTarget"`
+}
+
+// RunShipReceipt records a merge claim; the daemon sets Verified and Observed from its own provider read.
+type RunShipReceipt struct {
+	RepoName        string              `json:"repoName"`
+	PRURL           string              `json:"prUrl"`
+	ApprovedHeadSHA string              `json:"approvedHeadSha"`
+	ReviewReceiptID string              `json:"reviewReceiptId"`
+	MergeMethod     string              `json:"mergeMethod" enum:"squash,merge"`
+	MergeSHA        string              `json:"mergeSha"`
+	Verified        bool                `json:"verified"`
+	Observed        *RunShipObservation `json:"observed,omitempty"`
+}
+
 // RunEvidence is one immutable receipt or human stage decision.
 type RunEvidence struct {
 	ID                 string            `json:"id"`
 	RunID              string            `json:"runId"`
 	Version            int64             `json:"version"`
-	Kind               string            `json:"kind" enum:"created,completion,review,advance,hold,specialist_result"`
+	Kind               string            `json:"kind" enum:"created,completion,review,advance,hold,specialist_result,ship"`
 	Actor              string            `json:"actor"`
 	Decision           string            `json:"decision"`
 	Stage              string            `json:"stage"`
@@ -135,6 +157,7 @@ type RunEvidence struct {
 	Completion         *RunCompletion    `json:"completion,omitempty"`
 	SpecialistResult   *RunResultReceipt `json:"specialistResult,omitempty"`
 	Review             *RunReviewReceipt `json:"review,omitempty"`
+	Ship               *RunShipReceipt   `json:"ship,omitempty"`
 	Observed           []RunRepoFacts    `json:"observed"`
 	Blockers           []string          `json:"blockers"`
 }

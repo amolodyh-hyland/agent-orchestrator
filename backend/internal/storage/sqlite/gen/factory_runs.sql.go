@@ -16,10 +16,11 @@ SELECT outer_e.document FROM factory_run_evidence AS outer_e WHERE outer_e.run_i
  GROUP BY CASE
  WHEN json_extract(inner_e.document, '$.completion.repoName') IS NOT NULL THEN 'completion:' || json_extract(inner_e.document, '$.completion.repoName')
  WHEN json_extract(inner_e.document, '$.review.repoName') IS NOT NULL THEN 'review:' || json_extract(inner_e.document, '$.review.repoName')
+ WHEN json_extract(inner_e.document, '$.ship.repoName') IS NOT NULL THEN 'ship:' || json_extract(inner_e.document, '$.ship.repoName')
  WHEN json_extract(inner_e.document, '$.kind') = 'created' THEN 'created'
  WHEN json_extract(inner_e.document, '$.kind') = 'advance' THEN 'advance'
  ELSE 'decision' END
-) ORDER BY outer_e.version LIMIT 19
+) ORDER BY outer_e.version LIMIT 27
 `
 
 type CurrentRunEvidenceParams struct {

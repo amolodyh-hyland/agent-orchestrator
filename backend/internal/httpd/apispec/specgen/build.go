@@ -220,6 +220,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainRunCompletion":                                  "RunCompletion",
 	"DomainRunFinding":                                     "RunFinding",
 	"DomainRunReviewReceipt":                               "RunReviewReceipt",
+	"DomainRunShipReceipt":                                 "RunShipReceipt",
+	"DomainRunShipObservation":                             "RunShipObservation",
 	"DomainSpecialistResult":                               "SpecialistResult",
 	"DomainRunResultReceipt":                               "RunResultReceipt",
 	"DomainResultConsent":                                  "ResultConsent",

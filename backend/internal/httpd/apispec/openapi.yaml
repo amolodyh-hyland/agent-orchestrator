@@ -38155,6 +38155,8 @@ components:
           type: integer
         review:
           $ref: '#/components/schemas/RunReviewReceipt'
+        ship:
+          $ref: '#/components/schemas/RunShipReceipt'
       required:
       - expectedVersion
       - actor
@@ -39448,6 +39450,7 @@ components:
           - advance
           - hold
           - specialist_result
+          - ship
           type: string
         observed:
           items:
@@ -39460,6 +39463,8 @@ components:
           $ref: '#/components/schemas/RunReviewReceipt'
         runId:
           type: string
+        ship:
+          $ref: '#/components/schemas/RunShipReceipt'
         specialistResult:
           $ref: '#/components/schemas/RunResultReceipt'
         stage:
@@ -39861,6 +39866,60 @@ components:
       - findings
       - round
       - artifact
+      type: object
+    RunShipObservation:
+      properties:
+        headSha:
+          type: string
+        mergeCommitSha:
+          type: string
+        mergeParents:
+          items:
+            type: string
+          type: array
+        merged:
+          type: boolean
+        onTarget:
+          type: boolean
+        targetBranch:
+          type: string
+      required:
+      - merged
+      - headSha
+      - mergeCommitSha
+      - targetBranch
+      - mergeParents
+      - onTarget
+      type: object
+    RunShipReceipt:
+      properties:
+        approvedHeadSha:
+          type: string
+        mergeMethod:
+          enum:
+          - squash
+          - merge
+          type: string
+        mergeSha:
+          type: string
+        observed:
+          $ref: '#/components/schemas/RunShipObservation'
+        prUrl:
+          type: string
+        repoName:
+          type: string
+        reviewReceiptId:
+          type: string
+        verified:
+          type: boolean
+      required:
+      - repoName
+      - prUrl
+      - approvedHeadSha
+      - reviewReceiptId
+      - mergeMethod
+      - mergeSha
+      - verified
       type: object
     RunSource:
       properties:
