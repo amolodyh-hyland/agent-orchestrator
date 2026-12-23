@@ -39871,24 +39871,33 @@ components:
       properties:
         headSha:
           type: string
+        headTree:
+          type: string
         mergeCommitSha:
           type: string
         mergeParents:
           items:
             type: string
           type: array
+        mergeTree:
+          type: string
         merged:
           type: boolean
         onTarget:
           type: boolean
+        sourceBranch:
+          type: string
         targetBranch:
           type: string
       required:
       - merged
       - headSha
       - mergeCommitSha
+      - sourceBranch
       - targetBranch
       - mergeParents
+      - mergeTree
+      - headTree
       - onTarget
       type: object
     RunShipReceipt:

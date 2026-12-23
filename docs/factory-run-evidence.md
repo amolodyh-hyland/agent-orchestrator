@@ -130,19 +130,28 @@ approving review event, `mergeMethod` (`squash` or `merge`) and the full
 The daemon verifies the claim itself when it is recorded. The referenced review
 event must be an approved review of the same repository at `approvedHeadSha`, and
 the repository's latest review receipt must still be that approval. The pull
-request must already be known to AO's PR store. The daemon then reads it live
-through the existing provider read path: it must be merged, its head must equal
-`approvedHeadSha`, its merge commit must equal `mergeSha` and be contained in the
-target branch, and the commit parents must match the method. A squash commit has
-one parent; a merge commit has two, the second being the approved head. No
-provider write is performed.
+request must already be in AO's PR store (AO records PRs it observes for its
+sessions); `ao run record` does not discover or import PRs. The daemon then
+reads it live through the existing provider read path, with the same GitHub
+credential AO already uses and no extra scopes. The pull request must be merged,
+its head must equal `approvedHeadSha`, its source branch must equal the run's
+bound branch for that repository, and its merge commit must equal `mergeSha` and
+be contained in the target branch. The merge must also match the method:
+
+- `squash`: the merge commit has one parent and its tree is identical to the
+  approved head's tree, so the merged content is exactly what was approved. A
+  squash of a branch that was behind its target therefore holds.
+- `merge`: the merge commit has two parents, the second being the approved head.
+
+No provider write is performed.
 
 The service overwrites `verified` and `observed` with its own result. A match
 sets `verified: true` with no native confirmation step. Any mismatch appends the
 receipt with `verified: false` and `<repo>:ship_*` blockers
 (`ship_approval_missing`, `ship_approval_stale`, `ship_pr_unavailable`,
 `ship_not_merged`, `ship_head_moved`, `ship_merge_sha_mismatch`,
-`ship_merge_not_on_target`, `ship_merge_method_mismatch`). Earlier events are
+`ship_merge_not_on_target`, `ship_branch_mismatch`, `ship_merge_method_mismatch`,
+`ship_merge_tree_mismatch`). Earlier events are
 never rewritten; a corrected claim is a new receipt. Ship receipts do not change
 the run stage or the handoff gate. Merge verification currently reads GitHub
 only; other providers, an unknown PR or a failed read hold the receipt as

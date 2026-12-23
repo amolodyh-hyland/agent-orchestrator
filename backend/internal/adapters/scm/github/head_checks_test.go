@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,22 +73,26 @@ func TestErrorOriginStack(t *testing.T) {
 }
 
 func TestMergeCommit_ReadsParentsAndBranchContainment(t *testing.T) {
+	approved := strings.Repeat("b", 40)
 	for _, tc := range []struct {
 		behind int
 		want   bool
 	}{{0, true}, {3, false}} {
 		f := newFakeGH(t)
 		f.on(http.MethodGet, "/repos/octocat/hello/git/commits/"+stackHead, func(w http.ResponseWriter, _ *http.Request) {
-			_ = json.NewEncoder(w).Encode(map[string]any{"parents": []map[string]any{{"sha": "p1"}, {"sha": "p2"}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"tree": map[string]any{"sha": "t-merge"}, "parents": []map[string]any{{"sha": "p1"}, {"sha": "p2"}}})
+		})
+		f.on(http.MethodGet, "/repos/octocat/hello/git/commits/"+approved, func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"tree": map[string]any{"sha": "t-head"}, "parents": []map[string]any{{"sha": "p0"}}})
 		})
 		f.on(http.MethodGet, "/repos/octocat/hello/compare/"+stackHead+"...release/2", func(w http.ResponseWriter, _ *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ahead", "behind_by": tc.behind})
 		})
-		got, err := newProviderForTest(t, f).MergeCommit(ctx(), stackRepo, "release/2", stackHead)
+		got, err := newProviderForTest(t, f).MergeCommit(ctx(), stackRepo, "release/2", stackHead, approved)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(got.Parents) != 2 || got.Parents[0] != "p1" || got.Parents[1] != "p2" || got.OnBranch != tc.want {
+		if len(got.Parents) != 2 || got.Parents[0] != "p1" || got.Parents[1] != "p2" || got.Tree != "t-merge" || got.HeadTree != "t-head" || got.OnBranch != tc.want {
 			t.Fatalf("behind %d: got = %#v", tc.behind, got)
 		}
 	}

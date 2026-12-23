@@ -125,8 +125,11 @@ type RunShipObservation struct {
 	Merged         bool     `json:"merged"`
 	HeadSHA        string   `json:"headSha"`
 	MergeCommitSHA string   `json:"mergeCommitSha"`
+	SourceBranch   string   `json:"sourceBranch"`
 	TargetBranch   string   `json:"targetBranch"`
 	MergeParents   []string `json:"mergeParents"`
+	MergeTree      string   `json:"mergeTree"`
+	HeadTree       string   `json:"headTree"`
 	OnTarget       bool     `json:"onTarget"`
 }
 

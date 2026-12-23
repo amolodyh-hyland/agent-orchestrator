@@ -14012,10 +14012,13 @@ export interface components {
         };
         RunShipObservation: {
             headSha: string;
+            headTree: string;
             mergeCommitSha: string;
             mergeParents: string[];
+            mergeTree: string;
             merged: boolean;
             onTarget: boolean;
+            sourceBranch: string;
             targetBranch: string;
         };
         RunShipReceipt: {

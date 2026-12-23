@@ -59,11 +59,19 @@ func (s *Service) verifyShip(ctx context.Context, run domain.FactoryRun, current
 	if !observed.OnTarget {
 		blockers = append(blockers, prefix+"ship_merge_not_on_target")
 	}
+	binding := slices.IndexFunc(run.Repositories, func(b domain.RunRepoBinding) bool { return b.RepoName == claim.RepoName })
+	if binding < 0 || observed.SourceBranch != run.Repositories[binding].Branch {
+		blockers = append(blockers, prefix+"ship_branch_mismatch")
+	}
 	parents := observed.MergeParents
 	squash := len(parents) == 1 && claim.MergeSHA != claim.ApprovedHeadSHA
 	merge := len(parents) == 2 && parents[1] == claim.ApprovedHeadSHA
 	if (claim.MergeMethod == "squash" && !squash) || (claim.MergeMethod == "merge" && !merge) {
 		blockers = append(blockers, prefix+"ship_merge_method_mismatch")
+	}
+	// A squash commit carries no link to the approved head; only an identical tree proves it shipped that content.
+	if claim.MergeMethod == "squash" && squash && (observed.MergeTree == "" || observed.MergeTree != observed.HeadTree) {
+		blockers = append(blockers, prefix+"ship_merge_tree_mismatch")
 	}
 	claim.Verified = len(blockers) == 0
 	return claim, blockers, nil
@@ -106,15 +114,17 @@ func (s *Service) readShip(ctx context.Context, claim domain.RunShipReceipt) (do
 		return domain.RunShipObservation{}, false, nil
 	}
 	live := observations[0].PR
-	observed := domain.RunShipObservation{Merged: live.Merged, HeadSHA: live.HeadSHA, MergeCommitSHA: live.MergeCommitSHA, TargetBranch: live.TargetBranch, MergeParents: []string{}}
+	observed := domain.RunShipObservation{Merged: live.Merged, HeadSHA: live.HeadSHA, MergeCommitSHA: live.MergeCommitSHA, SourceBranch: live.SourceBranch, TargetBranch: live.TargetBranch, MergeParents: []string{}}
 	if !live.Merged || !domain.FullCommit(live.MergeCommitSHA) || live.TargetBranch == "" {
 		return observed, true, nil
 	}
-	commit, err := s.ship.MergeCommit(ctx, repo, live.TargetBranch, live.MergeCommitSHA)
+	commit, err := s.ship.MergeCommit(ctx, repo, live.TargetBranch, live.MergeCommitSHA, claim.ApprovedHeadSHA)
 	if err != nil {
 		return domain.RunShipObservation{}, false, nil
 	}
 	observed.MergeParents = append(observed.MergeParents, commit.Parents...)
+	observed.MergeTree = commit.Tree
+	observed.HeadTree = commit.HeadTree
 	observed.OnTarget = commit.OnBranch
 	return observed, true, nil
 }

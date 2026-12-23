@@ -778,9 +778,9 @@ func (r *shipReader) FetchPullRequests(_ context.Context, refs []ports.SCMPRRef)
 	return []ports.SCMObservation{{Fetched: true, PR: r.pr}}, nil
 }
 
-func (r *shipReader) MergeCommit(_ context.Context, repo ports.SCMRepo, branch, sha string) (ports.SCMMergeCommit, error) {
+func (r *shipReader) MergeCommit(_ context.Context, repo ports.SCMRepo, branch, sha, headSHA string) (ports.SCMMergeCommit, error) {
 	r.reads++
-	if repo.Repo != "acme/widgets" || branch != r.pr.TargetBranch || sha != r.pr.MergeCommitSHA {
+	if repo.Repo != "acme/widgets" || branch != r.pr.TargetBranch || sha != r.pr.MergeCommitSHA || !domain.FullCommit(headSHA) {
 		return ports.SCMMergeCommit{}, errors.New("unexpected merge commit read")
 	}
 	return r.commit, nil
@@ -809,7 +809,8 @@ func TestFactoryRunShipReceiptVerifiesMergeIndependently(t *testing.T) {
 		t.Fatal(err)
 	}
 	squashSHA, mergeSHA := strings.Repeat("5", 40), strings.Repeat("6", 40)
-	squashed := shipReader{pr: ports.SCMPRObservation{Merged: true, HeadSHA: head, MergeCommitSHA: squashSHA, TargetBranch: "main"}, commit: ports.SCMMergeCommit{Parents: []string{f.base}, OnBranch: true}}
+	branch := detail.Run.Repositories[0].Branch
+	squashed := shipReader{pr: ports.SCMPRObservation{Merged: true, HeadSHA: head, MergeCommitSHA: squashSHA, SourceBranch: branch, TargetBranch: "main"}, commit: ports.SCMMergeCommit{Parents: []string{f.base}, Tree: "tree-approved", HeadTree: "tree-approved", OnBranch: true}}
 	base := domain.RunShipReceipt{RepoName: domain.RootWorkspaceRepoName, PRURL: prURL, ApprovedHeadSHA: head, ReviewReceiptID: reviewID, MergeMethod: "squash", MergeSHA: squashSHA, Verified: true}
 	cases := []struct {
 		name   string
@@ -820,12 +821,19 @@ func TestFactoryRunShipReceiptVerifiesMergeIndependently(t *testing.T) {
 		{name: "unsupported provider", want: "ship_pr_unavailable"},
 		{name: "squash"},
 		{name: "merge", reader: func(r *shipReader) {
-			r.pr.MergeCommitSHA, r.commit.Parents = mergeSHA, []string{f.base, head}
+			r.pr.MergeCommitSHA, r.commit.Parents, r.commit.Tree = mergeSHA, []string{f.base, head}, "tree-with-main"
 		}, ship: func(s *domain.RunShipReceipt) { s.MergeMethod, s.MergeSHA = "merge", mergeSHA }},
+		{name: "merge without approved head parent", reader: func(r *shipReader) {
+			r.pr.MergeCommitSHA, r.commit.Parents = mergeSHA, []string{f.base, strings.Repeat("8", 40)}
+		}, ship: func(s *domain.RunShipReceipt) { s.MergeMethod, s.MergeSHA = "merge", mergeSHA }, want: "ship_merge_method_mismatch"},
+		{name: "squash tree differs", reader: func(r *shipReader) { r.commit.Tree = "tree-with-main" }, want: "ship_merge_tree_mismatch"},
+		{name: "branch mismatch", reader: func(r *shipReader) { r.pr.SourceBranch = "someone/else" }, want: "ship_branch_mismatch"},
 		{name: "head moved", reader: func(r *shipReader) { r.pr.HeadSHA = strings.Repeat("7", 40) }, want: "ship_head_moved"},
 		{name: "no approval", ship: func(s *domain.RunShipReceipt) { s.ReviewReceiptID = "runev_missing" }, want: "ship_approval_missing"},
 		{name: "method mismatch", ship: func(s *domain.RunShipReceipt) { s.MergeMethod = "merge" }, want: "ship_merge_method_mismatch"},
-		{name: "not merged", reader: func(r *shipReader) { r.pr = ports.SCMPRObservation{HeadSHA: head, TargetBranch: "main"} }, want: "ship_not_merged"},
+		{name: "not merged", reader: func(r *shipReader) {
+			r.pr = ports.SCMPRObservation{HeadSHA: head, SourceBranch: branch, TargetBranch: "main"}
+		}, want: "ship_not_merged"},
 		{name: "off target", reader: func(r *shipReader) { r.commit.OnBranch = false }, want: "ship_merge_not_on_target"},
 	}
 	verified := map[string]bool{}
