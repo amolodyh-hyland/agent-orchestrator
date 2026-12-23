@@ -29,6 +29,7 @@ import { discardUiUsage, startUiUsageTelemetry } from "./lib/ui-usage-telemetry"
 import { appI18n } from "./i18n";
 import { useLocaleStore } from "./stores/locale-store";
 import { useFactoryControlsStore } from "./stores/factory-controls-store";
+import { useMulticaRoleRunsStore } from "./stores/multica-role-runs-store";
 import { useSoundNotificationsStore } from "./stores/sound-notifications-store";
 import { useNotificationPreferencesStore } from "./stores/notification-preferences-store";
 import { useTelemetryPolicyStore } from "./stores/telemetry-policy-store";
@@ -147,6 +148,7 @@ async function renderApp(): Promise<void> {
 	// Settings renders, so it loads in the background rather than blocking mount.
 	void useSoundNotificationsStore.getState().load();
 	void useFactoryControlsStore.getState().load();
+	void useMulticaRoleRunsStore.getState().load();
 	// Read early: the bell and OS alerts follow these from the first notification.
 	void useNotificationPreferencesStore.getState().load();
 	// Do not wrap the desktop root in StrictMode. React 19 enables per-component

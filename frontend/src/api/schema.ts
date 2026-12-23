@@ -12553,6 +12553,14 @@ export interface components {
             graceful: boolean;
             signal?: string;
         };
+        MulticaRole: {
+            kind?: string;
+            name?: string;
+            role: string;
+            serverKey?: string;
+            targetId?: string;
+            workspaceId?: string;
+        };
         MulticaStatusResponse: {
             daemon: components["schemas"]["MulticaDaemonStatus"];
         };
@@ -13069,6 +13077,7 @@ export interface components {
                 [key: string]: string;
             };
             identity?: components["schemas"]["OrchestratorIdentity"];
+            multicaRoles?: components["schemas"]["MulticaRole"][];
             orchestrator?: components["schemas"]["RoleOverride"];
             orchestratorRules?: string;
             orchestratorRulesFile?: string;

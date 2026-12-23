@@ -42,9 +42,11 @@ import {
 	projectIssue,
 	projectRun,
 	projectRuntime,
+	projectSquad,
 	reconcileRuns,
 	replaceAgents,
 	replaceRuntimes,
+	replaceSquads,
 	resolveUnknownOutcome,
 	type FrameContext,
 	type FrameEffect,
@@ -538,7 +540,17 @@ export function createServerConnection(options: ServerConnectionOptions): Server
 		const result = await client.agents({ id: watch.workspaceId });
 		if (stopped || watch.stopped || myEpoch !== epoch || !result.ok) return;
 		const agents = listItems(result.data, "agents").map((raw) => projectAgent(raw, watch.workspaceId)).filter((agent) => agent !== null);
-		if (replaceAgents(model, watch.workspaceId, agents)) changed();
+		const agentsChanged = replaceAgents(model, watch.workspaceId, agents);
+		const squadsChanged = await refreshSquads(watch, myEpoch);
+		if (agentsChanged || squadsChanged) changed();
+	}
+
+	// Squads are optional: a failed read keeps the last list, so a server without them still goes live.
+	async function refreshSquads(watch: Watch, myEpoch: number): Promise<boolean> {
+		if (!client) return false;
+		const result = await client.squads({ id: watch.workspaceId });
+		if (stopped || watch.stopped || myEpoch !== epoch || !result.ok) return false;
+		return replaceSquads(model, watch.workspaceId, listItems(result.data, "squads").map((raw) => projectSquad(raw, watch.workspaceId)).filter((squad) => squad !== null));
 	}
 
 	async function refreshSnapshot(watch: Watch): Promise<void> {
@@ -651,6 +663,9 @@ export function createServerConnection(options: ServerConnectionOptions): Server
 		const agentsFailure = failureOutcome(agents);
 		if (agentsFailure) return agentsFailure;
 		replaceAgents(model, watch.workspaceId, listItems(agents.ok ? agents.data : null, "agents").map((raw) => projectAgent(raw, watch.workspaceId)).filter((agent) => agent !== null));
+		const squads = await c.squads(ref);
+		if (!alive()) return "failed";
+		if (squads.ok) replaceSquads(model, watch.workspaceId, listItems(squads.data, "squads").map((raw) => projectSquad(raw, watch.workspaceId)).filter((squad) => squad !== null));
 		const runtimes = await c.runtimes(ref);
 		if (!alive()) return "failed";
 		const runtimesFailure = failureOutcome(runtimes);

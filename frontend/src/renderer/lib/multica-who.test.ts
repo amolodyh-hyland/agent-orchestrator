@@ -52,7 +52,7 @@ function state(overrides: Partial<AwarenessState> = {}): AwarenessState {
 			{ serverKey: SK, id: "i3", workspaceId: "w1", identifier: "MUL-3", title: "Closed", status: "done", statusCategory: "done", assigneeType: null, assigneeId: null, parentIssueId: null, projectId: null, revision: 1, updatedAt: "2026-10-09T11:30:00Z" },
 		],
 		runs: [run()],
-		agents: [{ serverKey: SK, id: "a1", workspaceId: "w1", name: "Builder", runtimeId: null }],
+		agents: [{ serverKey: SK, id: "a1", workspaceId: "w1", name: "Builder", runtimeId: null, systemKey: null }],
 		...overrides,
 	};
 }

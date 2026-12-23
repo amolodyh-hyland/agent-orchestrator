@@ -36161,6 +36161,23 @@ components:
       - graceful
       - crash
       type: object
+    MulticaRole:
+      properties:
+        kind:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+        serverKey:
+          type: string
+        targetId:
+          type: string
+        workspaceId:
+          type: string
+      required:
+      - role
+      type: object
     MulticaStatusResponse:
       properties:
         daemon:
@@ -37461,6 +37478,10 @@ components:
           type: object
         identity:
           $ref: '#/components/schemas/OrchestratorIdentity'
+        multicaRoles:
+          items:
+            $ref: '#/components/schemas/MulticaRole'
+          type: array
         orchestrator:
           $ref: '#/components/schemas/RoleOverride'
         orchestratorRules:

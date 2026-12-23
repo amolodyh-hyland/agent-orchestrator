@@ -42,6 +42,7 @@ describe("shared UI locale schema", () => {
 			notificationsEnabled: true,
 			soundNotificationsEnabled: true,
 			factoryControlsEnabled: false,
+			multicaRoleRunsEnabled: false,
 			notificationFilters: { mutedKinds: [], mutedSources: [] },
 			terminalShell: { kind: "auto" },
 		});

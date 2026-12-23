@@ -48,7 +48,7 @@ export function awarenessState(overrides: Partial<AwarenessState> = {}): Awarene
 			{ serverKey: "cloud", id: "i2", workspaceId: "w1", identifier: "MUL-2", title: "My own issue", status: "todo", statusCategory: "todo", assigneeType: "member", assigneeId: "me", parentIssueId: null, projectId: null, revision: 1, updatedAt: minutesAgo(20) },
 		],
 		runs: [awarenessRun()],
-		agents: [{ serverKey: "cloud", id: "a1", workspaceId: "w1", name: "Builder", runtimeId: null }],
+		agents: [{ serverKey: "cloud", id: "a1", workspaceId: "w1", name: "Builder", runtimeId: null, systemKey: null }],
 		...overrides,
 	};
 }

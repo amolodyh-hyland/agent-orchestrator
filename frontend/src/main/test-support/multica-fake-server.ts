@@ -37,6 +37,7 @@ export type FakeMulticaServer = {
 	setTasks: (workspaceId: string, tasks: Array<Record<string, unknown>>) => void;
 	setAgents: (workspaceId: string, agents: Array<Record<string, unknown>>) => void;
 	setRuntimes: (workspaceId: string, runtimes: Array<Record<string, unknown>>) => void;
+	setSquads: (workspaceId: string, squads: Array<Record<string, unknown>>) => void;
 	/** Answers the next requests whose path starts with `pathPrefix` with `failure` instead of the fixture. */
 	failNext: (pathPrefix: string, failure: FakeFailure) => void;
 	/** Holds the next request whose path starts with `pathPrefix` until `release()` is called. */
@@ -84,6 +85,7 @@ export async function createFakeMulticaServer(): Promise<FakeMulticaServer> {
 	const tasks = new Map<string, Array<Record<string, unknown>>>();
 	const agents = new Map<string, Array<Record<string, unknown>>>();
 	const runtimes = new Map<string, Array<Record<string, unknown>>>();
+	const squads = new Map<string, Array<Record<string, unknown>>>();
 	const failures: Array<{ prefix: string; failure: FakeFailure; remaining: number }> = [];
 	const holds: Array<{ prefix: string; gate: Promise<void>; open: () => void; reached: boolean; used: boolean }> = [];
 	const sockets = new Set<Socket>();
@@ -169,6 +171,7 @@ export async function createFakeMulticaServer(): Promise<FakeMulticaServer> {
 		if (url.pathname === "/api/agent-task-snapshot") return json(response, 200, list(tasks));
 		if (url.pathname === "/api/agents") return json(response, 200, list(agents));
 		if (url.pathname === "/api/runtimes") return json(response, 200, list(runtimes));
+		if (url.pathname === "/api/squads") return json(response, 200, list(squads));
 		if (url.pathname === "/api/issues") {
 			let rows = list(issues);
 			const ids = url.searchParams.get("ids");
@@ -269,6 +272,7 @@ export async function createFakeMulticaServer(): Promise<FakeMulticaServer> {
 		setTasks: (workspaceId, rows) => tasks.set(workspaceId, rows),
 		setAgents: (workspaceId, rows) => agents.set(workspaceId, rows),
 		setRuntimes: (workspaceId, rows) => runtimes.set(workspaceId, rows),
+		setSquads: (workspaceId, rows) => squads.set(workspaceId, rows),
 		failNext: (prefix, failure) => failures.push({ prefix, failure, remaining: failure.count ?? 1 }),
 		hold: (prefix) => {
 			let open = () => undefined as void;

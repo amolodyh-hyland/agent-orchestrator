@@ -89,6 +89,23 @@ func TestProjectConfigValidate(t *testing.T) {
 		{"tracker intake label with whitespace", ProjectConfig{TrackerIntake: TrackerIntakeConfig{Enabled: true, Assignee: "*", Label: "ready "}}, true},
 		{"auto review enabled", ProjectConfig{AutoReview: true}, false},
 		{"auto review disabled", ProjectConfig{AutoReview: false}, false},
+		{"multica role unset", ProjectConfig{MulticaRoles: []MulticaRole{{Role: "developer"}}}, false},
+		{"multica role agent", ProjectConfig{MulticaRoles: []MulticaRole{{Role: "developer", Kind: MulticaRoleAgent, ServerKey: "s", WorkspaceID: "w", TargetID: "a", Name: "Dev"}}}, false},
+		{"multica role chief of staff", ProjectConfig{MulticaRoles: []MulticaRole{{Role: "Release lead", Kind: MulticaRoleChiefOfStaff, ServerKey: "s", WorkspaceID: "w", TargetID: "m"}}}, false},
+		{"multica role blank", ProjectConfig{MulticaRoles: []MulticaRole{{Role: "  "}}}, true},
+		{"multica role padded", ProjectConfig{MulticaRoles: []MulticaRole{{Role: " tester"}}}, true},
+		{"multica role too long", ProjectConfig{MulticaRoles: []MulticaRole{{Role: strings.Repeat("r", MaxMulticaRoleNameCharacters+1)}}}, true},
+		{"multica role duplicate", ProjectConfig{MulticaRoles: []MulticaRole{{Role: "Tester"}, {Role: "tester"}}}, true},
+		{"multica role unknown kind", ProjectConfig{MulticaRoles: []MulticaRole{{Role: "tester", Kind: "team", ServerKey: "s", WorkspaceID: "w", TargetID: "t"}}}, true},
+		{"multica role kind without target", ProjectConfig{MulticaRoles: []MulticaRole{{Role: "tester", Kind: MulticaRoleSquad, ServerKey: "s", WorkspaceID: "w"}}}, true},
+		{"multica role target without kind", ProjectConfig{MulticaRoles: []MulticaRole{{Role: "tester", TargetID: "t"}}}, true},
+		{"multica roles over cap", ProjectConfig{MulticaRoles: func() []MulticaRole {
+			roles := make([]MulticaRole, MaxMulticaRoles+1)
+			for i := range roles {
+				roles[i].Role = "role " + strings.Repeat("x", i+1)
+			}
+			return roles
+		}()}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

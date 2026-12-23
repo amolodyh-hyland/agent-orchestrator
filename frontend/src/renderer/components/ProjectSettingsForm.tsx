@@ -1,5 +1,6 @@
 import { LibrarySettings } from "./LibrarySettings";
 import { ProjectContextSettings } from "./ProjectContextSettings";
+import { ProjectMulticaRoles } from "./ProjectMulticaRoles";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -19,6 +20,7 @@ import { isLaunchableAgent } from "../lib/agent-select-options";
 import { WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
 import { captureRendererEvent } from "../lib/telemetry";
 import { importableProject } from "../lib/session-import";
+import { useMulticaRoleRunsStore } from "../stores/multica-role-runs-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { useUiStore } from "../stores/ui-store";
 import { newestActiveOrchestrator } from "../types/workspace";
@@ -155,6 +157,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const developerMode = useUiStore((state) => state.developerMode);
 	const otherIntake = useOtherIntakeHosts(developerMode && intakeVisible ? workspace : undefined, { hostId, projectId });
 	const openProjectImport = useSessionImportStore((state) => state.openProjectImport);
+	const multicaRoleRunsEnabled = useMulticaRoleRunsStore((state) => state.enabled);
 	const intake: TrackerIntakeConfig = config.trackerIntake ?? {};
 	const initialValues: ProjectSettingsDraft = {
 		todoPlacement: config.todoPlacement === "top-right" ? "top-right" : "default",
@@ -367,7 +370,8 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 				<Button type="button" variant="quiet" size="sm" onClick={() => openProjectImport(projectId)}>{t("sessionImport.menuItem")}</Button>
 			</SettingsRow>
 		</SettingsSection> : undefined}
-			<ProjectContextSettings key={project.id} project={project} hostId={hostId} disabled={!hostConnected} onSaveState={setContextSaveState} submitRef={contextSubmitRef} onSaved={() => { void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) }); void onSaved(); }} /><LibrarySettings key={`${hostId ?? "local"}:${project.id}`} projectId={project.id} hostId={hostId} disabled={!hostConnected} /></>}
+			<ProjectContextSettings key={project.id} project={project} hostId={hostId} disabled={!hostConnected} onSaveState={setContextSaveState} submitRef={contextSubmitRef} onSaved={() => { void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) }); void onSaved(); }} /><LibrarySettings key={`${hostId ?? "local"}:${project.id}`} projectId={project.id} hostId={hostId} disabled={!hostConnected} />
+			{multicaRoleRunsEnabled && !hostId ? <ProjectMulticaRoles key={project.id} project={project} disabled={!hostConnected} onSaved={() => { void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) }); void onSaved(); }} /> : null}</>}
 		renderAgent={(props) => <LocalAgentPicker {...props} projectId={projectId} hostId={hostId} agentsQuery={agentsQuery} />} />
 	</>;
 }
