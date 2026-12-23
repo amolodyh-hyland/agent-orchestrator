@@ -144,6 +144,7 @@ test('native helper paths start the macOS jobs without a label', () => {
 });
 
 for (const path of [
+  'frontend/scripts/test-dictation-windows.ps1',
   'frontend/scripts/noetaxis-macos/build.mjs',
   'frontend/scripts/noetaxis-macos/update.sh',
   'frontend/scripts/noetaxis-macos/desktop-startup.sh',
@@ -166,6 +167,7 @@ for (const path of [
 for (const path of [
   'frontend/src/renderer/components/Chat.tsx',
   'frontend/scripts/build-browser-extension.mjs',
+  'frontend/scripts/test-dictation-windows.ps1.bak',
   'docs/noetaxis-macos/update.md',
 ]) {
   test(`a ready fork PR changing unrelated ${path} does not request native checks`, () => {

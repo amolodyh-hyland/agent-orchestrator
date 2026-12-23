@@ -177,6 +177,8 @@ export function extraResourcesForPlatform(
 		...(bundleMultica ? [MULTICA_DESKTOP_STAGE_DIR, UPDATES_DISABLED_MARKER] : []),
 		...(bundleMulticaCli ? [MULTICA_CLI_STAGE_DIR] : []),
 		...(platform === "darwin" ? ["update-helper", "wake-helper", "dictation-helper", "cloudflared", "assets/mac/en.lproj"] : []),
+		// The Windows built-in recognizer (ao-dictation.exe), an engine choice beside upstream's downloaded models.
+		...(platform === "win32" ? ["dictation-helper"] : []),
 		// macOS 26+ Liquid Glass app icon (CFBundleIconName below), precompiled
 		// from assets/brand/AO.icon by scripts/generate-brand-assets.swift.
 		...(platform === "darwin" ? ["assets/Assets.car"] : []),
@@ -457,6 +459,10 @@ const config: ForgeConfig = {
 						runHelperBuild("scripts/build-dictation-helper.mjs", arch, "macOS dictation helper build"),
 					]);
 				}
+			}
+			if (platform === "win32") {
+				if (platform !== process.platform) throw new Error("The Windows dictation helper must be compiled on Windows");
+				await runHelperBuild("scripts/build-windows-dictation-helper.mjs", arch, "Windows dictation helper build");
 			}
 			const { owner, name } = parseReleaseRepo(process.env.AO_RELEASE_REPO);
 			const yml = [

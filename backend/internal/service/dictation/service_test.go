@@ -97,13 +97,32 @@ func TestPartialInstallationIsNotReady(t *testing.T) {
 	}
 }
 func TestSelectionRejectsNativeOnOtherPlatforms(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("native macOS is available")
+	s := New(t.TempDir())
+	defer s.Close()
+	for _, id := range []string{"native-macos", "native-windows"} {
+		if id == nativeEngineID() {
+			continue
+		}
+		if err := s.Select(context.Background(), id); err == nil {
+			t.Fatalf("accepted %s on %s", id, runtime.GOOS)
+		}
+	}
+}
+
+func TestNativeEngineIDPerPlatform(t *testing.T) {
+	want := map[string]string{"darwin": "native-macos", "windows": "native-windows"}[runtime.GOOS]
+	if got := nativeEngineID(); got != want {
+		t.Fatalf("nativeEngineID() = %q, want %q", got, want)
 	}
 	s := New(t.TempDir())
 	defer s.Close()
-	if err := s.Select(context.Background(), "native-macos"); err == nil {
-		t.Fatal("accepted native on another platform")
+	if want != "" && s.selected != want {
+		t.Fatalf("selected = %q, want the built-in %q", s.selected, want)
+	}
+	if want != "" {
+		if err := s.Select(context.Background(), want); err != nil {
+			t.Fatalf("selecting the built-in engine: %v", err)
+		}
 	}
 }
 
@@ -297,7 +316,7 @@ func TestStatusReportsLanguageControlPerModel(t *testing.T) {
 	s := New(t.TempDir())
 	defer s.Close()
 	for _, m := range statusForTest(t, s).Models {
-		wants := m.ID == "native-macos" || strings.Contains(m.ID, "/")
+		wants := m.ID == "native-macos" || m.ID == "native-windows" || strings.Contains(m.ID, "/")
 		if m.LanguageControl != wants {
 			t.Fatalf("%s language control = %v, want %v", m.ID, m.LanguageControl, wants)
 		}

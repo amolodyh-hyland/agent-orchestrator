@@ -3,7 +3,7 @@ import { aoBridge } from "./bridge";
 import { apiClient, getApiBaseUrl } from "./api-client";
 import type { DictationEvent } from "../../shared/dictation";
 import { checkDictationInput } from "./dictation-preflight";
-import { dictationForcedLanguage, dictationMicrophoneId, dictationMode, dictationStopAfterSilenceMs } from "./dictation-preferences";
+import { dictationAppleServersAllowed, dictationForcedLanguage, dictationLanguage, dictationMicrophoneId, dictationMode, dictationStopAfterSilenceMs } from "./dictation-preferences";
 import workletURL from "./dictation-worklet.js?url&no-inline";
 
 const listeners = new Set<(event: DictationEvent) => void>();
@@ -13,6 +13,11 @@ let finishRequested = false;
 const emit = (event: DictationEvent) => {
 	for (const listener of listeners) listener(event);
 };
+
+/** The recognizers built into the desktop OS: macOS's, and the fork's offline Windows one. */
+export function isNativeDictationModel(id: string | undefined): boolean {
+	return id === "native-macos" || id === "native-windows";
+}
 
 /** Native macOS dictation runs in the desktop app's helper; a plain browser has no bridge to it. */
 export function nativeDictationAvailable(): boolean {
@@ -49,7 +54,7 @@ export const dictationClient = {
 		const { data, error } = await apiClient.GET("/api/v1/dictation");
 		if (started !== generation) return;
 		if (error || !data) throw new AoError("DICTATION_STATUS_LOAD_FAILED", "Could not load dictation settings.");
-		if (data.selected === "native-macos") {
+		if (isNativeDictationModel(data.selected)) {
 			if (!nativeDictationAvailable())
 				throw new AoError("DICTATION_NATIVE_DESKTOP_REQUIRED", "macOS dictation needs the desktop app. Choose a downloaded model in Settings → Dictation.");
 			const access = await aoBridge.dictation.authorize();
@@ -62,7 +67,14 @@ export const dictationClient = {
 					void aoBridge.dictation.cancel();
 				},
 			};
-			const accepted = await aoBridge.dictation.start(started, { onDeviceOnly: true, ...(language ? { language } : {}) });
+			// macOS stays on-device unless the person allowed Apple's servers; the Windows recognizer is always
+				// offline and needs a language, which follows the app's when none is forced.
+				const accepted = await aoBridge.dictation.start(
+					started,
+					data.selected === "native-windows"
+						? { language: language ?? dictationLanguage() }
+						: { onDeviceOnly: !dictationAppleServersAllowed(), ...(language ? { language } : {}) },
+				);
 			if (started !== generation) return;
 			if (!accepted) {
 				active = undefined;

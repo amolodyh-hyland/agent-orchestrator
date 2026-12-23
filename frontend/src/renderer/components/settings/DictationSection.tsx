@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../lib/api-client";
-import { dictationClient, nativeDictationAvailable } from "../../lib/dictation-client";
+import { dictationClient, isNativeDictationModel, nativeDictationAvailable } from "../../lib/dictation-client";
 import { cancelDictationInstall, publishDictationStatus, useDictationInstall } from "../../lib/dictation-install";
 import { checkDictationInput, probeMicrophone } from "../../lib/dictation-preflight";
 import {
@@ -13,11 +13,13 @@ import {
 	dictationMicrophoneId,
 	dictationMode,
 	dictationStopAfterSilenceMs,
+	dictationAppleServersAllowed,
 	dictationStreamingEnabled,
 	setDictationLanguage,
 	setDictationMicrophone,
 	setDictationMode,
 	setDictationStopAfterSilence,
+	setDictationAppleServersAllowed,
 	setDictationStreaming,
 	type DictationMode,
 } from "../../lib/dictation-preferences";
@@ -54,6 +56,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 	const [mode, setMode] = useState<DictationMode>(dictationMode);
 	const [language, setLanguage] = useState<string>(() => dictationLanguagePreference() ?? "system");
 	const [streaming, setStreaming] = useState(dictationStreamingEnabled);
+	const [appleServers, setAppleServers] = useState(dictationAppleServersAllowed);
 	const [silence, setSilence] = useState(dictationStopAfterSilenceMs);
 	const [microphone, setMicrophone] = useState<string>(dictationMicrophoneId() ?? "default");
 	const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
@@ -128,7 +131,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 		testRequest.current += 1;
 	}, []);
 	const installed = (status.data?.models ?? []).filter(
-		(model) => model.installed && (model.id !== "native-macos" || nativeDictationAvailable()),
+		(model) => model.installed && (!isNativeDictationModel(model.id) || nativeDictationAvailable()),
 	);
 	const languages = [...new Set((status.data?.models ?? []).flatMap((model) => model.languages ?? []))].sort();
 	const compute = status.data?.compute === "mlx" ? t("dictation.computeMlx") : t("dictation.computeCpu");
@@ -148,7 +151,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 				return;
 			}
 			// Native dictation records through the system input; the saved device is for downloaded models.
-			const mic = await probeMicrophone(selected === "native-macos" || microphone === "default" ? undefined : microphone);
+			const mic = await probeMicrophone(isNativeDictationModel(selected) || microphone === "default" ? undefined : microphone);
 			if (testRequest.current !== request) return;
 			if (!mic.ok) {
 				setError(mic.message);
@@ -230,7 +233,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 					<SelectContent position="popper" side="bottom" align="end" sideOffset={4}>
 						<SelectItem value="toggle">{t("dictation.modeToggle")}</SelectItem>
 						<SelectItem value="hold">{t("dictation.modeHold")}</SelectItem>
-						<SelectItem value="auto" disabled={selected === "native-macos"}>
+						<SelectItem value="auto" disabled={isNativeDictationModel(selected)}>
 							{t("dictation.modeAuto")}
 						</SelectItem>
 					</SelectContent>
@@ -238,11 +241,11 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 			</SettingsRow>
 			<SettingsRow
 				label={t("dictation.microphone")}
-				description={selected === "native-macos" ? t("dictation.microphoneNative") : t("dictation.microphoneDescription")}
+				description={isNativeDictationModel(selected) ? t("dictation.microphoneNative") : t("dictation.microphoneDescription")}
 			>
 				<Select
 					value={microphone}
-					disabled={busy || selected === "native-macos"}
+					disabled={busy || isNativeDictationModel(selected)}
 					onValueChange={(id) => {
 						setMicrophone(id);
 						setDictationMicrophone(id === "default" ? null : id);
@@ -263,11 +266,11 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 			</SettingsRow>
 			<SettingsRow
 				label={t("dictation.stopAfterSilence")}
-				description={selected === "native-macos" ? t("dictation.stopAfterSilenceNative") : t("dictation.stopAfterSilenceDescription")}
+				description={isNativeDictationModel(selected) ? t("dictation.stopAfterSilenceNative") : t("dictation.stopAfterSilenceDescription")}
 			>
 				<Select
 					value={String(silence)}
-					disabled={busy || selected === "native-macos"}
+					disabled={busy || isNativeDictationModel(selected)}
 					onValueChange={(value) => {
 						const next = Number(value);
 						setSilence(next);
@@ -286,6 +289,18 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 					</SelectContent>
 				</Select>
 			</SettingsRow>
+			{(status.data?.models ?? []).some((model) => model.id === "native-macos") && (
+				<SettingsRow label={t("dictation.appleServers")} description={t("dictation.appleServersDescription")}>
+					<Switch
+						aria-label={t("dictation.appleServers")}
+						checked={appleServers}
+						onCheckedChange={(value) => {
+							setAppleServers(value);
+							setDictationAppleServersAllowed(value);
+						}}
+					/>
+				</SettingsRow>
+			)}
 			<SettingsRow label={t("dictation.streaming")} description={t("dictation.streamingDescription")}>
 				<Switch
 					aria-label={t("dictation.streaming")}
@@ -335,7 +350,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 										(model) =>
 											model.id === status.data?.selected &&
 											model.installed &&
-											(model.id !== "native-macos" || nativeDictationAvailable()),
+											(!isNativeDictationModel(model.id) || nativeDictationAvailable()),
 									)))
 						}
 						onClick={() => {
@@ -412,6 +427,8 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 									<div className="text-xs text-muted-foreground">
 										{model.id === "native-macos"
 											? t("dictation.nativeDetail")
+											: model.id === "native-windows"
+												? t("dictation.nativeDetailWindows")
 											: !model.available && model.unavailableReason
 												? model.unavailableReason
 												: t("dictation.modelDetail", {
@@ -429,13 +446,13 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 												disabled={
 													busy ||
 													model.id === status.data?.selected ||
-													(model.id === "native-macos" && !nativeDictationAvailable())
+													(isNativeDictationModel(model.id) && !nativeDictationAvailable())
 												}
 												onClick={() => void change("select", model.id)}
 											>
 												{model.id === status.data?.selected ? t("dictation.selected") : t("dictation.use")}
 											</Button>
-											{model.id !== "native-macos" && (
+											{!isNativeDictationModel(model.id) && (
 												<Button
 													size="sm"
 													variant="ghost"

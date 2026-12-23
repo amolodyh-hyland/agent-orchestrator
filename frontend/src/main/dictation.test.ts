@@ -39,7 +39,7 @@ class FakeContents extends EventEmitter {
 	isDestroyed = () => false;
 }
 
-const { registerDictationIpc } = await import("./dictation");
+const { dictationHelperPath, normalizeHelperEvent, registerDictationIpc, windowsDictationHelperArgs } = await import("./dictation");
 const { spawn } = await import("node:child_process");
 const spawnMock = vi.mocked(spawn);
 
@@ -71,16 +71,57 @@ describe("registerDictationIpc", () => {
 		expect(helpers).toHaveLength(1);
 	});
 
-	it("always starts the helper on-device only, and passes only a valid language", () => {
+	it("starts the helper on-device only unless the person allowed Apple's servers, and passes only a valid language", () => {
 		call("dictation:start", page, 1, { onDeviceOnly: true, language: "de-DE" });
 		expect(spawnMock).toHaveBeenLastCalledWith("/helper", ["--on-device-only", "--language", "de-DE"], expect.anything());
 		call("dictation:start", page, 2, { language: "--not-a-tag" });
 		expect(spawnMock).toHaveBeenLastCalledWith("/helper", ["--on-device-only"], expect.anything());
-		// A surface cannot opt out: the fork never sends audio to Apple's servers.
+		// Only an explicit opt-out (the "Allow Apple's servers" setting) drops the flag.
 		call("dictation:start", page, 3, { onDeviceOnly: false, language: "pt-BR" });
-		expect(spawnMock).toHaveBeenLastCalledWith("/helper", ["--on-device-only", "--language", "pt-BR"], expect.anything());
-		call("dictation:start", page, 4);
+		expect(spawnMock).toHaveBeenLastCalledWith("/helper", ["--language", "pt-BR"], expect.anything());
+		call("dictation:start", page, 4, { onDeviceOnly: "false" });
 		expect(spawnMock).toHaveBeenLastCalledWith("/helper", ["--on-device-only"], expect.anything());
+		call("dictation:start", page, 5);
+		expect(spawnMock).toHaveBeenLastCalledWith("/helper", ["--on-device-only"], expect.anything());
+	});
+
+	it("finds the helper for each desktop platform and none elsewhere", () => {
+		expect(dictationHelperPath("darwin", "/r")).toBe("/r/dictation-helper/Orchestrator.app/Contents/MacOS/Orchestrator");
+		expect(dictationHelperPath("win32", "/r")).toMatch(/dictation-helper[\\/]ao-dictation\.exe$/);
+		expect(dictationHelperPath("linux", "/r")).toBeUndefined();
+	});
+
+	it("gives the Windows helper a mode and a culture, defaulting to US English", () => {
+		expect(windowsDictationHelperArgs({ language: "de_DE" })).toEqual(["--record", "de-DE"]);
+		expect(windowsDictationHelperArgs({ language: "--bad" })).toEqual(["--record", "en-US"]);
+		expect(windowsDictationHelperArgs()).toEqual(["--record", "en-US"]);
+	});
+
+	it("reads the Windows helper's first event names and coded errors as the canonical events", () => {
+		expect(normalizeHelperEvent({ type: "recording" })).toEqual({ type: "listening" });
+		expect(normalizeHelperEvent({ type: "capture-stopped" })).toEqual({ type: "finishing" });
+		expect(normalizeHelperEvent({ type: "result", text: "hi" })).toEqual({ type: "end", text: "hi" });
+		expect(normalizeHelperEvent({ type: "cancelled" })).toEqual({ type: "exit" });
+		expect(normalizeHelperEvent({ type: "levels", values: [0.2, 2] })).toBeUndefined();
+		expect(normalizeHelperEvent({ type: "error", error: "unavailable" })).toEqual({ type: "error", message: "Dictation is not available." });
+		expect(normalizeHelperEvent({ type: "error", error: "/Users/x/secret" })).toEqual({ type: "error", message: "Dictation stopped unexpectedly." });
+		expect(normalizeHelperEvent({ type: "nonsense" })).toBeUndefined();
+	});
+
+	it("runs the Windows helper with its own arguments and ends it by killing the process", () => {
+		Object.defineProperty(process, "platform", { value: "win32" });
+		try {
+			call("dictation:start", page, 1, { language: "fr-FR" });
+			expect(spawnMock).toHaveBeenLastCalledWith("/helper", ["--record", "fr-FR"], expect.anything());
+			const helper = helpers.at(-1)!;
+			helper.say({ type: "recording" });
+			call("dictation:cancel", page);
+			expect(helper.kill).toHaveBeenCalled();
+			expect(helper.stdin.write).not.toHaveBeenCalledWith("cancel\n");
+			expect(electron.handlers.get("dictation:authorize")!({ sender: shell })).toEqual({ granted: true });
+		} finally {
+			Object.defineProperty(process, "platform", { value: "darwin" });
+		}
 	});
 
 	it("tags the helper's events with the owner's run", async () => {
