@@ -107,3 +107,25 @@ turn. Each later continuation still needs its own human approval. No file,
 history, repository, branch or remote-upload operation is provided. Recognizable
 credentials, paths, URLs and control data are refused; arbitrary prose still
 requires human review for confidentiality. No raw result enters operational logs.
+
+## App API writes for orchestration plans v1
+
+`test/contracts/multica-app-api-writes-v1.json` pins the three Multica App API
+writes that `frontend/src/main/multica-write-client.ts` may send, to the fork
+handlers at Multica commit `9528b563`, with handler file and line citations:
+`POST /api/issues` (a plan parent, or a child with `parent_issue_id`, `stage`,
+assignee, status and project), `POST /api/issues/{id}/comments` (plain, `/note`
+or an `@mention` of a plan assignee, with an optional `Idempotency-Key`) and
+`POST /api/issues/{id}/tasks/{taskId}/cancel`. The suite
+`frontend/src/main/multica-write-client.test.ts` sends each request through the
+client and checks method, path, headers, body, response projection and the action
+log records.
+
+The client uses the server's consented CLI profile token or a pasted token,
+never the page sign-in. It writes only to issues it created (or that a caller
+seeds as plan issues), mentions only agents or squads assigned to plan issues,
+refuses hand-written mention links and records every attempt, including refusals,
+without comment or description text. The Multica bridge drift check compares
+Electron IPC channels only and does not cover App API routes. When Multica
+changes these handlers, re-read them at the new commit and update the fixture's
+`multica_commit` and `sources` with it.

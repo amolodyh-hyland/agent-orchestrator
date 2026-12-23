@@ -7,6 +7,8 @@ export const MULTICA_ACTION_LOG_READ_CHANNEL = "multicaActionLog:read";
 export const MULTICA_ACTION_KINDS = [
 	"status_write",
 	"assignee_write",
+	"issue_create",
+	"comment_create",
 	"note_comment",
 	"task_cancel",
 	"metadata_write",
@@ -38,7 +40,20 @@ export const MULTICA_ACTION_ACTORS = ["user_confirmed", "user_setting", "policy"
 export type MulticaActionActor = (typeof MULTICA_ACTION_ACTORS)[number];
 
 /** Request fields whose scalar value may be logged. Every other field name is logged without its value. */
-export const MULTICA_ACTION_VALUE_FIELDS = ["status", "assignee_type", "assignee_id", "expected_revision", "suppress_run"] as const;
+export const MULTICA_ACTION_VALUE_FIELDS = [
+	"status",
+	"assignee_type",
+	"assignee_id",
+	"expected_revision",
+	"suppress_run",
+	"priority",
+	"stage",
+	"parent_issue_id",
+	"project_id",
+	"task_id",
+	"mention_type",
+	"mention_id",
+] as const;
 
 export type MulticaActionScalar = string | number | boolean | null;
 
