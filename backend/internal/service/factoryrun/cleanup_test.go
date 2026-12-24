@@ -206,7 +206,7 @@ func TestFactoryRunCleanupOffersBranchesOnlyAtTheVerifiedShip(t *testing.T) {
 func TestFactoryRunCleanupBuildsFollowVerifiedReceipts(t *testing.T) {
 	f := setup(t)
 	f.recordShipBase("origin/main")
-	f.svc = factoryrun.New(f.db, runrepo.Reader{}, f.dir, factoryrun.WithRunningVersion("v4"))
+	f.svc = factoryrun.New(f.db, runrepo.Reader{}, f.dir, factoryrun.WithRunningVersion("0.16.4-noetaxis.4444444"))
 	detail, ship := f.shipRoot(f.advance(f.create()), strings.Repeat("5", 40))
 	if !ship.Ship.Verified {
 		t.Fatalf("ship not verified: %v", ship.Blockers)
@@ -241,18 +241,22 @@ func TestFactoryRunCleanupBuildsFollowVerifiedReceipts(t *testing.T) {
 		}
 		return last
 	}
-	record("v1", "build-merged-1111111", false)
-	record("v2", "build-merged-2222222", false)
-	record("v3", "build-merged-3333333", false)
-	record("v3", "build-merged-3333333", false)
-	installed := record("v4", "build-merged-4444444", false)
-	record("v5", "build-merged-5555555", true)
+	record("0.16.1-noetaxis.1111111", "build-merged-1111111", false)
+	record("0.16.2-noetaxis.2222222", "build-merged-2222222", false)
+	record("0.16.3-noetaxis.3333333", "build-merged-3333333", false)
+	record("0.16.3-noetaxis.3333333", "build-merged-3333333", false)
+	installed := record("0.16.4-noetaxis.4444444", "build-merged-4444444", false)
+	record("0.16.5-noetaxis.5555555", "build-merged-5555555", true)
 	if err := os.MkdirAll(filepath.Join(artifacts, "build-merged-"+strings.Repeat("6", 40)), 0700); err != nil {
 		t.Fatal(err)
 	}
-	install := domain.RunInstallReceipt{RepoName: domain.RootWorkspaceRepoName, BuildReceiptID: installed.ID, Version: "v4"}
-	if _, err := f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "installed", Install: &install}); err != nil {
+	install := domain.RunInstallReceipt{RepoName: domain.RootWorkspaceRepoName, BuildReceiptID: installed.ID, Version: "0.16.4-noetaxis.4444444"}
+	detail, err = f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "installed", Install: &install})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if last := detail.Evidence[len(detail.Evidence)-1]; !last.Install.Verified {
+		t.Fatalf("install not verified: %v", last.Blockers)
 	}
 	items := f.inventory()
 	wantItem(t, items, "build_dir "+filepath.Join(artifacts, "build-merged-4444444"), "ao-owned+active", "installed_build")
