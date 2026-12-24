@@ -1141,6 +1141,27 @@ func TestFactoryRunBuildAndInstallReceiptsVerifyIndependently(t *testing.T) {
 	}
 	sum := sha256.Sum256(image)
 	digest := hex.EncodeToString(sum[:])
+	outside := filepath.Join(t.TempDir(), "app.dmg")
+	if err := os.WriteFile(outside, image, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(artifacts, "build", "link.dmg")); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := f.db.UpsertProject(f.ctx, domain.ProjectRecord{ID: "q", Path: t.TempDir(), RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := f.db.CreateSession(f.ctx, domain.SessionRecord{Mode: domain.SessionModeTUI, ProjectID: "q", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(sessionartifacts.Dir(f.dir, foreign.ID), "build"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionartifacts.Dir(f.dir, foreign.ID), "build", "app.dmg"), image, 0600); err != nil {
+		t.Fatal(err)
+	}
 	mergeSHA := strings.Repeat("5", 40)
 	build := domain.RunBuildReceipt{RepoName: domain.RootWorkspaceRepoName, SessionID: f.session.ID, MergeSHA: mergeSHA, Version: "0.16.1-noetaxis.f7d3481", Artifacts: []domain.RunBuildArtifact{{Path: "build/app.dmg", Digest: digest}}, Signing: "adhoc", Readiness: domain.RunBuildReadiness{Command: "npm test", Passed: 10, Failed: 1, InheritedFailures: []string{"flaky inherited test"}}}
 	record := func(detail domain.RunDetail, in factoryrun.RecordInput) (domain.RunDetail, domain.RunEvidence) {
@@ -1184,7 +1205,13 @@ func TestFactoryRunBuildAndInstallReceiptsVerifyIndependently(t *testing.T) {
 		{name: "source mismatch", build: func(r *domain.RunBuildReceipt) { r.MergeSHA = strings.Repeat("6", 40) }, want: "build_source_mismatch"},
 		{name: "missing artifact", build: func(r *domain.RunBuildReceipt) { r.Artifacts[0].Path = "build/missing.dmg" }, want: "build_artifact_unavailable"},
 		{name: "unknown build session", build: func(r *domain.RunBuildReceipt) { r.SessionID = "missing" }, want: "build_session_unknown"},
+		{name: "build session of another project", build: func(r *domain.RunBuildReceipt) { r.SessionID = foreign.ID }, want: "build_session_unknown"},
+		{name: "symlinked artifact", build: func(r *domain.RunBuildReceipt) { r.Artifacts[0].Path = "build/link.dmg" }, want: "build_artifact_unavailable"},
 		{name: "unnamed failures", build: func(r *domain.RunBuildReceipt) { r.Readiness.Failed = 2 }, want: "build_failures_unnamed"},
+		{name: "no readiness tests", build: func(r *domain.RunBuildReceipt) {
+			r.Readiness = domain.RunBuildReadiness{Command: "npm test", InheritedFailures: []string{}}
+		}, want: "build_readiness_empty"},
+		{name: "unstamped development version", build: func(r *domain.RunBuildReceipt) { r.Version = "0.16.2" }},
 	}
 	builds := map[string]domain.RunEvidence{}
 	for _, tc := range cases {
@@ -1211,6 +1238,7 @@ func TestFactoryRunBuildAndInstallReceiptsVerifyIndependently(t *testing.T) {
 	}{
 		{name: "installed", build: builds["verified build"].ID, version: build.Version},
 		{name: "install of a held build", build: builds["hash mismatch"].ID, version: build.Version, want: "install_build_unverified"},
+		{name: "install referencing a ship receipt", build: ship.ID, version: build.Version, want: "install_build_unverified"},
 		{name: "install version differs from build", build: builds["verified build"].ID, version: "0.16.2-noetaxis.5555555", want: "install_version_mismatch"},
 		{name: "full ao version line", build: builds["verified build"].ID, version: "0.16.1-noetaxis.f7d3481 commit f7d34816e783 built 2026-12-20T10:00:00Z", want: "install_version_mismatch"},
 		{name: "running app reports another version", build: newer.ID, version: "0.16.2-noetaxis.5555555", want: "install_running_version_mismatch"},
@@ -1223,16 +1251,34 @@ func TestFactoryRunBuildAndInstallReceiptsVerifyIndependently(t *testing.T) {
 			t.Fatalf("running version not observed: %+v", e.Install.Observed)
 		}
 	}
-	f.svc = factoryrun.New(f.db, runrepo.Reader{}, f.dir)
-	detail, unknown := record(detail, factoryrun.RecordInput{Decision: "dev daemon", Install: &domain.RunInstallReceipt{RepoName: domain.RootWorkspaceRepoName, BuildReceiptID: builds["verified build"].ID, Version: build.Version}})
-	held(unknown, unknown.Install.Verified, "install_running_version_unavailable")
+	// A bare daemon reports no version; a development desktop reports the unstamped package version.
+	for _, running := range []string{"", "0.16.2"} {
+		f.svc = factoryrun.New(f.db, runrepo.Reader{}, f.dir, factoryrun.WithRunningVersion(running))
+		var e domain.RunEvidence
+		detail, e = record(detail, factoryrun.RecordInput{Decision: "development daemon " + running, Install: &domain.RunInstallReceipt{RepoName: domain.RootWorkspaceRepoName, BuildReceiptID: builds["unstamped development version"].ID, Version: "0.16.2"}})
+		held(e, e.Install.Verified, "install_running_version_unavailable")
+	}
+
+	run := detail.Run
+	run.Version++
+	heldShip := domain.RunShipReceipt{RepoName: domain.RootWorkspaceRepoName, PRURL: ship.Ship.PRURL, ApprovedHeadSHA: ship.Ship.ApprovedHeadSHA, ReviewReceiptID: ship.Ship.ReviewReceiptID, MergeMethod: "squash", MergeSHA: mergeSHA}
+	if err := f.db.SaveFactoryRun(f.ctx, run, domain.RunEvidence{ID: "runev_held_ship", RunID: run.ID, Version: run.Version, Kind: "ship", Actor: "human", Decision: "held ship", Stage: run.Stage, RecordedAt: time.Now().UTC(), Blockers: []string{domain.RootWorkspaceRepoName + ":ship_not_merged"}, Observed: []domain.RunRepoFacts{}, Ship: &heldShip}, false); err != nil {
+		t.Fatal(err)
+	}
+	detail.Run = run
+	b = build
+	detail, afterHeld := record(detail, factoryrun.RecordInput{Decision: "build after a held ship", Build: &b})
+	held(afterHeld, afterHeld.Build.Verified, "build_source_unverified")
 
 	for name, mutate := range map[string]func(*domain.RunBuildReceipt){
 		"signing":       func(r *domain.RunBuildReceipt) { r.Signing = "unsigned" },
 		"digest":        func(r *domain.RunBuildReceipt) { r.Artifacts[0].Digest = "not-a-digest" },
 		"escaping path": func(r *domain.RunBuildReceipt) { r.Artifacts[0].Path = "../app.dmg" },
 		"no artifacts":  func(r *domain.RunBuildReceipt) { r.Artifacts = nil },
-		"merge sha":     func(r *domain.RunBuildReceipt) { r.MergeSHA = "abc" },
+		"duplicate inherited failures": func(r *domain.RunBuildReceipt) {
+			r.Readiness.Failed, r.Readiness.InheritedFailures = 2, []string{"flaky", "flaky"}
+		},
+		"merge sha": func(r *domain.RunBuildReceipt) { r.MergeSHA = "abc" },
 	} {
 		b := build
 		b.Artifacts = append([]domain.RunBuildArtifact{}, build.Artifacts...)
@@ -1254,5 +1300,29 @@ func TestFactoryRunBuildAndInstallReceiptsVerifyIndependently(t *testing.T) {
 	}
 	if !kinds["build"] || !kinds["install"] || !kinds["ship"] {
 		t.Fatalf("current evidence projection lost receipt kinds: %v", kinds)
+	}
+}
+
+func TestFactoryRunInstallRejectsAnotherRepositorysBuild(t *testing.T) {
+	f := setup(t)
+	f.addChildRepository()
+	f.svc = factoryrun.New(f.db, runrepo.Reader{}, f.dir, factoryrun.WithRunningVersion("0.16.1-noetaxis.f7d3481"))
+	detail := f.create()
+	run := detail.Run
+	run.Version++
+	rootBuild := domain.RunBuildReceipt{RepoName: domain.RootWorkspaceRepoName, SessionID: f.session.ID, MergeSHA: strings.Repeat("5", 40), Version: "0.16.1-noetaxis.f7d3481", Artifacts: []domain.RunBuildArtifact{}, Signing: "adhoc", Readiness: domain.RunBuildReadiness{Command: "npm test", Passed: 1, InheritedFailures: []string{}}, Verified: true}
+	if err := f.db.SaveFactoryRun(f.ctx, run, domain.RunEvidence{ID: "runev_root_build", RunID: run.ID, Version: run.Version, Kind: "build", Actor: "human", Decision: "root build", Stage: run.Stage, RecordedAt: time.Now().UTC(), Blockers: []string{}, Observed: []domain.RunRepoFacts{}, Build: &rootBuild}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ repo, want string }{{repo: "child", want: "child:install_build_unverified"}, {repo: domain.RootWorkspaceRepoName}} {
+		detail, err := f.svc.Record(f.ctx, run.ID, factoryrun.RecordInput{ExpectedVersion: run.Version, Actor: "human", Decision: "install " + tc.repo, Install: &domain.RunInstallReceipt{RepoName: tc.repo, BuildReceiptID: "runev_root_build", Version: "0.16.1-noetaxis.f7d3481"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := detail.Evidence[len(detail.Evidence)-1]
+		if got := strings.Join(last.Blockers, ","); last.Install.Verified != (tc.want == "") || got != tc.want {
+			t.Fatalf("install of %s: verified=%v blockers %q, want %q", tc.repo, last.Install.Verified, got, tc.want)
+		}
+		run = detail.Run
 	}
 }
