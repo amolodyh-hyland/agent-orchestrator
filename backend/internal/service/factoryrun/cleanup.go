@@ -5,10 +5,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -21,8 +19,6 @@ const (
 	cleanupNotOwned = "not-ao-owned"
 	keptBuilds      = 2
 )
-
-var buildDirName = regexp.MustCompile(`^build-merged-[0-9a-f]{40}([0-9a-f]{24})?$`)
 
 type sessionLister interface {
 	ListAllSessions(context.Context) ([]domain.SessionRecord, error)
@@ -48,10 +44,11 @@ func (s *Service) Cleanup(ctx context.Context, id string) (domain.RunCleanupInve
 	if err != nil {
 		return domain.RunCleanupInventory{}, err
 	}
-	ships, err := s.verifiedShips(ctx, run)
+	evidence, err := s.allEvidence(ctx, run)
 	if err != nil {
 		return domain.RunCleanupInventory{}, err
 	}
+	ships := verifiedShips(evidence)
 	c := cleanup{s: s, run: run, managed: roots(filepath.Join(s.dataDir, "worktrees")), inUse: map[string]bool{}, items: []domain.RunCleanupItem{}}
 	for _, session := range sessions {
 		if session.IsTerminated {
@@ -78,7 +75,7 @@ func (s *Service) Cleanup(ctx context.Context, id string) (domain.RunCleanupInve
 		return domain.RunCleanupInventory{}, err
 	}
 	c.branches(ctx, ships)
-	c.builds(artifactBuilds{s.dataDir}, owned)
+	c.builds(receiptBuilds{s.dataDir}, evidence)
 	slices.SortFunc(c.items, func(a, b domain.RunCleanupItem) int {
 		return cmp.Or(cmp.Compare(kindOrder(a.Kind), kindOrder(b.Kind)), cmp.Compare(a.RepoName, b.RepoName), cmp.Compare(a.Target, b.Target))
 	})
@@ -218,8 +215,8 @@ func (c *cleanup) worktrees(ctx context.Context, sessions []domain.SessionRecord
 	return nil
 }
 
-func (s *Service) verifiedShips(ctx context.Context, run domain.FactoryRun) (map[string]domain.RunShipReceipt, error) {
-	ships := map[string]domain.RunShipReceipt{}
+func (s *Service) allEvidence(ctx context.Context, run domain.FactoryRun) ([]domain.RunEvidence, error) {
+	out := []domain.RunEvidence{}
 	for after := int64(-1); after < run.Version; {
 		page, err := s.store.PageRunEvidence(ctx, run.ID, after, 100)
 		if err != nil {
@@ -228,14 +225,20 @@ func (s *Service) verifiedShips(ctx context.Context, run domain.FactoryRun) (map
 		if len(page) == 0 {
 			break
 		}
-		for _, event := range page {
-			if event.Kind == "ship" && event.Ship != nil && event.Ship.Verified && event.Ship.Observed != nil {
-				ships[event.Ship.RepoName] = *event.Ship
-			}
-		}
+		out = append(out, page...)
 		after = page[len(page)-1].Version
 	}
-	return ships, nil
+	return out, nil
+}
+
+func verifiedShips(evidence []domain.RunEvidence) map[string]domain.RunShipReceipt {
+	ships := map[string]domain.RunShipReceipt{}
+	for _, event := range evidence {
+		if event.Kind == "ship" && event.Ship != nil && event.Ship.Verified && event.Ship.Observed != nil {
+			ships[event.Ship.RepoName] = *event.Ship
+		}
+	}
+	return ships
 }
 
 func (c *cleanup) branches(ctx context.Context, ships map[string]domain.RunShipReceipt) {
@@ -282,51 +285,70 @@ func (c *cleanup) branches(ctx context.Context, ships map[string]domain.RunShipR
 	}
 }
 
-// buildDir is one merged-build directory a run produced.
+// buildDir is one build output a verified build receipt names, newest receipt first.
 type buildDir struct {
 	path, sha string
-	modTime   time.Time
+	installed bool
 }
 
-// buildSource finds a run's merged-build directories. artifactBuilds scans the
-// run sessions' artifact folders until build receipts can name them directly.
+// buildSource finds the build outputs a run recorded.
 type buildSource interface {
-	builds(sessions []domain.SessionRecord) []buildDir
+	builds(evidence []domain.RunEvidence) []buildDir
 }
 
-type artifactBuilds struct{ dataDir string }
+// receiptBuilds reads verified build receipts. Each artifact's top-level entry in the
+// build session's artifact folder is one build output; the build named by a repository's
+// latest verified install receipt is the installed one.
+type receiptBuilds struct{ dataDir string }
 
-func (a artifactBuilds) builds(sessions []domain.SessionRecord) []buildDir {
-	found := []buildDir{}
-	for _, session := range sessions {
-		dir := sessionartifacts.Dir(a.dataDir, session.ID)
-		entries, err := os.ReadDir(dir)
-		if err != nil {
+func (r receiptBuilds) builds(evidence []domain.RunEvidence) []buildDir {
+	installed := map[string]string{}
+	for _, event := range evidence {
+		if event.Kind == "install" && event.Install != nil && event.Install.Verified {
+			installed[event.Install.RepoName] = event.Install.BuildReceiptID
+		}
+	}
+	root := filepath.Join(r.dataDir, "artifacts")
+	found, seen := []buildDir{}, map[string]int{}
+	for i := len(evidence) - 1; i >= 0; i-- {
+		event := evidence[i]
+		if event.Kind != "build" || event.Build == nil || !event.Build.Verified || !filepath.IsLocal(string(event.Build.SessionID)) {
 			continue
 		}
-		for _, entry := range entries {
-			if !buildDirName.MatchString(entry.Name()) {
+		isInstalled := installed[event.Build.RepoName] == event.ID
+		for _, artifact := range event.Build.Artifacts {
+			top, _, _ := strings.Cut(filepath.ToSlash(filepath.Clean(artifact.Path)), "/")
+			path := filepath.Join(sessionartifacts.Dir(r.dataDir, event.Build.SessionID), top)
+			if !filepath.IsLocal(artifact.Path) || !within([]string{root}, path) {
 				continue
 			}
-			path := filepath.Join(dir, entry.Name())
-			if info, err := os.Lstat(path); err == nil && info.IsDir() {
-				found = append(found, buildDir{path, strings.TrimPrefix(entry.Name(), "build-merged-"), info.ModTime()})
+			if at, ok := seen[path]; ok {
+				found[at].installed = found[at].installed || isInstalled
+				continue
 			}
+			info, err := os.Lstat(path)
+			if err != nil || info.Mode()&os.ModeSymlink != 0 {
+				continue
+			}
+			seen[path] = len(found)
+			found = append(found, buildDir{path: path, sha: event.Build.MergeSHA, installed: isInstalled})
 		}
 	}
 	return found
 }
 
-// builds keeps the two newest merged-build directories and offers the older ones.
-func (c *cleanup) builds(source buildSource, sessions []domain.SessionRecord) {
-	found := source.builds(sessions)
-	slices.SortFunc(found, func(a, b buildDir) int {
-		return cmp.Or(b.modTime.Compare(a.modTime), cmp.Compare(b.path, a.path))
-	})
-	for i, b := range found {
+// builds keeps the installed build plus the two newest other builds, and offers the older ones.
+func (c *cleanup) builds(source buildSource, evidence []domain.RunEvidence) {
+	kept := 0
+	for _, b := range source.builds(evidence) {
 		item := domain.RunCleanupItem{Kind: "build_dir", Target: b.path, SHA: b.sha, Classification: cleanupActive, Reason: "latest_build"}
-		if i >= keptBuilds {
+		switch {
+		case b.installed:
+			item.Reason = "installed_build"
+		case kept >= keptBuilds:
 			item.Classification, item.Reason = cleanupExpired, "older_build"
+		default:
+			kept++
 		}
 		c.add(item)
 	}
