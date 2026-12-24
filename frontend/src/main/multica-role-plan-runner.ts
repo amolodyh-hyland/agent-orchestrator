@@ -6,7 +6,7 @@ import type { PublicApiBinding } from "./multica-public-api";
 import type { MulticaPlanTarget, MulticaWriteClient, MulticaWriteFailure } from "./multica-write-client";
 import type { RolePlanJournal } from "./multica-role-plan-journal";
 import {
-	MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS, amendedRolePlan, rolePlanActive, rolePlanIntentHash, rolePlanIntentProblem, rolePlanPendingStep, rolePlanStepEnded, rolePlanStepReplaced,
+	MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS, rolePlanActive, rolePlanIntentHash, rolePlanIntentProblem, rolePlanStepEnded,
 	type RolePlanApproval, type RolePlanIntent, type RolePlanPauseReason, type RolePlanRecord, type RolePlanStepIntent,
 } from "./multica-role-plan";
 
@@ -15,13 +15,11 @@ export type RolePlanDraft = { projectId: string; sessionId: string; intent: Role
 export type RolePlanObservedIssue = AwarenessIssue & { creatorType: string; creatorId: string; createdAt: string };
 /** What Multica shows for a plan issue now. `issue` is null when the issue no longer exists. */
 export type RolePlanIssueObservation = { issue: RolePlanObservedIssue | null; runs: readonly AwarenessRun[] };
-/** A changed plan: `basedOn` is the intent hash the change was drafted against. */
-export type RolePlanChange = { basedOn: string; intent: RolePlanIntent; replaces: Readonly<Record<string, string>> };
 export type RolePlanWriteAccess = { actor: "user_confirmed"; confirmedTargets: MulticaPlanTarget[]; planIssueIds: string[] };
 
 export type RolePlanRunnerOptions = {
 	journal: RolePlanJournal;
-	confirmations: Pick<MainProcessDelegationAuthority, "rolePlanConfirmationProof" | "rolePlanAmendmentProof">;
+	confirmations: Pick<MainProcessDelegationAuthority, "rolePlanConfirmationProof">;
 	/** The role runs setting. Stop still works when it is off. */
 	enabled: () => boolean;
 	/** A write client for the plan's connection, or null when it or its consented credential is missing. */
@@ -43,9 +41,7 @@ export type MulticaRolePlanRunner = {
 		/** The single user confirmation for a whole plan: its steps, targets and limits. */
 		confirmFromUserAction(draft: RolePlanDraft, approved: RolePlanApproval): Promise<RolePlanRecord>;
 		stopFromUserAction(planId: string, approved: RolePlanApproval): Promise<RolePlanRecord>;
-		/** A diff confirmation: the changed plan replaces the confirmed one only through this. */
-		amendFromUserAction(planId: string, change: RolePlanChange, approved: RolePlanApproval): Promise<RolePlanRecord>;
-		/** Continues a paused plan whose pause no longer applies; anything that changed needs a diff confirmation instead. */
+		/** Continues a paused plan as confirmed; a moved target, a failed step or a failed parent needs a change or Stop instead. */
 		resumeFromUserAction(planId: string, approved: RolePlanApproval): Promise<RolePlanRecord>;
 		/** Ends a step Stop could not resolve, after the user dealt with it in Multica. */
 		resolveFromUserAction(planId: string, stepId: string, approved: RolePlanApproval): Promise<RolePlanRecord>;
@@ -310,13 +306,11 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 		return plan.steps[n].failureCode === RETRY_REQUESTED ? retryOrFail(plan, n) : plan;
 	}
 
-	// A step a diff confirmation replaced no longer holds its stage; its replacement does.
 	function openStage(plan: RolePlanRecord): number | undefined {
-		const open = plan.intent.steps.filter((_, n) => plan.steps[n].state !== "succeeded" && !rolePlanStepReplaced(plan.steps[n])).map((s) => s.stage);
+		const open = plan.intent.steps.filter((_, n) => plan.steps[n].state !== "succeeded").map((s) => s.stage);
 		return open.length ? Math.min(...open) : undefined;
 	}
-	const stageMembers = (plan: RolePlanRecord, stage: number) =>
-		plan.intent.steps.map((s, n) => ({ s, n })).filter(({ s, n }) => s.stage === stage && !rolePlanStepReplaced(plan.steps[n]));
+	const stageMembers = (plan: RolePlanRecord, stage: number) => plan.intent.steps.map((s, n) => ({ s, n })).filter(({ s }) => s.stage === stage);
 	const blocked = (plan: RolePlanRecord, stage: number) =>
 		stageMembers(plan, stage).some(({ n }) => plan.steps[n].state === "failed" || plan.steps[n].state === "cancelled");
 
@@ -447,8 +441,8 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 					confirmationId: by.id, confirmedBy: by.userId, confirmedAt: by.at,
 					intent, intentHash: rolePlanIntentHash(intent), version: 0, state: "running", pauseReason: "",
 					parent: { state: "pending", issueId: "", identifier: "", attempts: 0, firstAttemptAt: "" },
-					steps: intent.steps.map((s) => rolePlanPendingStep(s.id)),
-					failures: [], edits: [], stop: null, amendments: [],
+					steps: intent.steps.map((s) => ({ id: s.id, state: "pending", issueId: "", identifier: "", delegationRequestId: "", attempts: 0, retries: 0, lastRunId: "", failureCode: "", firstAttemptAt: "" })),
+					failures: [], edits: [], stop: null,
 				};
 				return verify(await journal.reserve(record, options.confirmations.rolePlanConfirmationProof(record)));
 			},
@@ -458,17 +452,6 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 				if (!rolePlanActive(plan)) return plan;
 				if (plan.state !== "stopping") plan = await update(plan, (next) => { next.state = "stopping"; next.pauseReason = ""; next.stop = by; });
 				return stopPass(plan);
-			}),
-			amendFromUserAction: (planId, change, approved) => serial(planId, async () => {
-				if (!options.enabled()) throw new Error("role_runs_disabled");
-				const by = approval(approved);
-				const plan = await load(planId);
-				if (plan.intentHash !== change.basedOn) throw new Error("plan_changed");
-				const next = amendedRolePlan(plan, change.intent, change.replaces, by);
-				// Every step that has not started is checked against the role map it would run with.
-				const waiting = next.intent.steps.filter((_, n) => next.steps[n].state === "pending");
-				if (waiting.length && (await options.targetsCurrent(next.projectId, next.intent, waiting)) !== true) throw new Error("target_changed");
-				return verify(await journal.amend(next, options.confirmations.rolePlanAmendmentProof(next)));
 			}),
 			resumeFromUserAction: (planId, approved) => serial(planId, async () => {
 				if (!options.enabled()) throw new Error("role_runs_disabled");

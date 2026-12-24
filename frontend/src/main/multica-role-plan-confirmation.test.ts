@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import type { RolePlanDraftInput, RolePlanPreview, RolePlanResult, RolePlanView } from "../shared/multica-role-plan-confirmation";
-import { amendedRolePlan, MULTICA_ROLE_PLAN_DEFAULT_LIMITS, rolePlanIntentHash, rolePlanPendingStep, type RolePlanIntent, type RolePlanRecord } from "./multica-role-plan";
+import type { RolePlanConfirmResult, RolePlanDraftInput, RolePlanPreview, RolePlanPreviewResult } from "../shared/multica-role-plan-confirmation";
+import { MULTICA_ROLE_PLAN_DEFAULT_LIMITS, rolePlanIntentHash, type RolePlanIntent, type RolePlanRecord } from "./multica-role-plan";
 import { createRolePlanConfirmationFlow, rolePlanTargetsMatch, type RolePlanConfirmKind, type RolePlanRoleMapping } from "./multica-role-plan-confirmation";
 
 const WS = "11111111-1111-4111-8111-111111111111";
@@ -33,7 +33,8 @@ function harness() {
 		planId: `plan-${plans.size + 1}`, projectId, sessionId, confirmationId: "c", confirmedBy: userId, confirmedAt: "2026-12-24T09:00:00.000Z",
 		intent, intentHash: rolePlanIntentHash(intent), version: 1, state: "running", pauseReason: "",
 		parent: { state: "pending", issueId: "", identifier: "", attempts: 0, firstAttemptAt: "" },
-		steps: intent.steps.map((s) => rolePlanPendingStep(s.id)), failures: [], edits: [], stop: null, amendments: [],
+		steps: intent.steps.map((s) => ({ id: s.id, state: "pending", issueId: "", identifier: "", delegationRequestId: "", attempts: 0, retries: 0, lastRunId: "", failureCode: "", firstAttemptAt: "" })),
+		failures: [], edits: [], stop: null,
 	});
 	const human = {
 		confirmFromUserAction: vi.fn(async (d: { projectId: string; sessionId: string; intent: RolePlanIntent }, approval: { userId: string }) => {
@@ -41,13 +42,6 @@ function harness() {
 			const plan = record(d.projectId, d.sessionId, d.intent, approval.userId);
 			plans.set(plan.planId, plan);
 			return structuredClone(plan);
-		}),
-		amendFromUserAction: vi.fn(async (planId: string, change: { basedOn: string; intent: RolePlanIntent; replaces: Record<string, string> }, approval: { id: string; userId: string; at: string }) => {
-			const plan = plans.get(planId)!;
-			if (plan.intentHash !== change.basedOn) throw new Error("plan_changed");
-			const next = { ...amendedRolePlan(plan, change.intent, change.replaces, approval), version: plan.version + 1 };
-			plans.set(planId, next);
-			return structuredClone(next);
 		}),
 		stopFromUserAction: vi.fn(async (planId: string) => structuredClone(plans.get(planId)!)),
 		resumeFromUserAction: vi.fn(async (planId: string) => structuredClone(plans.get(planId)!)),
@@ -66,10 +60,7 @@ function harness() {
 	let enabled = true;
 	const flow = createRolePlanConfirmationFlow({
 		runner: { human: human as never, advance: advance as never },
-		journal: {
-			get: async (id) => structuredClone(plans.get(id) ?? null),
-			listActive: async () => [...plans.values()].filter((p) => p.state !== "stopped" && p.state !== "completed").map((p) => structuredClone(p)),
-		},
+		journal: { get: async (id) => structuredClone(plans.get(id) ?? null) },
 		enabled: () => enabled,
 		roles: async () => structuredClone(roles),
 		sessionProject: async (sessionId) => (sessionId === "session-1" || sessionId === "session-2" ? "project-1" : "project-2"),
@@ -89,24 +80,24 @@ function harness() {
 	};
 }
 
-const previewOf = (result: RolePlanResult): RolePlanPreview => {
-	if (!result.ok || !("preview" in result)) throw new Error(`no preview: ${JSON.stringify(result)}`);
+const previewOf = (result: RolePlanPreviewResult): RolePlanPreview => {
+	if (!result.ok) throw new Error(`no preview: ${JSON.stringify(result)}`);
 	return result.preview;
 };
-const planOf = (result: RolePlanResult): RolePlanView => {
-	if (!result.ok || !("plan" in result)) throw new Error(`no plan: ${JSON.stringify(result)}`);
-	return result.plan;
+const planOf = (result: RolePlanConfirmResult): string => {
+	if (!result.ok) throw new Error(`no plan: ${JSON.stringify(result)}`);
+	return result.planId;
 };
 
 describe("role plan native confirmation", () => {
 	it("starts a plan only after the native dialog confirms the exact preview, once", async () => {
 		const h = harness();
-		const preview = previewOf(await h.flow.preview({ kind: "create", draft: draft() }));
+		const preview = previewOf(await h.flow.preview(draft()));
 		expect(h.confirm).not.toHaveBeenCalled();
-		expect(preview.steps.map((s) => [s.id, s.targetType, s.targetLabel, s.change])).toEqual([["design", "agent", "Design  agent", "added"], ["build", "squad", "Build squad", "added"]]);
+		expect(preview.steps.map((s) => [s.id, s.targetType, s.targetLabel])).toEqual([["design", "agent", "Design  agent"], ["build", "squad", "Build squad"]]);
 
 		expect(await h.flow.confirmFromRendererAction(preview.id, "f".repeat(64))).toEqual({ ok: false, code: "confirmation_required" });
-		const plan = planOf(await h.flow.confirmFromRendererAction(preview.id, preview.hash));
+		const planId = planOf(await h.flow.confirmFromRendererAction(preview.id, preview.hash));
 		expect(h.events).toEqual(["dialog:create", "runner"]);
 		const [kind, detail] = h.confirm.mock.calls[0];
 		expect(kind).toBe("create");
@@ -115,7 +106,7 @@ describe("role plan native confirmation", () => {
 		expect(approval.userId).toBe(MEMBER);
 		expect(submitted.intent.binding).toEqual({ serverKey: "local", origin: ORIGIN, workspaceId: WS });
 		expect(submitted.intent.steps.map((s) => [s.kind, s.targetId])).toEqual([["issue", DESIGNER], ["issue", SQUAD]]);
-		expect(h.advance).toHaveBeenCalledWith(plan.planId);
+		expect(h.advance).toHaveBeenCalledWith(planId);
 
 		expect(await h.flow.confirmFromRendererAction(preview.id, preview.hash)).toEqual({ ok: false, code: "confirmation_required" });
 		expect(h.human.confirmFromUserAction).toHaveBeenCalledOnce();
@@ -124,21 +115,21 @@ describe("role plan native confirmation", () => {
 	it("does nothing when the dialog is cancelled, the preview expired or was replaced", async () => {
 		const h = harness();
 		h.answer(false);
-		const cancelled = previewOf(await h.flow.preview({ kind: "create", draft: draft() }));
+		const cancelled = previewOf(await h.flow.preview(draft()));
 		expect(await h.flow.confirmFromRendererAction(cancelled.id, cancelled.hash)).toEqual({ ok: false, code: "cancelled" });
 		h.answer(true);
-		const expired = previewOf(await h.flow.preview({ kind: "create", draft: draft() }));
+		const expired = previewOf(await h.flow.preview(draft()));
 		h.tick(121_000);
 		expect(await h.flow.confirmFromRendererAction(expired.id, expired.hash)).toEqual({ ok: false, code: "confirmation_required" });
-		const first = previewOf(await h.flow.preview({ kind: "create", draft: draft() }));
-		previewOf(await h.flow.preview({ kind: "create", draft: draft({ title: "Other" }) }));
+		const first = previewOf(await h.flow.preview(draft()));
+		previewOf(await h.flow.preview(draft({ title: "Other" })));
 		expect(await h.flow.confirmFromRendererAction(first.id, first.hash)).toEqual({ ok: false, code: "confirmation_required" });
 		expect(h.human.confirmFromUserAction).not.toHaveBeenCalled();
 	});
 
 	it("refuses a role map that changed while the dialog was open", async () => {
 		const h = harness();
-		const preview = previewOf(await h.flow.preview({ kind: "create", draft: draft() }));
+		const preview = previewOf(await h.flow.preview(draft()));
 		h.onConfirm(() => h.setRoles(roleMap().map((r) => (r.role === "Builder" ? { ...r, targetId: DESIGNER } : r))));
 		expect(await h.flow.confirmFromRendererAction(preview.id, preview.hash)).toEqual({ ok: false, code: "target_changed" });
 		expect(h.human.confirmFromUserAction).not.toHaveBeenCalled();
@@ -147,78 +138,52 @@ describe("role plan native confirmation", () => {
 	it("refuses drafts that do not map cleanly onto one server and workspace", async () => {
 		const h = harness();
 		const code = async (input: unknown) => (await h.flow.preview(input) as { code?: string }).code;
-		expect(await code({ kind: "create", draft: draft({ sessionId: "session-9" }) })).toBe("session_mismatch");
-		expect(await code({ kind: "create", draft: draft({ steps: [{ id: "x", stage: 1, role: "Tester", title: "T", brief: "B" }] }) })).toBe("role_unmapped");
+		expect(await code(draft({ sessionId: "session-9" }))).toBe("session_mismatch");
+		expect(await code(draft({ steps: [{ id: "x", stage: 1, role: "Tester", title: "T", brief: "B" }] }))).toBe("role_unmapped");
 		h.setRoles(roleMap().map((r) => (r.role === "Builder" ? { ...r, workspaceId: OTHER_WS } : r)));
-		expect(await code({ kind: "create", draft: draft() })).toBe("mixed_targets");
+		expect(await code(draft())).toBe("mixed_targets");
 		h.setRoles(roleMap());
-		expect(await code({ kind: "create", draft: { ...draft(), extra: true } })).toBe("invalid_plan");
+		expect(await code({ ...draft(), extra: true })).toBe("invalid_plan");
 		h.setMember(null);
-		expect(await code({ kind: "create", draft: draft() })).toBe("no_credential");
+		expect(await code(draft())).toBe("no_credential");
 		h.disable();
-		expect(await code({ kind: "create", draft: draft() })).toBe("role_runs_disabled");
+		expect(await code(draft())).toBe("role_runs_disabled");
 		expect(h.confirm).not.toHaveBeenCalled();
 	});
 
-	it("shows a changed plan as a diff and refuses it until that diff is confirmed", async () => {
+	it("runs Stop, Resume and Resolve only after their own native confirmation of the plan the button showed", async () => {
 		const h = harness();
-		const created = previewOf(await h.flow.preview({ kind: "create", draft: draft() }));
-		const plan = planOf(await h.flow.confirmFromRendererAction(created.id, created.hash));
-		h.plans.get(plan.planId)!.steps[0].state = "running";
-		const change = {
-			planId: plan.planId, basedOn: plan.intentHash, limits: { ...MULTICA_ROLE_PLAN_DEFAULT_LIMITS, maxConcurrentRuns: 2 }, replaces: {},
-			steps: [
-				{ id: "design", stage: 1, role: "Designer", title: "Edited after start", brief: "Ignored" },
-				{ id: "build", stage: 2, role: "Builder", title: "Build it", brief: "Implement the new design." },
-				{ id: "qa", stage: 3, role: "Designer", title: "Check it", brief: "Review the build." },
-			],
-		};
-		expect(await h.flow.preview({ kind: "amend", change: { ...change, basedOn: "0".repeat(64) } })).toEqual({ ok: false, code: "plan_changed" });
-		const diff = previewOf(await h.flow.preview({ kind: "amend", change }));
-		expect(diff.steps.map((s) => [s.id, s.change])).toEqual([["design", "unchanged"], ["build", "changed"], ["qa", "added"]]);
-		expect(diff.steps[0].title).toBe("Design it");
-		expect(diff.limitsChanged).toBe(true);
-		expect(h.human.amendFromUserAction).not.toHaveBeenCalled();
-
-		const amended = planOf(await h.flow.confirmFromRendererAction(diff.id, diff.hash));
-		expect(h.confirm.mock.calls.at(-1)![0]).toBe("amend");
-		expect(h.confirm.mock.calls.at(-1)![1]).toContain("1 added, 1 changed, 0 removed; limits changed");
-		expect(h.human.amendFromUserAction.mock.calls[0][1].basedOn).toBe(plan.intentHash);
-		expect(amended.steps.map((s) => s.id)).toEqual(["design", "build", "qa"]);
-	});
-
-	it("runs Stop, Resume and Resolve only after their own native confirmation of the current plan", async () => {
-		const h = harness();
-		const created = previewOf(await h.flow.preview({ kind: "create", draft: draft() }));
-		const plan = planOf(await h.flow.confirmFromRendererAction(created.id, created.hash));
+		const created = previewOf(await h.flow.preview(draft()));
+		const planId = planOf(await h.flow.confirmFromRendererAction(created.id, created.hash));
+		const version = h.plans.get(planId)!.version;
 
 		h.answer(false);
-		expect(await h.flow.actionFromRendererAction({ action: "stop", planId: plan.planId })).toEqual({ ok: false, code: "cancelled" });
+		expect(await h.flow.actionFromRendererAction({ action: "stop", planId, version })).toEqual({ planId, action: "stop", result: { ok: false, code: "cancelled" } });
 		expect(h.human.stopFromUserAction).not.toHaveBeenCalled();
 		h.answer(true);
-		h.onConfirm(() => { h.plans.get(plan.planId)!.version += 1; });
-		expect(await h.flow.actionFromRendererAction({ action: "resume", planId: plan.planId })).toEqual({ ok: false, code: "plan_changed" });
+		const calls = h.confirm.mock.calls.length;
+		expect(await h.flow.actionFromRendererAction({ action: "stop", planId, version: version - 1 })).toEqual({ planId, action: "stop", result: { ok: false, code: "plan_changed" } });
+		expect(h.confirm.mock.calls).toHaveLength(calls);
+		h.onConfirm(() => { h.plans.get(planId)!.version += 1; });
+		expect(await h.flow.actionFromRendererAction({ action: "resume", planId, version })).toEqual({ planId, action: "resume", result: { ok: false, code: "plan_changed" } });
 		expect(h.human.resumeFromUserAction).not.toHaveBeenCalled();
 		h.onConfirm(() => undefined);
 
-		planOf(await h.flow.actionFromRendererAction({ action: "resolve", planId: plan.planId, stepId: "build" }));
+		const current = h.plans.get(planId)!.version;
+		expect(await h.flow.actionFromRendererAction({ action: "resolve", planId, version: current, stepId: "build" })).toEqual({ planId, action: "resolve", stepId: "build", result: { ok: true } });
 		expect(h.confirm.mock.calls.at(-1)![0]).toBe("resolve");
 		expect(h.confirm.mock.calls.at(-1)![1]).toContain("Step build");
-		expect(h.human.resolveFromUserAction).toHaveBeenCalledWith(plan.planId, "build", expect.objectContaining({ userId: MEMBER }));
-		planOf(await h.flow.actionFromRendererAction({ action: "stop", planId: plan.planId }));
+		expect(h.human.resolveFromUserAction).toHaveBeenCalledWith(planId, "build", expect.objectContaining({ userId: MEMBER }));
+		h.human.resumeFromUserAction.mockRejectedValueOnce(new Error("target_changed"));
+		expect(await h.flow.actionFromRendererAction({ action: "resume", planId, version: current })).toEqual({ planId, action: "resume", result: { ok: false, code: "target_changed" } });
+		expect(await h.flow.actionFromRendererAction({ action: "stop", planId, version: current })).toEqual({ planId, action: "stop", result: { ok: true } });
 		expect(h.human.stopFromUserAction).toHaveBeenCalledOnce();
 	});
 
-	it("lists only the session's active plans", async () => {
+	it("offers only the roles the project maps to a target", async () => {
 		const h = harness();
-		for (const sessionId of ["session-1", "session-2"]) {
-			const p = previewOf(await h.flow.preview({ kind: "create", draft: draft({ sessionId }) }));
-			planOf(await h.flow.confirmFromRendererAction(p.id, p.hash));
-		}
 		h.setRoles([...roleMap(), { role: "Tester" }]);
-		const listed = await h.flow.list("project-1", "session-2");
-		expect(listed.ok && listed.plans.map((p) => p.sessionId)).toEqual(["session-2"]);
-		expect(listed.ok && listed.roles).toEqual([{ role: "Designer", targetLabel: "Design  agent" }, { role: "Builder", targetLabel: "Build squad" }]);
+		expect(await h.flow.roles("project-1")).toEqual({ ok: true, roles: [{ role: "Designer", targetLabel: "Design  agent" }, { role: "Builder", targetLabel: "Build squad" }] });
 	});
 });
 

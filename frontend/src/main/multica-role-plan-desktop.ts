@@ -10,9 +10,10 @@ import type { MulticaCredentials } from "./multica-credentials";
 import type { PublicApiBinding } from "./multica-public-api";
 import { createRolePlanConfirmationFlow, rolePlanTargetsMatch, type RolePlanConfirmKind, type RolePlanRoleMapping } from "./multica-role-plan-confirmation";
 import { registerRolePlanConfirmationIpc } from "./multica-role-plan-confirmation-ipc";
-import { createDaemonRolePlanJournal } from "./multica-role-plan-journal";
+import { createDaemonRolePlanJournal, type RolePlanJournal } from "./multica-role-plan-journal";
 import { createMulticaRolePlanReads, type RolePlanConnection } from "./multica-role-plan-reads";
 import { createMulticaRolePlanRunner } from "./multica-role-plan-runner";
+import type { RolePlanRecord } from "./multica-role-plan";
 import type { MulticaWatchConfigStore, WatchServer } from "./multica-watch-config";
 import { createMulticaWriteClient } from "./multica-write-client";
 
@@ -42,6 +43,21 @@ export function rolePlanRolesOf(body: unknown): RolePlanRoleMapping[] | null {
 	}));
 }
 
+/** The journal, reporting each plan that a reserve or save actually wrote. A listener failure never fails the write. */
+export function rolePlanJournalWithChanges(journal: RolePlanJournal, onChanged: ((projectId: string, sessionId: string) => void) | undefined): RolePlanJournal {
+	if (!onChanged) return journal;
+	const written = (saved: RolePlanRecord) => {
+		try { onChanged(saved.projectId, saved.sessionId); } catch { /* the panel refetches on its next change */ }
+		return saved;
+	};
+	return {
+		get: (planId) => journal.get(planId),
+		listActive: () => journal.listActive(),
+		reserve: async (record, proof) => written(await journal.reserve(record, proof)),
+		save: async (record) => written(await journal.save(record)),
+	};
+}
+
 export function registerDesktopRolePlans(options: {
 	ipcMain: IpcMain; shellWebContents: WebContents;
 	authority: MainProcessDelegationAuthority; credentials: MulticaCredentials;
@@ -51,6 +67,8 @@ export function registerDesktopRolePlans(options: {
 	fetch: typeof fetch;
 	enabled: () => boolean;
 	confirm: (kind: RolePlanConfirmKind, detail: string) => Promise<boolean>;
+	/** Called after every journal write, so the session's role run panel can refetch. */
+	onChanged?: (projectId: string, sessionId: string) => void;
 	tickMs?: number;
 }) {
 	let disposed = false;
@@ -70,7 +88,7 @@ export function registerDesktopRolePlans(options: {
 	async function roles(projectId: string) {
 		try { return rolePlanRolesOf(await daemonJSON(`/api/v1/projects/${encodeURIComponent(projectId)}`)); } catch { return null; }
 	}
-	const journal = createDaemonRolePlanJournal(options.daemonOrigin, options.authority, options.daemonFetch);
+	const journal = rolePlanJournalWithChanges(createDaemonRolePlanJournal(options.daemonOrigin, options.authority, options.daemonFetch), options.onChanged);
 	const reads = createMulticaRolePlanReads({
 		connection: async (binding) => rolePlanConnection(await refresh(), binding), credentials: options.credentials, fetch: options.fetch,
 	});

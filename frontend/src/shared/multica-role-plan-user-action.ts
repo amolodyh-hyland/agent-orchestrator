@@ -1,5 +1,7 @@
 import { ROLE_PLAN_ACTION_CLICK, ROLE_PLAN_CONFIRM_CLICK, type RolePlanAction } from "./multica-role-plan-confirmation";
 
+const VERSION = /^(0|[1-9][0-9]{0,8})$/;
+
 /** Forwards only trusted, user-activated clicks on enabled role plan buttons: script in the page cannot confirm a plan. */
 export function installRolePlanUserAction(doc: Document, invoke: (channel: string, input: { id: string; hash: string } | RolePlanAction) => Promise<unknown>) {
 	doc.addEventListener("click", (event) => {
@@ -13,9 +15,11 @@ export function installRolePlanUserAction(doc: Document, invoke: (channel: strin
 		}
 		const button = event.target.closest<HTMLButtonElement>("button[data-role-plan-action]");
 		const planId = button?.dataset.rolePlanId;
-		if (!button || button.disabled || !planId) return;
+		const rawVersion = button?.dataset.rolePlanVersion;
+		if (!button || button.disabled || !planId || !rawVersion || !VERSION.test(rawVersion)) return;
+		const version = Number(rawVersion);
 		const action = button.dataset.rolePlanAction;
-		if (action === "stop" || action === "resume") void invoke(ROLE_PLAN_ACTION_CLICK, { action, planId });
-		else if (action === "resolve" && button.dataset.rolePlanStepId) void invoke(ROLE_PLAN_ACTION_CLICK, { action, planId, stepId: button.dataset.rolePlanStepId });
+		if (action === "stop" || action === "resume") void invoke(ROLE_PLAN_ACTION_CLICK, { action, planId, version });
+		else if (action === "resolve" && button.dataset.rolePlanStepId) void invoke(ROLE_PLAN_ACTION_CLICK, { action, planId, version, stepId: button.dataset.rolePlanStepId });
 	}, true);
 }

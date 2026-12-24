@@ -21,7 +21,6 @@ type MulticaRolePlanJournal interface {
 	ListActiveMulticaRolePlans(context.Context) ([]domain.MulticaRolePlanRecord, error)
 	ReserveMulticaRolePlan(context.Context, domain.MulticaRolePlanRecord) (domain.MulticaRolePlanRecord, error)
 	SaveMulticaRolePlan(context.Context, domain.MulticaRolePlanRecord) (domain.MulticaRolePlanRecord, error)
-	AmendMulticaRolePlan(context.Context, domain.MulticaRolePlanRecord) (domain.MulticaRolePlanRecord, error)
 }
 
 func mountMulticaRolePlanJournal(r chi.Router, journal MulticaRolePlanJournal, authority *delegationauth.Authority) {
@@ -53,10 +52,6 @@ func mountMulticaRolePlanJournal(r chi.Router, journal MulticaRolePlanJournal, a
 			envelope.WriteJSON(w, http.StatusForbidden, map[string]string{"status": "confirmation_required"})
 			return
 		}
-		if body.Operation == "amend" && !authority.ConfirmRolePlanAmendment(body.Record, body.ConfirmationProof) {
-			envelope.WriteJSON(w, http.StatusForbidden, map[string]string{"status": "confirmation_required"})
-			return
-		}
 		var result any
 		var err error
 		switch body.Operation {
@@ -68,8 +63,6 @@ func mountMulticaRolePlanJournal(r chi.Router, journal MulticaRolePlanJournal, a
 			result, err = journal.ReserveMulticaRolePlan(req.Context(), body.Record)
 		case "save":
 			result, err = journal.SaveMulticaRolePlan(req.Context(), body.Record)
-		case "amend":
-			result, err = journal.AmendMulticaRolePlan(req.Context(), body.Record)
 		default:
 			err = domain.ErrDelegationInvalid
 		}

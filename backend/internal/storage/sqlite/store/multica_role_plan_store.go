@@ -106,16 +106,6 @@ func (s *Store) ReserveMulticaRolePlan(ctx context.Context, record domain.Multic
 // Confirmed intent, created issues and ended steps cannot change, and an
 // ended plan accepts no further writes.
 func (s *Store) SaveMulticaRolePlan(ctx context.Context, record domain.MulticaRolePlanRecord) (domain.MulticaRolePlanRecord, error) {
-	return s.writeMulticaRolePlan(ctx, record, domain.MulticaRolePlanRecord.FollowsRolePlan)
-}
-
-// AmendMulticaRolePlan records one diff confirmation: only steps that have not
-// started change, and the previous intent hash is kept in the amendment.
-func (s *Store) AmendMulticaRolePlan(ctx context.Context, record domain.MulticaRolePlanRecord) (domain.MulticaRolePlanRecord, error) {
-	return s.writeMulticaRolePlan(ctx, record, domain.MulticaRolePlanRecord.AmendsRolePlan)
-}
-
-func (s *Store) writeMulticaRolePlan(ctx context.Context, record domain.MulticaRolePlanRecord, allowed func(old, next domain.MulticaRolePlanRecord) bool) (domain.MulticaRolePlanRecord, error) {
 	normalized, err := record.Normalize()
 	if err != nil {
 		return record, err
@@ -135,7 +125,7 @@ func (s *Store) writeMulticaRolePlan(ctx context.Context, record domain.MulticaR
 	if err != nil {
 		return record, err
 	}
-	if old.Version != record.Version || !allowed(old, record) {
+	if old.Version != record.Version || !old.FollowsRolePlan(record) {
 		return record, domain.ErrDelegationConflict
 	}
 	record.Version++

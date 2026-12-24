@@ -16,8 +16,7 @@ const SQUAD = "66666666-6666-4666-8666-666666666666";
 const MEMBER = "99999999-9999-4999-8999-999999999999";
 const APPROVAL = { id: "plan-approval-1", userId: "user-1", at: "2026-12-24T09:00:00.000Z" };
 const STOP = { id: "stop-1", userId: "user-1", at: "2026-12-24T10:00:00.000Z" };
-const AMEND = { id: "amend-1", userId: "user-1", at: "2026-12-24T09:30:00.000Z" };
-const OTHER_SQUAD = "77777777-7777-4777-8777-777777777777";
+const RESUME = { id: "resume-1", userId: "user-1", at: "2026-12-24T09:30:00.000Z" };
 
 function intent(limits: Partial<RolePlanLimits> = {}): RolePlanIntent {
 	const value = fixture().intent;
@@ -45,14 +44,6 @@ function memoryJournal() {
 			plans.set(record.planId, next);
 			return structuredClone(next);
 		},
-		amend: vi.fn(async (record: RolePlanRecord, proof: string) => {
-			expect(proof).toBe("e".repeat(64));
-			const stored = plans.get(record.planId);
-			if (!stored || stored.version !== record.version || record.amendments.length !== stored.amendments.length + 1 || record.amendments.at(-1)?.previousHash !== stored.intentHash) throw new Error("journal_conflict");
-			const next = { ...structuredClone(record), version: record.version + 1 };
-			plans.set(record.planId, next);
-			return structuredClone(next);
-		}),
 	};
 	return { journal, plans };
 }
@@ -128,7 +119,7 @@ function harness(overrides: Partial<RolePlanRunnerOptions> = {}, journalState = 
 	const childrenReadable = { value: true };
 	const runner = createMulticaRolePlanRunner({
 		journal: journalState.journal,
-		confirmations: { rolePlanConfirmationProof: () => "f".repeat(64), rolePlanAmendmentProof: () => "e".repeat(64) },
+		confirmations: { rolePlanConfirmationProof: () => "f".repeat(64) },
 		enabled: () => enabled,
 		writeClient,
 		observeIssue: async (_binding, id) => structuredClone(issues.get(id) ?? { issue: null, runs: [] }),
@@ -221,7 +212,6 @@ describe("role plan runner", () => {
 		expect(next.failures).toHaveLength(2);
 		// The free retry ran under the plan confirmation alone.
 		expect(h.journal.journal.reserve).toHaveBeenCalledTimes(1);
-		expect(h.journal.journal.amend).not.toHaveBeenCalled();
 	});
 
 	it("trips the breaker and stops retrying", async () => {
@@ -442,69 +432,31 @@ describe("role plan runner", () => {
 		expect(await h2.runner.advance(p2.planId)).toMatchObject({ state: "paused", pauseReason: "breaker" });
 	});
 
-	it("refuses a changed role target until the diff is confirmed, then runs the confirmed change", async () => {
-		const { h, plan } = await started();
-		h.setIssue(h.stepIssue(plan, "design"), { status: "done", statusCategory: "done" });
-		h.finishDelegation(plan.steps[1].delegationRequestId, "completed");
-		h.targetsCurrent.mockResolvedValueOnce(false);
-		const paused = await h.runner.advance(plan.planId);
-		expect(paused).toMatchObject({ state: "paused", pauseReason: "target_changed" });
-		h.targetsCurrent.mockResolvedValueOnce(false);
-		await expect(h.runner.human.resumeFromUserAction(plan.planId, AMEND)).rejects.toThrow("target_changed");
-
-		const changed = structuredClone(paused.intent);
-		changed.steps[2] = { ...changed.steps[2], targetId: OTHER_SQUAD, targetLabel: "Other squad" };
-		await expect(h.runner.human.amendFromUserAction(plan.planId, { basedOn: "0".repeat(64), intent: changed, replaces: {} }, AMEND)).rejects.toThrow("plan_changed");
-		const rewritten = structuredClone(changed);
-		rewritten.steps[0] = { ...rewritten.steps[0], brief: "Something else" };
-		await expect(h.runner.human.amendFromUserAction(plan.planId, { basedOn: paused.intentHash, intent: rewritten, replaces: {} }, AMEND)).rejects.toThrow("step_started");
-		h.setEnabled(false);
-		await expect(h.runner.human.amendFromUserAction(plan.planId, { basedOn: paused.intentHash, intent: changed, replaces: {} }, AMEND)).rejects.toThrow("role_runs_disabled");
-		h.setEnabled(true);
-		expect(h.creates.map((c) => c.title)).not.toContain("Build the export button");
-
-		const amended = await h.runner.human.amendFromUserAction(plan.planId, { basedOn: paused.intentHash, intent: changed, replaces: {} }, AMEND);
-		expect(amended).toMatchObject({ state: "running", pauseReason: "", amendments: [{ confirmationId: "amend-1", confirmedBy: "user-1", previousHash: paused.intentHash }] });
-		expect(amended.confirmationId).toBe("plan-approval-1");
-		await h.runner.advance(plan.planId);
-		expect(h.creates.at(-1)).toMatchObject({ title: "Build the export button", assignee: { type: "squad", id: OTHER_SQUAD } });
-		expect(h.accesses.at(-1)?.confirmedTargets).toEqual([{ type: "agent", id: DESIGNER }, { type: "squad", id: OTHER_SQUAD }]);
-	});
-
-	it("continues a failed stage only once a diff confirmation replaces the failed step", async () => {
-		const { h, plan } = await started({ freeRetries: 0 });
-		const design = h.stepIssue(plan, "design");
-		h.setIssue(design, {}, [run("run-1", design, "failed", "2026-12-24T09:02:00Z")]);
-		const paused = await h.runner.advance(plan.planId);
-		expect(paused).toMatchObject({ state: "paused", pauseReason: "step_failed" });
-		await expect(h.runner.human.resumeFromUserAction(plan.planId, AMEND)).rejects.toThrow("step_failed");
-
-		const changed = structuredClone(paused.intent);
-		changed.steps.splice(1, 0, { ...changed.steps[0], id: "design-2", title: "Design the export button again" });
-		await expect(h.runner.human.amendFromUserAction(plan.planId, { basedOn: paused.intentHash, intent: changed, replaces: { research: "design-2" } }, AMEND)).rejects.toThrow("invalid_replacement");
-		const amended = await h.runner.human.amendFromUserAction(plan.planId, { basedOn: paused.intentHash, intent: changed, replaces: { design: "design-2" } }, AMEND);
-		expect(amended.steps.map((s) => [s.id, s.state, s.replacedBy])).toEqual([["design", "failed", "design-2"], ["design-2", "pending", ""], ["research", "running", ""], ["build", "pending", ""]]);
-		let next = await h.runner.advance(plan.planId);
-		expect(h.creates.at(-1)).toMatchObject({ title: "Design the export button again", assignee: { type: "agent", id: DESIGNER } });
-		h.setIssue(h.stepIssue(next, "design-2"), { status: "done", statusCategory: "done" });
-		h.finishDelegation(next.steps[2].delegationRequestId, "completed");
-		next = await h.runner.advance(plan.planId);
-		expect(h.creates.at(-1)).toMatchObject({ title: "Build the export button" });
-		h.setIssue(h.stepIssue(next, "build"), { status: "done", statusCategory: "done" });
-		expect((await h.runner.advance(plan.planId)).state).toBe("completed");
-	});
-
 	it("resumes a paused plan once its role targets are current again", async () => {
 		const { h, plan } = await started();
 		h.setIssue(h.stepIssue(plan, "design"), { status: "done", statusCategory: "done" });
 		h.finishDelegation(plan.steps[1].delegationRequestId, "completed");
 		h.targetsCurrent.mockResolvedValueOnce(false);
 		await h.runner.advance(plan.planId);
-		const resumed = await h.runner.human.resumeFromUserAction(plan.planId, AMEND);
+		h.targetsCurrent.mockResolvedValueOnce(false);
+		await expect(h.runner.human.resumeFromUserAction(plan.planId, RESUME)).rejects.toThrow("target_changed");
+		h.setEnabled(false);
+		await expect(h.runner.human.resumeFromUserAction(plan.planId, RESUME)).rejects.toThrow("role_runs_disabled");
+		h.setEnabled(true);
+		expect(h.creates.map((c) => c.title)).not.toContain("Build the export button");
+		const resumed = await h.runner.human.resumeFromUserAction(plan.planId, RESUME);
 		expect(resumed.state).toBe("running");
 		expect(h.creates.at(-1)).toMatchObject({ title: "Build the export button", assignee: { type: "squad", id: SQUAD } });
-		await expect(h.runner.human.resumeFromUserAction(plan.planId, AMEND)).rejects.toThrow("plan_not_paused");
-		await expect(h.runner.human.resolveFromUserAction(plan.planId, "build", AMEND)).rejects.toThrow("step_not_unresolved");
+		await expect(h.runner.human.resumeFromUserAction(plan.planId, RESUME)).rejects.toThrow("plan_not_paused");
+		await expect(h.runner.human.resolveFromUserAction(plan.planId, "build", RESUME)).rejects.toThrow("step_not_unresolved");
+	});
+
+	it("does not resume past a failed step", async () => {
+		const { h, plan } = await started({ freeRetries: 0 });
+		const design = h.stepIssue(plan, "design");
+		h.setIssue(design, {}, [run("run-1", design, "failed", "2026-12-24T09:02:00Z")]);
+		expect(await h.runner.advance(plan.planId)).toMatchObject({ state: "paused", pauseReason: "step_failed" });
+		await expect(h.runner.human.resumeFromUserAction(plan.planId, RESUME)).rejects.toThrow("step_failed");
 	});
 
 	it("lets the user resolve a step Stop could not, and only such a step", async () => {
@@ -520,8 +472,8 @@ describe("role plan runner", () => {
 		let stopped = await h.runner.human.stopFromUserAction(plan.planId, STOP);
 		stopped = await h.runner.advance(plan.planId);
 		expect(stopped).toMatchObject({ state: "stopping", steps: [expect.objectContaining({ failureCode: "stop_unresolved" }), expect.anything(), expect.anything()] });
-		await expect(h.runner.human.resolveFromUserAction(plan.planId, "build", AMEND)).rejects.toThrow("step_not_unresolved");
-		const resolved = await h.runner.human.resolveFromUserAction(plan.planId, "design", AMEND);
+		await expect(h.runner.human.resolveFromUserAction(plan.planId, "build", RESUME)).rejects.toThrow("step_not_unresolved");
+		const resolved = await h.runner.human.resolveFromUserAction(plan.planId, "design", RESUME);
 		expect(resolved.state).toBe("stopped");
 		expect(resolved.steps[0]).toMatchObject({ state: "cancelled", failureCode: "resolved_by_user", issueId: "" });
 		expect(h.cancels).toEqual([]);

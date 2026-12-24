@@ -6,7 +6,7 @@ import { RUN_PREVIEW, RUN_CANCEL, RUN_RESULT, installRunUserAction, type RunActi
 import { CHOOSE_PROJECT_CONTEXT_CHANNEL, type ProjectContextLinkRequest, type ProjectContextLinkSelection } from "./shared/project-context";
 import { installDelegationUserAction } from "./shared/multica-delegation-user-action";
 import { installRolePlanUserAction } from "./shared/multica-role-plan-user-action";
-import { ROLE_PLAN_LIST, ROLE_PLAN_PREVIEW, ROLE_PLAN_CANCEL_PREVIEW, ROLE_PLAN_RESULT, type RolePlanBridge } from "./shared/multica-role-plan-confirmation";
+import { ROLE_PLAN_ROLES, ROLE_PLAN_PREVIEW, ROLE_PLAN_CANCEL_PREVIEW, ROLE_PLAN_RESULT, ROLE_PLAN_ACTION_RESULT, type RolePlanBridge } from "./shared/multica-role-plan-confirmation";
 import { DELEGATION_SETTINGS, DELEGATION_SETTINGS_CHANGED, DELEGATION_STATUS, DELEGATION_PREVIEW, DELEGATION_CANCEL_PREVIEW, DELEGATION_RESULT, DELEGATION_CREDENTIAL, type DelegationConfirmationBridge } from "./shared/multica-delegation-confirmation";
 import type { VaultListResult } from "./main/browser-vault-ipc";
 import type { VaultAuditEntry, VaultItemInput, VaultItemSummary } from "./main/browser-vault-store";
@@ -1274,13 +1274,18 @@ const api = {
 		},
 	} satisfies DelegationConfirmationBridge,
 	multicaRolePlans: {
-		list: (projectId, sessionId) => ipcRenderer.invoke(ROLE_PLAN_LIST, projectId, sessionId),
-		preview: (request) => ipcRenderer.invoke(ROLE_PLAN_PREVIEW, request),
+		roles: (projectId) => ipcRenderer.invoke(ROLE_PLAN_ROLES, projectId),
+		preview: (draft) => ipcRenderer.invoke(ROLE_PLAN_PREVIEW, draft),
 		cancelPreview: (id) => ipcRenderer.invoke(ROLE_PLAN_CANCEL_PREVIEW, id),
 		onResult: (listener) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, value: Parameters<typeof listener>[0]) => listener(value);
 			ipcRenderer.on(ROLE_PLAN_RESULT, wrapped);
 			return () => { ipcRenderer.off(ROLE_PLAN_RESULT, wrapped); };
+		},
+		onActionResult: (listener) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, value: Parameters<typeof listener>[0]) => listener(value);
+			ipcRenderer.on(ROLE_PLAN_ACTION_RESULT, wrapped);
+			return () => { ipcRenderer.off(ROLE_PLAN_ACTION_RESULT, wrapped); };
 		},
 	} satisfies RolePlanBridge,
 	multica: {

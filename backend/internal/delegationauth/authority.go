@@ -171,23 +171,3 @@ func (a *Authority) ConfirmRolePlan(record domain.MulticaRolePlanRecord, proof s
 	}
 	return a.matches([]byte(subject.String()), proof)
 }
-
-// ConfirmRolePlanAmendment verifies the proof of the latest diff confirmation,
-// minted by the trusted main-process human flow. It covers the binding, the
-// new intent hash and the hash it replaces.
-func (a *Authority) ConfirmRolePlanAmendment(record domain.MulticaRolePlanRecord, proof string) bool {
-	if record.Validate() != nil || len(record.Amendments) == 0 {
-		return false
-	}
-	amendment := record.Amendments[len(record.Amendments)-1]
-	values := []string{record.PlanID, record.ProjectID, record.SessionID, amendment.ConfirmationID, amendment.ConfirmedBy, amendment.ConfirmedAt,
-		record.Intent.Binding.ServerKey, record.Intent.Binding.Origin, record.Intent.Binding.WorkspaceID, amendment.PreviousHash, record.IntentHash}
-	var subject strings.Builder
-	subject.WriteString("role-plan-amendment-v1:")
-	for _, value := range values {
-		subject.WriteString(strconv.Itoa(len(value)))
-		subject.WriteByte(':')
-		subject.WriteString(value)
-	}
-	return a.matches([]byte(subject.String()), proof)
-}
