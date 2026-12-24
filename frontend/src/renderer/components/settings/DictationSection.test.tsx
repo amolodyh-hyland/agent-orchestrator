@@ -10,6 +10,7 @@ vi.mock("../../lib/api-client", () => ({ apiClient: api }));
 const client = vi.hoisted(() => ({ start: vi.fn(async () => undefined), stop: vi.fn(async () => undefined) }));
 vi.mock("../../lib/dictation-client", () => ({
 	nativeDictationAvailable: () => true,
+	isNativeDictationModel: (id?: string) => id === "native-macos" || id === "native-windows",
 	dictationClient: {
 		onEvent: () => () => {},
 		cancel: async () => {},
@@ -178,3 +179,32 @@ it("tests the selected model directly, without reopening the first-use chooser",
 	expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
+
+it("keeps Apple's servers off until the person allows them, and remembers the choice", async () => {
+	localStorage.removeItem("ao.dictation.appleServers");
+	await show();
+	const toggle = await screen.findByRole("switch", { name: "Allow Apple's servers" });
+	expect(toggle).not.toBeChecked();
+	expect(screen.getByText(/audio never leaves this Mac/)).toBeInTheDocument();
+	await userEvent.click(toggle);
+	expect(localStorage.getItem("ao.dictation.appleServers")).toBe("on");
+	await userEvent.click(toggle);
+	expect(localStorage.getItem("ao.dictation.appleServers")).toBeNull();
+});
+
+it("offers the built-in Windows recognizer as an engine and hides the Apple setting there", async () => {
+	api.GET.mockResolvedValue({
+		data: {
+			...initial,
+			selected: "native-windows",
+			models: [
+				{ id: "native-windows", name: "Windows · built-in (offline)", installed: true, available: true, downloadBytes: 0 },
+				{ id: "phonon-2.5", name: "Phonon 2.5", installed: true, available: true, downloadBytes: 156181652 },
+			],
+		},
+	});
+	await show();
+	expect((await screen.findAllByText("Windows · built-in (offline)")).length).toBeGreaterThan(0);
+	expect(screen.getByText("No download · works offline")).toBeInTheDocument();
+	expect(screen.queryByRole("switch", { name: "Allow Apple's servers" })).not.toBeInTheDocument();
+});

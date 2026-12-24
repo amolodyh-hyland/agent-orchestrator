@@ -21,6 +21,7 @@ import { sideConversationActivity, sideConversationSnapshot, sideQueue, sideTurn
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "./ComposerEditor";
 import { useDictation } from "./useDictation";
 import { useDictationHold } from "./useDictationHold";
+import { useDictationVisibility } from "./useDictationVisibility";
 import { useDictationUpgrade } from "./DictationUpgradeDialog";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import { rankFiles, rankSkills, moveHighlight } from "./composerSuggest";
@@ -138,6 +139,8 @@ export function SideComposer({
 	});
 	const dictating = dictation.phase !== "idle";
 	const hold = useDictationHold(dictation);
+	const composerForm = useRef<HTMLFormElement>(null);
+	useDictationVisibility(composerForm, dictating, dictation.detach);
 	const holdStartedHere = useRef(false);
 	const [concealExpired, setConcealExpired] = useState(false);
 	useEffect(() => {
@@ -208,6 +211,7 @@ export function SideComposer({
 			<div className="mx-auto w-full max-w-3xl">
 				{queuedDock}
 				<form
+					ref={composerForm}
 					className="cursor-chat-composer relative mx-auto flex w-full max-w-3xl cursor-text flex-col gap-1.5 px-3 pt-3 pb-3"
 					onSubmit={(event) => {
 						event.preventDefault();

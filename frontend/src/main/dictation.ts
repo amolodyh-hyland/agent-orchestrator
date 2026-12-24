@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import path from "node:path";
 import { createInterface } from "node:readline";
 import { app, ipcMain, type WebContents } from "electron";
 import type { DictationAuthorization, DictationEvent, DictationMessage } from "../shared/dictation";
@@ -6,15 +7,77 @@ import type { DictationAuthorization, DictationEvent, DictationMessage } from ".
 /** A plain BCP-47 tag; anything else is dropped rather than passed to the helper. */
 const languageTag = /^[a-zA-Z]{2,3}(?:[-_][a-zA-Z0-9]{2,8})*$/;
 
-/** The helper's arguments for a start request; exported for its test. */
+/** Where the native helper lives under the app's resources (or app path in dev). */
+export function dictationHelperPath(platform: NodeJS.Platform, root: string): string | undefined {
+	if (platform === "darwin") return path.join(root, "dictation-helper", "Orchestrator.app", "Contents", "MacOS", "Orchestrator");
+	// Fork: the Windows built-in offline recognizer (System.Speech), compiled by the Windows build.
+	if (platform === "win32") return path.join(root, "dictation-helper", "ao-dictation.exe");
+	return undefined;
+}
+
+/**
+ * The macOS helper's arguments for a start request; exported for its test. Audio stays on the Mac
+ * unless the surface says the person allowed Apple's servers (`onDeviceOnly: false`, from the
+ * "Allow Apple's servers" setting); anything else, a missing option included, keeps it on-device.
+ */
 export function dictationHelperArgs(options?: unknown): string[] {
-	// Fork policy: audio never leaves the Mac. The helper refuses a language without on-device
-	// recognition instead of falling back to Apple's servers, whatever the surface asked for.
-	const args: string[] = ["--on-device-only"];
-	const parsed = typeof options === "object" && options !== null ? (options as { language?: unknown }) : {};
+	const parsed = typeof options === "object" && options !== null ? (options as { language?: unknown; onDeviceOnly?: unknown }) : {};
+	const args: string[] = parsed.onDeviceOnly === false ? [] : ["--on-device-only"];
 	const language = typeof parsed.language === "string" ? parsed.language.trim() : "";
 	if (language && language.length <= 35 && languageTag.test(language)) args.push("--language", language);
 	return args;
+}
+
+/** The Windows helper takes a mode and a culture name; with no valid language it listens in US English. */
+export function windowsDictationHelperArgs(options?: unknown): string[] {
+	const parsed = typeof options === "object" && options !== null ? (options as { language?: unknown }) : {};
+	const language = typeof parsed.language === "string" ? parsed.language.trim().replace("_", "-") : "";
+	return ["--record", language && language.length <= 35 && languageTag.test(language) ? language : "en-US"];
+}
+
+const MAX_TEXT = 32_768;
+
+/** The Windows helper's own first names for events, and its coded errors, as the canonical events. */
+const WINDOWS_ERRORS: Record<string, string> = {
+	unsupported: "Dictation is not available on this device.",
+	unavailable: "Dictation is not available.",
+	busy: "Dictation is already running.",
+	timeout: "Dictation took too long and stopped.",
+	failed: "Dictation stopped unexpectedly.",
+};
+
+export function normalizeHelperEvent(value: unknown): DictationEvent | undefined {
+	if (!value || typeof value !== "object" || !("type" in value)) return undefined;
+	const line = value as Record<string, unknown>;
+	switch (line.type) {
+		case "listening":
+		case "recording":
+			return { type: "listening" };
+		case "finishing":
+		case "capture-stopped":
+			return { type: "finishing" };
+		case "end":
+		case "result":
+			return typeof line.text === "string" && line.text.length <= MAX_TEXT ? { type: "end", text: line.text } : undefined;
+		case "text":
+			return typeof line.text === "string" && line.text.length <= MAX_TEXT ? { type: "text", text: line.text } : undefined;
+		case "levels":
+			return Array.isArray(line.values) && line.values.length <= 1024
+				&& line.values.every((level) => typeof level === "number" && Number.isFinite(level) && level >= 0 && level <= 1)
+				? { type: "levels", values: line.values as number[] }
+				: undefined;
+		case "cancelled":
+			return { type: "exit" };
+		case "superseded":
+		case "exit":
+			return { type: line.type };
+		case "error":
+			// A coded Windows error gets this app's wording; the macOS helper's message is passed on.
+			if (typeof line.error === "string") return { type: "error", message: WINDOWS_ERRORS[line.error] ?? WINDOWS_ERRORS.failed! };
+			return typeof line.message === "string" ? { type: "error", message: line.message.slice(0, 500) } : undefined;
+		default:
+			return undefined;
+	}
 }
 
 // One dictation at a time, run by the native helper and streamed to the surface
@@ -34,7 +97,9 @@ export function registerDictationIpc(
 		helper?.stdin?.write("stop\n");
 	};
 	const cancel = () => {
-		helper?.stdin?.write("cancel\n");
+		// The Windows helper has no cancel command; ending the process ends the recording.
+		if (process.platform === "win32") helper?.kill();
+		else helper?.stdin?.write("cancel\n");
 		helper = null;
 		owner = null;
 	};
@@ -106,7 +171,7 @@ export function registerDictationIpc(
 	// Resolves to whether the dictation started, so a refused surface does not
 	// wait for events that never come.
 	ipcMain.handle("dictation:start", (event, run: unknown, options?: unknown): boolean => {
-		if (process.platform !== "darwin" || !isAllowedSender(event.sender)) return false;
+		if ((process.platform !== "darwin" && process.platform !== "win32") || !isAllowedSender(event.sender)) return false;
 		const sender = event.sender;
 		const runId = typeof run === "number" && Number.isSafeInteger(run) ? run : 0;
 		const previous = helper;
@@ -114,7 +179,7 @@ export function registerDictationIpc(
 		// listening to goes quiet. Within one renderer the new owner ends the old one.
 		if (previous && owner && owner !== sender && !owner.isDestroyed())
 			owner.send("dictation:event", { type: "superseded", run: ownerRun } satisfies DictationMessage);
-		const child = spawn(helperPath, dictationHelperArgs(options), { stdio: ["pipe", "pipe", "ignore"] });
+		const child = spawn(helperPath, process.platform === "win32" ? windowsDictationHelperArgs(options) : dictationHelperArgs(options), { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
 		helper = child;
 		owner = sender;
 		ownerRun = runId;
@@ -129,7 +194,8 @@ export function registerDictationIpc(
 		child.stdin?.on("error", () => undefined);
 		createInterface({ input: child.stdout! }).on("line", (line) => {
 			try {
-				const event = JSON.parse(line) as DictationEvent;
+				const event = normalizeHelperEvent(JSON.parse(line));
+				if (!event) return;
 				if (helper === child && event.type === "error") authorized = false;
 				send(event);
 			} catch {

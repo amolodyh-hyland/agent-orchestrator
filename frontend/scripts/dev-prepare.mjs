@@ -226,6 +226,17 @@ export function steps({ platform = process.platform, arch = process.arch } = {})
 				};
 			},
 		},
+		win && {
+			name: "dictation-helper",
+			outDir: "dictation-helper",
+			sentinels: ["ao-dictation.exe"],
+			command: ["scripts/build-windows-dictation-helper.mjs"],
+			inputs() {
+				const files = gitSourceFiles(repoRoot, ["frontend/native/dictation"]);
+				if (!files) return { uncacheable: "not a git checkout" };
+				return { files: [...files, frontendFile("scripts/build-windows-dictation-helper.mjs")], extra: { arch } };
+			},
+		},
 		{
 			name: "agent-browser",
 			outDir: "agent-browser",

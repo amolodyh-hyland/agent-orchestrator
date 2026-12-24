@@ -150,10 +150,10 @@ describe("native runtime resources", () => {
 		expect(extraResourcesForPlatform("win32")).not.toContain("wake-helper");
 	});
 
-	it("bundles the dictation helper on macOS only", () => {
+	it("bundles the dictation helper on supported desktops", () => {
 		expect(extraResourcesForPlatform("darwin")).toContain("dictation-helper");
 		expect(extraResourcesForPlatform("linux")).not.toContain("dictation-helper");
-		expect(extraResourcesForPlatform("win32")).not.toContain("dictation-helper");
+		expect(extraResourcesForPlatform("win32")).toContain("dictation-helper");
 	});
 
 	it("bundles cloudflared only on macOS", () => {
@@ -729,7 +729,7 @@ describe("packaged native dependencies", () => {
 
 it("packages local dictation helpers only on supported desktop targets", () => {
 	expect(extraResourcesForPlatform("darwin")).toContain("dictation-helper");
-	expect(extraResourcesForPlatform("win32")).not.toContain("dictation-helper");
+	expect(extraResourcesForPlatform("win32")).toContain("dictation-helper");
 	expect(extraResourcesForPlatform("linux")).not.toContain("dictation-helper");
 	expect(config.packagerConfig?.extendInfo).toMatchObject({
 		NSMicrophoneUsageDescription: expect.any(String),

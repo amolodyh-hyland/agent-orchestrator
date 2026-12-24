@@ -29,8 +29,11 @@ import { dependencyFields, depsKeyParts, npmSelection, parseArgs } from "./dev-w
 const temps = [];
 
 describe("dictation preparation", () => {
-	test("builds the dictation helper on macOS only", () => {
-		assert.equal(steps({ platform: "win32", arch: "x64" }).find((step) => step.name === "dictation-helper"), undefined);
+	test("keeps Windows and macOS native output sentinels distinct", () => {
+		const windows = steps({ platform: "win32", arch: "x64" }).find((step) => step.name === "dictation-helper");
+		assert.deepEqual(windows.sentinels, ["ao-dictation.exe"]);
+		assert.deepEqual(windows.command, ["scripts/build-windows-dictation-helper.mjs"]);
+		assert.ok(windows.inputs().files.includes("frontend/native/dictation/Dictation.cs"));
 		const mac = steps({ platform: "darwin", arch: "arm64" }).find((step) => step.name === "dictation-helper");
 		assert.ok(mac.sentinels.includes("Orchestrator.app/Contents/MacOS/Orchestrator"));
 		assert.deepEqual(mac.command, ["scripts/build-dictation-helper.mjs", "--if-supported"]);
