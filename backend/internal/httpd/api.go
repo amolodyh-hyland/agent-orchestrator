@@ -48,6 +48,7 @@ type APIDeps struct {
 	MulticaDelegationPolicy DelegationPolicyResolver
 
 	MulticaDelegations MulticaDelegationJournal
+	MulticaRolePlans   MulticaRolePlanJournal
 	DelegationAuth     *delegationauth.Authority
 	UsageFlush         func(context.Context)
 	// SessionStateCounts is the live-session display-status breakdown added to

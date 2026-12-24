@@ -1,0 +1,147 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+)
+
+func decodeRolePlan(document string, err error) (domain.MulticaRolePlanRecord, error) {
+	var record domain.MulticaRolePlanRecord
+	if err != nil {
+		return record, err
+	}
+	if err := domain.StrictDelegationJSON([]byte(document), &record); err != nil {
+		return record, err
+	}
+	return record.Normalize()
+}
+
+func rolePlanActive(record domain.MulticaRolePlanRecord) int64 {
+	if record.RolePlanActive() {
+		return 1
+	}
+	return 0
+}
+
+// GetMulticaRolePlan reads and verifies a confirmed role plan.
+func (s *Store) GetMulticaRolePlan(ctx context.Context, planID string) (domain.MulticaRolePlanRecord, error) {
+	return decodeRolePlan(s.qr.GetMulticaRolePlan(ctx, planID))
+}
+
+// ListActiveMulticaRolePlans returns the plans the runner still has to carry
+// out, so it can resume them after a restart.
+func (s *Store) ListActiveMulticaRolePlans(ctx context.Context) ([]domain.MulticaRolePlanRecord, error) {
+	documents, err := s.qr.ListActiveMulticaRolePlans(ctx)
+	if err != nil {
+		return nil, err
+	}
+	records := make([]domain.MulticaRolePlanRecord, 0, len(documents))
+	for _, document := range documents {
+		record, err := decodeRolePlan(document, nil)
+		if err != nil {
+			return nil, err
+		}
+		records = append(records, record)
+	}
+	return records, nil
+}
+
+// ReserveMulticaRolePlan journals a newly confirmed plan, or returns the plan
+// already stored for the same confirmation.
+func (s *Store) ReserveMulticaRolePlan(ctx context.Context, record domain.MulticaRolePlanRecord) (domain.MulticaRolePlanRecord, error) {
+	normalized, err := record.Normalize()
+	if err != nil {
+		return record, err
+	}
+	record = normalized
+	if record.Version != 0 || record.State != "running" || record.Parent != (domain.MulticaRolePlanIssue{State: "pending"}) || len(record.Failures) != 0 || len(record.Edits) != 0 || record.Stop != nil {
+		return record, domain.ErrDelegationInvalid
+	}
+	for _, step := range record.Steps {
+		if step != (domain.MulticaRolePlanStep{ID: step.ID, State: "pending"}) {
+			return record, domain.ErrDelegationInvalid
+		}
+	}
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return record, err
+	}
+	defer s.writeMu.Unlock()
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return record, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.txQueries(tx)
+	confirmed, err := decodeRolePlan(q.FindMulticaRolePlanConfirmation(ctx, record.ConfirmationID))
+	if err == nil {
+		candidate := record
+		candidate.PlanID = confirmed.PlanID
+		if !confirmed.SameIntent(candidate) {
+			return record, domain.ErrDelegationConflict
+		}
+		return confirmed, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return record, err
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		return record, err
+	}
+	if err := q.InsertMulticaRolePlan(ctx, gen.InsertMulticaRolePlanParams{PlanID: record.PlanID, ProjectID: record.ProjectID, SessionID: record.SessionID, ConfirmationID: record.ConfirmationID, Document: string(data)}); err != nil {
+		return record, err
+	}
+	if err := q.InsertMulticaRolePlanTransition(ctx, gen.InsertMulticaRolePlanTransitionParams{PlanID: record.PlanID, Version: 0, State: record.State, Document: string(data)}); err != nil {
+		return record, err
+	}
+	return record, tx.Commit()
+}
+
+// SaveMulticaRolePlan appends a transition with optimistic version checking.
+// Confirmed intent, created issues and ended steps cannot change, and an
+// ended plan accepts no further writes.
+func (s *Store) SaveMulticaRolePlan(ctx context.Context, record domain.MulticaRolePlanRecord) (domain.MulticaRolePlanRecord, error) {
+	normalized, err := record.Normalize()
+	if err != nil {
+		return record, err
+	}
+	record = normalized
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return record, err
+	}
+	defer s.writeMu.Unlock()
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return record, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.txQueries(tx)
+	old, err := decodeRolePlan(q.GetMulticaRolePlan(ctx, record.PlanID))
+	if err != nil {
+		return record, err
+	}
+	if old.Version != record.Version || !old.FollowsRolePlan(record) {
+		return record, domain.ErrDelegationConflict
+	}
+	record.Version++
+	data, err := json.Marshal(record)
+	if err != nil {
+		return record, err
+	}
+	count, err := q.UpdateMulticaRolePlan(ctx, gen.UpdateMulticaRolePlanParams{Version: record.Version, Active: rolePlanActive(record), Document: string(data), PlanID: record.PlanID, Version_2: old.Version})
+	if err != nil {
+		return record, err
+	}
+	if count != 1 {
+		return record, domain.ErrDelegationConflict
+	}
+	if err := q.InsertMulticaRolePlanTransition(ctx, gen.InsertMulticaRolePlanTransitionParams{PlanID: record.PlanID, Version: record.Version, State: record.State, Document: string(data)}); err != nil {
+		return record, err
+	}
+	return record, tx.Commit()
+}

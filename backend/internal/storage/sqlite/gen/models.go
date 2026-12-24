@@ -636,6 +636,24 @@ type MulticaDelegationTransition struct {
 	Document   string
 }
 
+type MulticaRolePlan struct {
+	PlanID         string
+	ProjectID      string
+	SessionID      string
+	ConfirmationID string
+	Active         int64
+	Version        int64
+	Document       string
+}
+
+type MulticaRolePlanTransition struct {
+	PlanID     string
+	Version    int64
+	State      string
+	RecordedAt string
+	Document   string
+}
+
 type Notification struct {
 	ID          string
 	SessionID   domain.SessionID
