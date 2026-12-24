@@ -142,7 +142,7 @@ export function OuterConsole() {
 	const disclosure = "w-fit text-xs text-muted-foreground hover:text-foreground";
 	const source = "mt-1 whitespace-pre-wrap break-all rounded-sm bg-background px-2 py-1.5 font-mono text-caption text-muted-foreground";
 	const fetching = view.isFetching || audit.isFetching || facts.some((query) => query.isFetching);
-	const factRows = facts.flatMap((query) => query.data ?? []);
+	const factRows = facts.flatMap((query) => (query.isError ? [] : query.data ?? []));
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
 			<PageTopbar

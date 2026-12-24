@@ -48,6 +48,7 @@ const at = "2026-10-23T00:00:00Z";
 let selected: string[];
 let historyHeld: boolean;
 let manySessions: boolean;
+let heldFactKinds: string[];
 let setupPending: boolean;
 let actionsEnabled: boolean;
 let paused: boolean;
@@ -97,6 +98,7 @@ beforeEach(() => {
 	selected = ["a"];
 	historyHeld = false;
 	manySessions = false;
+	heldFactKinds = [];
 	setupPending = false;
 	actionsEnabled = false; paused = false; plans = [];
 	let sequence = 0;
@@ -202,6 +204,7 @@ beforeEach(() => {
 		if (path === "/api/v1/outer/facts") {
 			const { projectId, kind, limit } = options!.params.query;
 			expect(limit).toBe(20);
+			if (heldFactKinds.includes(kind)) throw new Error("source held");
 			const count = manySessions && kind === "sessions" ? 20 : 1;
 			return {
 				data: {
@@ -337,6 +340,22 @@ describe("Outer console", () => {
 		await user.click(screen.getByRole("button", { name: "Refresh" }));
 		await user.click(screen.getByRole("link", { name: "Open main Chat" }));
 		await screen.findByText("Main Chat history");
+		assertPassive();
+	});
+
+	it("hides a held source's previously observed facts", async () => {
+		const user = userEvent.setup();
+		mount();
+		await screen.findByText("Evidence reports-0");
+		heldFactKinds = ["reports"];
+		const refresh = screen.getByRole("button", { name: "Refresh" });
+		await waitFor(() => expect(refresh).toBeEnabled());
+		await user.click(refresh);
+		await screen.findByText(/Source held/);
+		await waitFor(() =>
+			expect(screen.queryByText("Evidence reports-0")).not.toBeInTheDocument()
+		);
+		expect(screen.getByText("Evidence sessions-0")).toBeVisible();
 		assertPassive();
 	});
 
