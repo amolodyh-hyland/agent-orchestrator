@@ -362,7 +362,9 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 		const expected = stepExpected(plan, n);
 		const [children, member] = await Promise.all([options.listChildren(plan.intent.binding, plan.parent.issueId), options.actingMember(plan.intent.binding)]);
 		if (!children || !member) return null;
-		const candidates = children.filter((c) => c.parentIssueId === plan.parent.issueId && c.title === expected.title && made(c, member, expected));
+		// The creation time never proves absence: Multica's clock may differ from this one, so a
+		// same-title sub-issue by the consented member that fails only the time bound stays unresolved.
+		const candidates = children.filter((c) => c.parentIssueId === plan.parent.issueId && c.title === expected.title && c.creatorType === "member" && c.creatorId === member);
 		if (candidates.length === 0) return "absent";
 		return candidates.length === 1 && ours(plan, candidates[0], member, expected) ? candidates[0] : null;
 	}

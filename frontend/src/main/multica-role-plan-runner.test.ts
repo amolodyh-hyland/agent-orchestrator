@@ -331,6 +331,28 @@ describe("role plan runner", () => {
 		expect(stopped.state).toBe("stopped");
 	});
 
+	it.each([
+		["ahead of", "2026-12-24T09:04:58Z", false],
+		["behind", "2026-12-24T09:05:02Z", true],
+	])("stop never treats an orphan as absent when this clock is %s Multica's", async (_name, createdAt, resolved) => {
+		const h = harness();
+		const plan = await confirm(h, { maxConcurrentRuns: 1 });
+		const parent = uuid();
+		h.issues.set(parent, { issue: issue(parent, { title: "Ship the export button" }), runs: [] });
+		h.createResults.push(created(parent), { ok: false, kind: "timeout" });
+		await h.runner.advance(plan.planId);
+		const orphan = uuid();
+		h.issues.set(orphan, { issue: issue(orphan, { title: "Design the export button", parentIssueId: parent, assigneeType: "agent", assigneeId: DESIGNER, createdAt }), runs: [run("run-orphan", orphan, "running")] });
+		const stopped = await h.runner.human.stopFromUserAction(plan.planId, STOP);
+		if (resolved) {
+			expect(h.cancels).toEqual([{ issueId: orphan, taskId: "run-orphan" }]);
+			expect(stopped.state).toBe("stopped");
+		} else {
+			expect(stopped.state).toBe("stopping");
+			expect(stopped.steps[0]).toMatchObject({ state: "creating", failureCode: "stop_unresolved" });
+		}
+	});
+
 	it("stop cancels a delegation step whose start outcome was unknown, and stays stopping until Multica confirms", async () => {
 		const h = harness();
 		h.delegationControl.confirmError = "journal_unavailable";

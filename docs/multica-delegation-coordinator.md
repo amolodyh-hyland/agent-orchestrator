@@ -509,6 +509,11 @@ completed plan accepts no further writes.
   or no create was made. Otherwise the step keeps `stop_unresolved`, the plan
   stays `stopping` and the next pass retries; a failed parent cancel also keeps
   it `stopping`. The parent has no assignee, so its create starts no run.
+  The creation time never proves an issue absent, because Multica's clock may
+  differ: a same-title sub-issue by the consented member that fails any check
+  leaves the step unresolved. Such a step, for example an orphan a teammate
+  reassigned, stays `stop_unresolved` until the user resolves it; surfacing it
+  with a manual resolve action is part of the plan UI (U4).
 - `resumeAll` continues unfinished plans from the journal after a restart.
 
 The hash and proof are pinned across Go and TypeScript by the shared fixture
