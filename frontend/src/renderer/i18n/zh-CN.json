@@ -8711,5 +8711,14 @@
 	"factoryRun.timelineReasons": "{{step}} 暂停原因",
 	"factoryRun.timelineAwaitingRelease": "等待发布决定",
 	"factoryRun.timelineNotLoaded": "未加载",
+	"cockpit.latestRun": "最新运行",
+	"cockpit.latestRunError": "运行不可用。它们会自动刷新。",
+	"cockpit.noRuns": "没有运行记录。",
+	"cockpit.attentionNeeded": "需要关注",
+	"cockpit.attentionAcknowledged": "已确认",
+	"cockpit.attentionClear": "无需关注",
+	"cockpit.attentionUnobserved": "尚未观察",
+	"cockpit.attentionUnmonitored": "未监控",
+	"cockpit.attentionUnavailable": "关注状态不可用",
 	"factoryRun.timelineOlderMissing": "无法加载较早的事件，因此可能缺少之前的回执。"
 }

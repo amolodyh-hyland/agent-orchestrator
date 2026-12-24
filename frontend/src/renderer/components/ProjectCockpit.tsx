@@ -1,7 +1,8 @@
-import { LayoutDashboard, Loader2, RefreshCw } from "@/components/app-icons";
+import { ChevronRight, LayoutDashboard, Loader2, RefreshCw } from "@/components/app-icons";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
-import { RunMonitoring } from "./RunMonitoring";
-import { useQueries } from "@tanstack/react-query";
+import { RunMonitoring, runMonitoringQuery } from "./RunMonitoring";
+import { RunTimelineSection } from "./FactoryRunDialog";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -10,9 +11,13 @@ import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { getSessionStatusDotView, getSessionStatusView } from "../lib/session-presentation";
 import { cn } from "../lib/utils";
 import { apiClient } from "../lib/api-client";
+import { useFactoryControlsStore } from "../stores/factory-controls-store";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
+import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
+import { Pressable } from "./ui/pressable";
 
 export const COCKPIT_SELECTION_KEY = "ao.cockpit.project-ids";
 const STALE_AFTER_MS = 15 * 60 * 1000;
@@ -31,6 +36,7 @@ export function ProjectCockpit() {
 	const workspaceQuery = useWorkspaceQuery({ includeCloud: false });
 	const [selected, setSelected] = useState(savedSelection);
 	const [now, setNow] = useState(Date.now);
+	const factoryControls = useFactoryControlsStore((state) => state.enabled);
 	const projects = (workspaceQuery.data ?? []).filter((project) => project.id !== STANDALONE_WORKSPACE_ID && !project.hostId);
 	const visible = selected.map((id) => ({ id, project: projects.find((project) => project.id === id) }));
 	const reports = useQueries({
@@ -134,6 +140,7 @@ export function ProjectCockpit() {
 									})}
 								</ul>}
 							</div>
+							{factoryControls ? <LatestRun projectId={id} /> : null}
 							<RunMonitoring projectId={id} />
 							<div className="flex flex-col gap-(--size-settings-section-inner-gap)">
 								<div className="flex flex-col gap-0.5 px-(--settings-row-inset)">
@@ -170,4 +177,94 @@ function ReportRow({ report, timestamp }: { report: components["schemas"]["Repor
 		{report.outputs?.map((output, index) => <p key={index} className="break-all text-xs text-muted-foreground">{output.label} <span className="font-mono">{output.reference}</span></p>)}
 		<p className="text-xs tabular-nums text-muted-foreground">{t("cockpit.recorded", { timestamp })}</p>
 	</li>;
+}
+
+type FactoryRun = components["schemas"]["FactoryRun"];
+type AttentionState = "needed" | "acknowledged" | "clear" | "unobserved" | "unmonitored" | "unavailable";
+const ATTENTION_BADGE = { needed: "warning", acknowledged: "outline", clear: "success", unobserved: "neutral", unmonitored: "neutral", unavailable: "neutral" } as const;
+
+function latestRun(runs: FactoryRun[]): FactoryRun | undefined {
+	const time = (run: FactoryRun) => {
+		const value = Date.parse(run.createdAt);
+		return Number.isFinite(value) ? value : 0;
+	};
+	return runs.reduce<FactoryRun | undefined>(
+		(latest, run) => !latest || time(run) > time(latest) || (time(run) === time(latest) && run.id > latest.id) ? run : latest,
+		undefined,
+	);
+}
+
+function LatestRun({ projectId }: { projectId: string }) {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	const runs = useQuery({
+		queryKey: ["cockpit-latest-run", projectId],
+		queryFn: async ({ signal }) => {
+			const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+			const { data, error } = await apiClient.GET("/api/v1/runs", { params: { query: { projectId } }, signal: bounded });
+			if (error) throw error;
+			return latestRun((data?.runs ?? []).filter((run) => run.projectId === projectId)) ?? null;
+		},
+		refetchInterval: 30_000,
+	});
+	const monitoring = useQuery(runMonitoringQuery(projectId));
+	const run = runs.data;
+	const row = run ? monitoring.data?.find((candidate) => candidate.runId === run.id) : undefined;
+	const attention: AttentionState | undefined = monitoring.isError ? "unavailable"
+		: !monitoring.data ? undefined
+		: !row ? "unmonitored"
+		: row.attention ? (row.attention.acknowledgedAt ? "acknowledged" : "needed")
+		: row.freshness === "unobserved" ? "unobserved"
+		: "clear";
+	const stage = (value: string) => {
+		switch (value) {
+			case "design": return t("factoryRun.timelineDesign");
+			case "implementation": return t("factoryRun.timelineImplementation");
+			case "review": return t("factoryRun.timelineReview");
+			case "handoff": return t("factoryRun.timelineHandoff");
+			default: return value;
+		}
+	};
+	const attentionLabel = (state: AttentionState) => {
+		switch (state) {
+			case "needed": return t("cockpit.attentionNeeded");
+			case "acknowledged": return t("cockpit.attentionAcknowledged");
+			case "clear": return t("cockpit.attentionClear");
+			case "unobserved": return t("cockpit.attentionUnobserved");
+			case "unmonitored": return t("cockpit.attentionUnmonitored");
+			default: return t("cockpit.attentionUnavailable");
+		}
+	};
+	return <section aria-label={t("cockpit.latestRun")} className="flex flex-col gap-(--size-settings-section-inner-gap)">
+		<h3 className="px-(--settings-row-inset) text-sm font-medium leading-5 text-foreground">{t("cockpit.latestRun")}</h3>
+		{runs.isPending ? <p role="status" className="flex items-center gap-2 px-(--settings-row-inset) text-xs text-muted-foreground">
+			<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
+			{t("cockpit.loading")}
+		</p> : null}
+		{runs.isError ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-1.5 text-xs text-destructive">{t("cockpit.latestRunError")}</p> : null}
+		{runs.data === null ? <p className="px-(--settings-row-inset) text-xs text-muted-foreground">{t("cockpit.noRuns")}</p> : null}
+		{run ? <div className="settings-grouped-rows flex w-full flex-col">
+			<Pressable
+				aria-haspopup="dialog"
+				className="settings-row-bar flex w-full items-center gap-3 text-left transition-colors duration-(--duration-fast) hover:bg-(--color-bg-settings-row-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+				onClick={() => setOpen(true)}
+			>
+				<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+					<span className="break-words text-sm leading-5 text-foreground">{stage(run.stage)} <span className="break-all font-mono text-caption text-passive">{run.id}</span></span>
+					{row?.attention ? <span className={cn("break-all font-mono text-caption", attention === "needed" ? "text-warning" : "text-muted-foreground")}>{row.attention.condition}</span> : null}
+				</span>
+				{attention ? <Badge variant={ATTENTION_BADGE[attention]}>{attentionLabel(attention)}</Badge> : null}
+				<ChevronRight className="size-icon-md shrink-0 text-passive" aria-hidden="true" />
+			</Pressable>
+		</div> : null}
+		{run ? <Dialog open={open} onOpenChange={setOpen}>
+			<DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
+				<DialogHeader>
+					<DialogTitle>{t("cockpit.latestRun")}</DialogTitle>
+					<DialogDescription className="break-all font-mono">{run.id}</DialogDescription>
+				</DialogHeader>
+				<RunTimelineSection projectId={projectId} sessionId={run.sessionId} runId={run.id} recorded={0} />
+			</DialogContent>
+		</Dialog> : null}
+	</section>;
 }

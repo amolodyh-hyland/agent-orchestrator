@@ -8729,5 +8729,14 @@
 	"factoryRun.timelineReasons": "{{step}} の保留理由",
 	"factoryRun.timelineAwaitingRelease": "リリース判断待ち",
 	"factoryRun.timelineNotLoaded": "未読み込み",
+	"cockpit.latestRun": "最新の実行",
+	"cockpit.latestRunError": "実行を表示できません。自動的に更新されます。",
+	"cockpit.noRuns": "実行の記録はありません。",
+	"cockpit.attentionNeeded": "対応が必要",
+	"cockpit.attentionAcknowledged": "確認済み",
+	"cockpit.attentionClear": "対応不要",
+	"cockpit.attentionUnobserved": "未観察",
+	"cockpit.attentionUnmonitored": "監視対象外",
+	"cockpit.attentionUnavailable": "対応状況を表示できません",
 	"factoryRun.timelineOlderMissing": "古いイベントを読み込めませんでした。以前のレシートが欠けている可能性があります。"
 }

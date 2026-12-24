@@ -8053,5 +8053,14 @@
 	"factoryRun.timelineReasons": "{{step}} bekletme nedenleri",
 	"factoryRun.timelineAwaitingRelease": "Yayın kararı bekleniyor",
 	"factoryRun.timelineNotLoaded": "Yüklenmedi",
+	"cockpit.latestRun": "Son çalıştırma",
+	"cockpit.latestRunError": "Çalıştırmalar kullanılamıyor. Otomatik olarak yenilenir.",
+	"cockpit.noRuns": "Kayıtlı çalıştırma yok.",
+	"cockpit.attentionNeeded": "İlgi gerekiyor",
+	"cockpit.attentionAcknowledged": "Onaylandı",
+	"cockpit.attentionClear": "İlgi gerekmiyor",
+	"cockpit.attentionUnobserved": "Henüz gözlemlenmedi",
+	"cockpit.attentionUnmonitored": "İzlenmiyor",
+	"cockpit.attentionUnavailable": "İlgi durumu kullanılamıyor",
 	"factoryRun.timelineOlderMissing": "Daha eski olaylar yüklenemedi, bu nedenle önceki makbuzlar eksik olabilir."
 }
