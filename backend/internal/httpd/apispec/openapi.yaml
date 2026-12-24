@@ -38176,6 +38176,8 @@ components:
           type: integer
         review:
           $ref: '#/components/schemas/RunReviewReceipt'
+        ship:
+          $ref: '#/components/schemas/RunShipReceipt'
       required:
       - expectedVersion
       - actor
@@ -39469,6 +39471,7 @@ components:
           - advance
           - hold
           - specialist_result
+          - ship
           type: string
         observed:
           items:
@@ -39481,6 +39484,8 @@ components:
           $ref: '#/components/schemas/RunReviewReceipt'
         runId:
           type: string
+        ship:
+          $ref: '#/components/schemas/RunShipReceipt'
         specialistResult:
           $ref: '#/components/schemas/RunResultReceipt'
         stage:
@@ -39741,6 +39746,10 @@ components:
       type: object
     RunRepoBinding:
       properties:
+        baseBranch:
+          type: string
+        baseRef:
+          type: string
         baseSha:
           type: string
         branch:
@@ -39882,6 +39891,81 @@ components:
       - findings
       - round
       - artifact
+      type: object
+    RunShipObservation:
+      properties:
+        approvedHeadParent:
+          type: boolean
+        baseBranch:
+          type: string
+        baseContained:
+          type: boolean
+        headSha:
+          type: string
+        headTree:
+          type: string
+        mergeCommitSha:
+          type: string
+        mergeParents:
+          items:
+            type: string
+          type: array
+        mergeTree:
+          type: string
+        merged:
+          type: boolean
+        onTarget:
+          type: boolean
+        sourceBranch:
+          type: string
+        targetBranch:
+          type: string
+        treeEqual:
+          type: boolean
+      required:
+      - merged
+      - headSha
+      - mergeCommitSha
+      - sourceBranch
+      - targetBranch
+      - baseBranch
+      - baseContained
+      - mergeParents
+      - mergeTree
+      - headTree
+      - onTarget
+      - treeEqual
+      - approvedHeadParent
+      type: object
+    RunShipReceipt:
+      properties:
+        approvedHeadSha:
+          type: string
+        mergeMethod:
+          enum:
+          - squash
+          - merge
+          type: string
+        mergeSha:
+          type: string
+        observed:
+          $ref: '#/components/schemas/RunShipObservation'
+        prUrl:
+          type: string
+        repoName:
+          type: string
+        reviewReceiptId:
+          type: string
+        verified:
+          type: boolean
+      required:
+      - repoName
+      - prUrl
+      - approvedHeadSha
+      - reviewReceiptId
+      - mergeMethod
+      - mergeSha
+      - verified
       type: object
     RunSource:
       properties:

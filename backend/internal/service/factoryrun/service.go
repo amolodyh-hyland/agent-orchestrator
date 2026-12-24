@@ -29,6 +29,7 @@ type Store interface {
 	GetReport(context.Context, string) (domain.ReportRecord, bool, error)
 	GetReviewRun(context.Context, string) (domain.ReviewRun, bool, error)
 	GetReviewByID(context.Context, string) (domain.Review, bool, error)
+	GetPR(context.Context, string) (domain.PullRequest, bool, error)
 	GetFactoryRun(context.Context, string) (domain.FactoryRun, error)
 	ListFactoryRuns(context.Context, string) ([]domain.FactoryRun, error)
 	ListRunEvidence(context.Context, string) ([]domain.RunEvidence, error)
@@ -65,6 +66,7 @@ type RecordInput struct {
 	Decision        string                   `json:"decision"`
 	Completion      *domain.RunCompletion    `json:"completion,omitempty"`
 	Review          *domain.RunReviewReceipt `json:"review,omitempty"`
+	Ship            *domain.RunShipReceipt   `json:"ship,omitempty"`
 }
 
 // AdvanceInput records a human stage decision at an expected version.
@@ -80,6 +82,7 @@ type Service struct {
 	repos    RepositoryReader
 	dataDir  string
 	feedback FeedbackTransport
+	ship     ShipReader
 	epoch    string
 	now      func() time.Time
 }
@@ -150,7 +153,8 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (domain.RunDetail,
 		if err != nil || facts.Branch != repo.row.Branch {
 			return domain.RunDetail{}, invalid("Owned repository facts are unavailable or inconsistent")
 		}
-		run.Repositories = append(run.Repositories, domain.RunRepoBinding{RepoName: repo.row.RepoName, RepoPath: facts.RepoPath, WorktreePath: facts.WorktreePath, BaseSHA: facts.BaseSHA, Branch: facts.Branch})
+		baseRef := strings.TrimSpace(repo.row.BaseRef)
+		run.Repositories = append(run.Repositories, domain.RunRepoBinding{RepoName: repo.row.RepoName, RepoPath: facts.RepoPath, WorktreePath: facts.WorktreePath, BaseSHA: facts.BaseSHA, Branch: facts.Branch, BaseRef: baseRef, BaseBranch: s.baseBranch(ctx, repo.path, baseRef)})
 	}
 	evidence := event(run, "created", in.Actor, in.Decision)
 	if err := s.store.SaveFactoryRun(ctx, run, evidence, true); err != nil {
@@ -188,7 +192,7 @@ func (s *Service) owned(ctx context.Context, run domain.FactoryRun) (domain.Sess
 		return session, nil, err
 	}
 	if len(rows) == 0 && project.Kind.WithDefault() == domain.ProjectKindSingleRepo {
-		rows = []domain.SessionWorktreeRecord{{SessionID: session.ID, RepoName: domain.RootWorkspaceRepoName, Branch: session.Metadata.Branch, BaseSHA: session.Metadata.DiffBaseSHA, WorktreePath: session.Metadata.WorkspacePath, State: "active"}}
+		rows = []domain.SessionWorktreeRecord{{SessionID: session.ID, RepoName: domain.RootWorkspaceRepoName, Branch: session.Metadata.Branch, BaseSHA: session.Metadata.DiffBaseSHA, BaseRef: session.Metadata.DiffBaseRef, WorktreePath: session.Metadata.WorkspacePath, State: "active"}}
 	}
 	if len(rows) > 8 {
 		return session, nil, invalid("At most eight owned repositories are supported per run")
@@ -296,8 +300,17 @@ func (s *Service) Record(ctx context.Context, id string, in RecordInput) (domain
 	if err := domain.CheckOuterResource(ctx, s.store, "run.evidence", "run", id); err != nil {
 		return domain.RunDetail{}, err
 	}
-	if !bounded(in) || !decision(in.Actor, in.Decision) || (in.Completion == nil) == (in.Review == nil) {
-		return domain.RunDetail{}, invalid("One completion or review receipt and a human decision are required")
+	receipts := 0
+	for _, present := range []bool{in.Completion != nil, in.Review != nil, in.Ship != nil} {
+		if present {
+			receipts++
+		}
+	}
+	if !bounded(in) || !decision(in.Actor, in.Decision) || receipts != 1 {
+		return domain.RunDetail{}, invalid("One completion, review or ship receipt and a human decision are required")
+	}
+	if in.Ship != nil && !validShip(*in.Ship) {
+		return domain.RunDetail{}, invalid("Ship receipts need a pull request URL, review receipt id, full approved head and merge SHAs, and a squash or merge method")
 	}
 	run, err := s.store.GetFactoryRun(ctx, id)
 	if err != nil {
@@ -316,6 +329,9 @@ func (s *Service) Record(ctx context.Context, id string, in RecordInput) (domain
 	if in.Review != nil {
 		repoName = in.Review.RepoName
 	}
+	if in.Ship != nil {
+		repoName = in.Ship.RepoName
+	}
 	if !slices.ContainsFunc(run.Repositories, func(b domain.RunRepoBinding) bool { return b.RepoName == repoName }) {
 		return domain.RunDetail{}, invalid("Receipt repository is not owned by this run")
 	}
@@ -332,6 +348,9 @@ func (s *Service) Record(ctx context.Context, id string, in RecordInput) (domain
 	kind := "completion"
 	if in.Review != nil {
 		kind = "review"
+	}
+	if in.Ship != nil {
+		kind = "ship"
 	}
 	evidence := event(run, kind, in.Actor, in.Decision)
 	if in.Completion != nil {
@@ -354,7 +373,20 @@ func (s *Service) Record(ctx context.Context, id string, in RecordInput) (domain
 	if err != nil {
 		return domain.RunDetail{}, err
 	}
-	evidence.Blockers, evidence.Observed = s.evaluate(ctx, run, append(history, evidence), in.Review != nil || run.Stage == "review" || run.Stage == "handoff")
+	if in.Ship != nil {
+		// Completion and review receipts are agent claims the daemon cannot verify, so
+		// they wait for native confirmation. A ship receipt is checked here against the
+		// provider itself; confirming it would add ceremony without adding assurance.
+		// Anything the check cannot establish stays unverified with visible blockers.
+		receipt, blockers, err := s.verifyShip(ctx, run, history, *in.Ship)
+		if err != nil {
+			return domain.RunDetail{}, err
+		}
+		evidence.Ship = &receipt
+		evidence.Blockers = blockers
+	} else {
+		evidence.Blockers, evidence.Observed = s.evaluate(ctx, run, append(history, evidence), in.Review != nil || run.Stage == "review" || run.Stage == "handoff")
+	}
 	if err := s.store.SaveFactoryRun(ctx, run, evidence, false); err != nil {
 		return domain.RunDetail{}, failure(err)
 	}

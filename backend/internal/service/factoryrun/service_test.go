@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runrepo"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/factoryrun"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -479,36 +481,43 @@ func TestFactoryRunRequiresHumanDecisionAndSupportsLegacyOwnership(t *testing.T)
 	}
 }
 
-func TestFactoryRunWorkspaceRequiresEveryOwnedRepository(t *testing.T) {
-	f := setup(t)
+// addChildRepository registers an owned child repository beside the root worktree.
+func (f *fixture) addChildRepository() (domain.ProjectRecord, string, string, string) {
+	f.t.Helper()
 	if err := os.WriteFile(filepath.Join(f.repo, ".gitignore"), []byte("child/\n"), 0600); err != nil {
-		t.Fatal(err)
+		f.t.Fatal(err)
 	}
-	git(t, f.repo, "add", ".gitignore")
-	git(t, f.repo, "commit", "-m", "ignore child repository")
+	git(f.t, f.repo, "add", ".gitignore")
+	git(f.t, f.repo, "commit", "-m", "ignore child repository")
 	child := filepath.Join(f.repo, "child")
 	if err := os.Mkdir(child, 0700); err != nil {
-		t.Fatal(err)
+		f.t.Fatal(err)
 	}
-	git(t, child, "init", "-b", "main")
-	git(t, child, "config", "user.name", "Fixture")
-	git(t, child, "config", "user.email", "fixture@example.invalid")
-	git(t, child, "commit", "--allow-empty", "-m", "child base")
-	base := git(t, child, "rev-parse", "HEAD")
-	ownedChild := filepath.Join(t.TempDir(), "child")
-	git(t, child, "worktree", "add", "-b", "child-worker", ownedChild)
+	git(f.t, child, "init", "-b", "main")
+	git(f.t, child, "config", "user.name", "Fixture")
+	git(f.t, child, "config", "user.email", "fixture@example.invalid")
+	git(f.t, child, "commit", "--allow-empty", "-m", "child base")
+	base := git(f.t, child, "rev-parse", "HEAD")
+	ownedChild := filepath.Join(f.t.TempDir(), "child")
+	git(f.t, child, "worktree", "add", "-b", "child-worker", ownedChild)
 	project, _, err := f.db.GetProject(f.ctx, "p")
 	if err != nil {
-		t.Fatal(err)
+		f.t.Fatal(err)
 	}
 	project.Kind = domain.ProjectKindWorkspace
 	children := []domain.WorkspaceRepoRecord{{ProjectID: "p", Name: "child", RelativePath: "child", RegisteredAt: time.Now().UTC()}}
 	if err := f.db.UpsertWorkspaceProject(f.ctx, project, children); err != nil {
-		t.Fatal(err)
+		f.t.Fatal(err)
 	}
 	if err := f.db.UpsertSessionWorktree(f.ctx, domain.SessionWorktreeRecord{SessionID: f.session.ID, RepoName: "child", Branch: "child-worker", BaseSHA: base, WorktreePath: ownedChild, State: "active"}); err != nil {
-		t.Fatal(err)
+		f.t.Fatal(err)
 	}
+	return project, child, ownedChild, base
+}
+
+func TestFactoryRunWorkspaceRequiresEveryOwnedRepository(t *testing.T) {
+	f := setup(t)
+	project, child, ownedChild, base := f.addChildRepository()
 	detail := f.advance(f.create())
 	detail = f.record(detail, f.claim())
 	blocked(t, detail, "child:completion_missing")
@@ -759,5 +768,301 @@ func TestNativeConfirmationCannotTurnApprovedHoldIntoAdvance(t *testing.T) {
 	last := result.Evidence[len(result.Evidence)-1]
 	if result.Run.Stage != "implementation" || last.Kind != "hold" || !strings.Contains(strings.Join(last.Blockers, ","), "dirty_source") {
 		t.Fatal("native confirmation advanced a different source observation", result)
+	}
+}
+
+type shipReader struct {
+	pr         ports.SCMPRObservation
+	commit     ports.SCMMergeCommit
+	base       string
+	fetchErr   error
+	notFetched bool
+	commitErr  error
+	reads      int
+}
+
+func (r *shipReader) FetchPullRequests(_ context.Context, refs []ports.SCMPRRef) ([]ports.SCMObservation, error) {
+	r.reads++
+	if len(refs) != 1 || refs[0].Repo.Owner != "acme" || refs[0].Repo.Name != "widgets" || refs[0].Number != 7 {
+		return nil, errors.New("unexpected pull request ref")
+	}
+	if r.fetchErr != nil {
+		return nil, r.fetchErr
+	}
+	return []ports.SCMObservation{{Fetched: !r.notFetched, PR: r.pr}}, nil
+}
+
+func (r *shipReader) MergeCommit(_ context.Context, repo ports.SCMRepo, q ports.SCMMergeCommitQuery) (ports.SCMMergeCommit, error) {
+	r.reads++
+	if repo.Repo != "acme/widgets" || q.Branch != r.pr.TargetBranch || q.SHA != r.pr.MergeCommitSHA || !domain.FullCommit(q.HeadSHA) || q.BaseSHA != r.base {
+		return ports.SCMMergeCommit{}, errors.New("unexpected merge commit read")
+	}
+	if r.commitErr != nil {
+		return ports.SCMMergeCommit{}, r.commitErr
+	}
+	return r.commit, nil
+}
+
+// seedShipPR stores the pull request the ship receipts reference.
+func (f *fixture) seedShipPR() string {
+	f.t.Helper()
+	prURL := "https://github.com/acme/widgets/pull/7"
+	if err := f.db.WriteSCMObservation(f.ctx, domain.PullRequest{URL: prURL, SessionID: f.session.ID, Provider: "github", Host: "github.com", Repo: "acme/widgets", Number: 7, UpdatedAt: time.Now().UTC()}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+		f.t.Fatal(err)
+	}
+	return prURL
+}
+
+func TestFactoryRunShipReceiptRejectsAnotherRepositorysApproval(t *testing.T) {
+	f := setup(t)
+	_, _, ownedChild, base := f.addChildRepository()
+	facts, err := (runrepo.Reader{}).Inspect(f.ctx, filepath.Join(f.repo, "child"), ownedChild, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	childClaim := f.claim()
+	childClaim.RepoName, childClaim.Facts = "child", facts
+	childClaim.Checks[0].SHA = facts.HeadSHA
+	detail := f.advance(f.create())
+	rootClaim := f.claim()
+	detail = f.record(detail, rootClaim)
+	detail = f.record(detail, childClaim)
+	detail = f.advance(detail)
+	review := &domain.RunReviewReceipt{RepoName: "child", ReviewerID: "reviewer", Independent: true, ReadOnly: true, SHA: rootClaim.Facts.HeadSHA, BeforeFingerprint: facts.Fingerprint, AfterFingerprint: facts.Fingerprint, Verdict: "approved", Round: 1, Artifact: f.artifact}
+	detail, err = f.recordInput(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "child review", Review: review})
+	if err != nil {
+		t.Fatal(err)
+	}
+	childReview := detail.Evidence[len(detail.Evidence)-1]
+	if childReview.Kind != "review" || !childReview.Confirmed {
+		t.Fatalf("child review not confirmed: %+v", childReview)
+	}
+	prURL := f.seedShipPR()
+	head, mergeSHA := rootClaim.Facts.HeadSHA, strings.Repeat("5", 40)
+	f.svc.SetShipReader(&shipReader{base: f.base, pr: ports.SCMPRObservation{Merged: true, HeadSHA: head, MergeCommitSHA: mergeSHA, SourceBranch: "worker", TargetBranch: "main"}, commit: ports.SCMMergeCommit{Parents: []string{f.base}, OnBranch: true, BaseContained: true}})
+	receipt := domain.RunShipReceipt{RepoName: domain.RootWorkspaceRepoName, PRURL: prURL, ApprovedHeadSHA: head, ReviewReceiptID: childReview.ID, MergeMethod: "squash", MergeSHA: mergeSHA}
+	detail, err = f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "ship root", Ship: &receipt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := detail.Evidence[len(detail.Evidence)-1]; last.Ship == nil || last.Ship.Verified || !strings.Contains(strings.Join(last.Blockers, ","), "ship_approval_missing") {
+		t.Fatalf("another repository's approval verified a ship: %+v", last)
+	}
+}
+
+// recordShipBase records the root worktree's base ref, with origin and upstream remotes configured.
+func (f *fixture) recordShipBase(ref string) {
+	f.t.Helper()
+	git(f.t, f.repo, "remote", "add", "origin", "https://github.com/acme/widgets.git")
+	git(f.t, f.repo, "remote", "add", "upstream", "https://github.com/upstream/widgets.git")
+	if err := f.db.UpsertSessionWorktree(f.ctx, domain.SessionWorktreeRecord{SessionID: f.session.ID, RepoName: domain.RootWorkspaceRepoName, Branch: "worker", BaseSHA: f.base, BaseRef: ref, WorktreePath: f.worktree, State: "active"}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestFactoryRunShipReceiptUsesRecordedBaseAfterArchive(t *testing.T) {
+	for _, tc := range []struct{ ref, want string }{
+		{ref: "upstream/main"},
+		{ref: "refs/remotes/upstream/main"},
+		{ref: "refs/heads/main"},
+		{ref: "HEAD", want: "ship_base_unrecorded"},
+	} {
+		t.Run(tc.ref, func(t *testing.T) {
+			f := setup(t)
+			f.recordShipBase(tc.ref)
+			project, _, err := f.db.GetProject(f.ctx, "p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			project.Kind = domain.ProjectKindWorkspace
+			if err := f.db.UpsertWorkspaceProject(f.ctx, project, nil); err != nil {
+				t.Fatal(err)
+			}
+			detail := f.advance(f.create())
+			if b := detail.Run.Repositories[0]; b.BaseRef != tc.ref || (tc.want == "" && b.BaseBranch != "main") {
+				t.Fatalf("binding did not record the base: %+v", b)
+			}
+			claim := f.claim()
+			detail = f.advance(f.record(detail, claim))
+			head := claim.Facts.HeadSHA
+			review := &domain.RunReviewReceipt{RepoName: claim.RepoName, ReviewerID: "reviewer", Independent: true, ReadOnly: true, SHA: head, BeforeFingerprint: claim.Facts.Fingerprint, AfterFingerprint: claim.Facts.Fingerprint, Verdict: "approved", Round: 1, Artifact: f.artifact}
+			detail, err = f.recordInput(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "review", Review: review})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reviewID := detail.Evidence[len(detail.Evidence)-1].ID
+			prURL := f.seedShipPR()
+			// Archive on merge removes the worker's worktree rows before the ship is recorded.
+			if err := f.db.DeleteSessionWorktrees(f.ctx, f.session.ID); err != nil {
+				t.Fatal(err)
+			}
+			mergeSHA := strings.Repeat("5", 40)
+			f.svc.SetShipReader(&shipReader{base: f.base, pr: ports.SCMPRObservation{Merged: true, HeadSHA: head, MergeCommitSHA: mergeSHA, SourceBranch: "worker", TargetBranch: "main"}, commit: ports.SCMMergeCommit{Parents: []string{f.base}, OnBranch: true, BaseContained: true}})
+			receipt := domain.RunShipReceipt{RepoName: domain.RootWorkspaceRepoName, PRURL: prURL, ApprovedHeadSHA: head, ReviewReceiptID: reviewID, MergeMethod: "squash", MergeSHA: mergeSHA}
+			detail, err = f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "ship", Ship: &receipt})
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := detail.Evidence[len(detail.Evidence)-1]
+			if tc.want == "" && (last.Ship == nil || !last.Ship.Verified || len(last.Blockers) != 0) {
+				t.Fatalf("ship after archive not verified: %+v %v", last.Ship, last.Blockers)
+			}
+			if tc.want != "" && (last.Ship == nil || last.Ship.Verified || strings.Join(last.Blockers, ",") != domain.RootWorkspaceRepoName+":"+tc.want) {
+				t.Fatalf("want held %q: %+v %v", tc.want, last.Ship, last.Blockers)
+			}
+		})
+	}
+}
+
+func TestFactoryRunShipReceiptVerifiesMergeIndependently(t *testing.T) {
+	f := setup(t)
+	f.recordShipBase("origin/main")
+	detail := f.advance(f.create())
+	claim := f.claim()
+	head := claim.Facts.HeadSHA
+	detail = f.record(detail, claim)
+	detail = f.advance(detail)
+	review := &domain.RunReviewReceipt{RepoName: claim.RepoName, ReviewerID: "reviewer", Independent: true, ReadOnly: true, SHA: head, BeforeFingerprint: claim.Facts.Fingerprint, AfterFingerprint: claim.Facts.Fingerprint, Verdict: "approved", Round: 1, Artifact: f.artifact}
+	detail, err := f.recordInput(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "review receipt", Review: review})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewID, originalReviewID := "", ""
+	for _, e := range detail.Evidence {
+		if e.Kind == "review" {
+			if originalReviewID == "" {
+				originalReviewID = e.ID
+			}
+			reviewID = e.ID
+		}
+	}
+	prURL := f.seedShipPR()
+	squashSHA, mergeSHA := strings.Repeat("5", 40), strings.Repeat("6", 40)
+	branch := detail.Run.Repositories[0].Branch
+	squashed := shipReader{pr: ports.SCMPRObservation{Merged: true, HeadSHA: head, MergeCommitSHA: squashSHA, SourceBranch: branch, TargetBranch: "main"}, base: f.base, commit: ports.SCMMergeCommit{Parents: []string{f.base}, Tree: "tree-approved", HeadTree: "tree-approved", OnBranch: true, BaseContained: true}}
+	base := domain.RunShipReceipt{RepoName: domain.RootWorkspaceRepoName, PRURL: prURL, ApprovedHeadSHA: head, ReviewReceiptID: reviewID, MergeMethod: "squash", MergeSHA: squashSHA, Verified: true}
+	cases := []struct {
+		name   string
+		reader func(*shipReader)
+		ship   func(*domain.RunShipReceipt)
+		want   string
+		signal func(domain.RunShipObservation) bool
+	}{
+		{name: "unsupported provider", want: "ship_pr_unavailable"},
+		{name: "squash", signal: func(o domain.RunShipObservation) bool {
+			return o.TreeEqual && !o.ApprovedHeadParent && o.BaseBranch == "main" && o.BaseContained
+		}},
+		{name: "original review event", ship: func(s *domain.RunShipReceipt) { s.ReviewReceiptID = originalReviewID }},
+		{name: "squash with moved base", reader: func(r *shipReader) { r.commit.Tree = "tree-with-main" }, signal: func(o domain.RunShipObservation) bool { return !o.TreeEqual }},
+		{name: "merge", reader: func(r *shipReader) {
+			r.pr.MergeCommitSHA, r.commit.Parents, r.commit.Tree = mergeSHA, []string{f.base, head}, "tree-with-main"
+		}, ship: func(s *domain.RunShipReceipt) { s.MergeMethod, s.MergeSHA = "merge", mergeSHA }, signal: func(o domain.RunShipObservation) bool { return !o.TreeEqual && o.ApprovedHeadParent }},
+		{name: "merge without approved head parent", reader: func(r *shipReader) {
+			r.pr.MergeCommitSHA, r.commit.Parents = mergeSHA, []string{f.base, strings.Repeat("8", 40)}
+		}, ship: func(s *domain.RunShipReceipt) { s.MergeMethod, s.MergeSHA = "merge", mergeSHA }, signal: func(o domain.RunShipObservation) bool { return !o.ApprovedHeadParent }},
+		{name: "branch mismatch", reader: func(r *shipReader) { r.pr.SourceBranch = "someone/else" }, want: "ship_branch_mismatch"},
+		{name: "head moved", reader: func(r *shipReader) { r.pr.HeadSHA = strings.Repeat("7", 40) }, want: "ship_head_moved"},
+		{name: "no approval", ship: func(s *domain.RunShipReceipt) { s.ReviewReceiptID = "runev_missing" }, want: "ship_approval_missing"},
+		{name: "method mismatch", ship: func(s *domain.RunShipReceipt) { s.MergeMethod = "merge" }, want: "ship_merge_method_mismatch"},
+		{name: "not merged", reader: func(r *shipReader) {
+			r.pr = ports.SCMPRObservation{HeadSHA: head, SourceBranch: branch, TargetBranch: "main"}
+		}, want: "ship_not_merged"},
+		{name: "off target", reader: func(r *shipReader) { r.commit.OnBranch = false }, want: "ship_merge_not_on_target"},
+		{name: "target mismatch", reader: func(r *shipReader) { r.pr.TargetBranch = "release" }, want: "ship_target_mismatch"},
+		{name: "base not ancestor", reader: func(r *shipReader) { r.commit.BaseContained = false }, want: "ship_base_not_ancestor"},
+		{name: "merge sha mismatch", ship: func(s *domain.RunShipReceipt) { s.MergeSHA = mergeSHA }, want: "ship_merge_sha_mismatch"},
+		{name: "merge commit error", reader: func(r *shipReader) { r.commitErr = errors.New("boom") }, want: "ship_pr_unavailable"},
+		{name: "fetch error", reader: func(r *shipReader) { r.fetchErr = errors.New("boom") }, want: "ship_pr_unavailable"},
+		{name: "not fetched", reader: func(r *shipReader) { r.notFetched = true }, want: "ship_pr_unavailable"},
+		{name: "unknown pull request", ship: func(s *domain.RunShipReceipt) { s.PRURL = "https://github.com/acme/widgets/pull/8" }, want: "ship_pr_unavailable"},
+	}
+	verified := map[string]bool{}
+	for _, tc := range cases {
+		reader, receipt := squashed, base
+		if tc.reader != nil {
+			tc.reader(&reader)
+		}
+		if tc.ship != nil {
+			tc.ship(&receipt)
+		}
+		if tc.name != "unsupported provider" {
+			f.svc.SetShipReader(&reader)
+		}
+		before := detail.Run.Version
+		detail, err = f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: before, Actor: "human", Decision: tc.name, Ship: &receipt})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		ship := detail.Evidence[len(detail.Evidence)-1]
+		if detail.Run.Version != before+1 || detail.Run.Stage != "review" || ship.Kind != "ship" || ship.Ship == nil || ship.Confirmed {
+			t.Fatalf("%s: ship changed run beyond one appended event: %+v %+v", tc.name, detail.Run, ship)
+		}
+		if tc.want == "" && (!ship.Ship.Verified || len(ship.Blockers) != 0 || ship.Ship.Observed == nil || ship.Ship.Observed.HeadSHA != head) {
+			t.Fatalf("%s: matching ship not verified without confirmation: %+v %v", tc.name, ship.Ship, ship.Blockers)
+		}
+		if tc.signal != nil && !tc.signal(*ship.Ship.Observed) {
+			t.Fatalf("%s: signals not recorded: %+v", tc.name, ship.Ship.Observed)
+		}
+		if tc.want != "" && (ship.Ship.Verified || !strings.Contains(strings.Join(ship.Blockers, ","), tc.want)) {
+			t.Fatalf("%s: want held %q; got verified=%v %v", tc.name, tc.want, ship.Ship.Verified, ship.Blockers)
+		}
+		verified[tc.name] = tc.want == ""
+	}
+	// A recorded but never confirmed approval must not verify a ship.
+	review.Round = 2
+	detail, err = f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "unconfirmed review", Review: review})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unconfirmed := detail.Evidence[len(detail.Evidence)-1]
+	if unconfirmed.Kind != "review" || unconfirmed.Confirmed {
+		t.Fatalf("review unexpectedly confirmed: %+v", unconfirmed)
+	}
+	f.svc.SetShipReader(&squashed)
+	receipt := base
+	receipt.ReviewReceiptID = unconfirmed.ID
+	detail, err = f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "unconfirmed approval", Ship: &receipt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := detail.Evidence[len(detail.Evidence)-1]; last.Ship == nil || last.Ship.Verified || strings.Join(last.Blockers, ",") != domain.RootWorkspaceRepoName+":ship_approval_unconfirmed" {
+		t.Fatalf("unconfirmed approval verified a ship: %+v %v", last.Ship, last.Blockers)
+	}
+	verified["unconfirmed approval"] = false
+	review.Verdict, review.Round, review.Findings = "changes_requested", 3, []domain.RunFinding{{ID: "F1", Severity: "P2"}}
+	detail, err = f.recordInput(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "later review", Review: review})
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt = base
+	detail, err = f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "stale approval", Ship: &receipt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := detail.Evidence[len(detail.Evidence)-1]; last.Ship == nil || last.Ship.Verified || !strings.Contains(strings.Join(last.Blockers, ","), "ship_approval_stale") {
+		t.Fatalf("superseded approval verified: %+v", last)
+	}
+	for _, e := range detail.Evidence {
+		if e.Kind == "ship" && e.Decision != "stale approval" && e.Ship.Verified != verified[e.Decision] {
+			t.Fatalf("later receipt rewrote %q", e.Decision)
+		}
+	}
+	receipt.MergeMethod = "rebase"
+	if _, err := f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "rebase", Ship: &receipt}); err == nil {
+		t.Fatal("unsupported merge method admitted")
+	}
+	receipt.MergeMethod = "squash"
+	if _, err := f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "two receipts", Ship: &receipt, Completion: f.claim()}); err == nil {
+		t.Fatal("two receipts admitted")
+	}
+	run := detail.Run
+	for run.Version < 511 {
+		run.Version++
+		if err := f.db.SaveFactoryRun(f.ctx, run, domain.RunEvidence{ID: fmt.Sprintf("runev_fill_%d", run.Version), RunID: run.ID, Version: run.Version, Kind: "hold", Actor: "human", Decision: "fill", Stage: run.Stage, RecordedAt: time.Now().UTC(), Blockers: []string{}, Observed: []domain.RunRepoFacts{}}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.svc.Record(f.ctx, run.ID, factoryrun.RecordInput{ExpectedVersion: run.Version, Actor: "human", Decision: "over limit", Ship: &receipt}); err == nil {
+		t.Fatal("ship admitted past the evidence bound")
 	}
 }

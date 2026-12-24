@@ -36,6 +36,11 @@ type RunRepoBinding struct {
 	WorktreePath string `json:"worktreePath"`
 	BaseSHA      string `json:"baseSha"`
 	Branch       string `json:"branch"`
+	// BaseRef is the ref the owned worktree was based on; BaseBranch is that ref as a
+	// branch name with any remote prefix removed. Both are empty for older runs, and
+	// BaseBranch is empty when the base was only HEAD or a commit.
+	BaseRef    string `json:"baseRef,omitempty"`
+	BaseBranch string `json:"baseBranch,omitempty"`
 }
 
 // FactoryRun records human stage decisions around an existing implementation session.
@@ -120,12 +125,43 @@ type RunReviewReceipt struct {
 	Artifact          RunArtifact  `json:"artifact"`
 }
 
+// RunShipObservation is what the provider reported about the shipped pull request.
+type RunShipObservation struct {
+	Merged         bool   `json:"merged"`
+	HeadSHA        string `json:"headSha"`
+	MergeCommitSHA string `json:"mergeCommitSha"`
+	SourceBranch   string `json:"sourceBranch"`
+	TargetBranch   string `json:"targetBranch"`
+	// BaseBranch is the branch the run's worktree was based on; the target must equal it.
+	BaseBranch    string   `json:"baseBranch"`
+	BaseContained bool     `json:"baseContained"`
+	MergeParents  []string `json:"mergeParents"`
+	MergeTree     string   `json:"mergeTree"`
+	HeadTree      string   `json:"headTree"`
+	OnTarget      bool     `json:"onTarget"`
+	// TreeEqual and ApprovedHeadParent are signals only and never hold a receipt.
+	TreeEqual          bool `json:"treeEqual"`
+	ApprovedHeadParent bool `json:"approvedHeadParent"`
+}
+
+// RunShipReceipt records a merge claim; the daemon sets Verified and Observed from its own provider read.
+type RunShipReceipt struct {
+	RepoName        string              `json:"repoName"`
+	PRURL           string              `json:"prUrl"`
+	ApprovedHeadSHA string              `json:"approvedHeadSha"`
+	ReviewReceiptID string              `json:"reviewReceiptId"`
+	MergeMethod     string              `json:"mergeMethod" enum:"squash,merge"`
+	MergeSHA        string              `json:"mergeSha"`
+	Verified        bool                `json:"verified"`
+	Observed        *RunShipObservation `json:"observed,omitempty"`
+}
+
 // RunEvidence is one immutable receipt or human stage decision.
 type RunEvidence struct {
 	ID                 string            `json:"id"`
 	RunID              string            `json:"runId"`
 	Version            int64             `json:"version"`
-	Kind               string            `json:"kind" enum:"created,completion,review,advance,hold,specialist_result"`
+	Kind               string            `json:"kind" enum:"created,completion,review,advance,hold,specialist_result,ship"`
 	Actor              string            `json:"actor"`
 	Decision           string            `json:"decision"`
 	Stage              string            `json:"stage"`
@@ -135,6 +171,7 @@ type RunEvidence struct {
 	Completion         *RunCompletion    `json:"completion,omitempty"`
 	SpecialistResult   *RunResultReceipt `json:"specialistResult,omitempty"`
 	Review             *RunReviewReceipt `json:"review,omitempty"`
+	Ship               *RunShipReceipt   `json:"ship,omitempty"`
 	Observed           []RunRepoFacts    `json:"observed"`
 	Blockers           []string          `json:"blockers"`
 }
