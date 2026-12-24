@@ -84,7 +84,9 @@ func TestMulticaRolePlanJournalBoundary(t *testing.T) {
 		t.Fatalf("missing plan = %d %s", w.Code, w.Body)
 	}
 	w := send("role-plan-v1:", map[string]any{"operation": "listActive"})
-	var list struct{ Result []domain.MulticaRolePlanRecord }
+	var list struct {
+		Result []domain.MulticaRolePlanRecord
+	}
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Result) != 1 || list.Result[0].PlanID != record.PlanID {
 		t.Fatalf("listActive = %d %s", w.Code, w.Body)
 	}

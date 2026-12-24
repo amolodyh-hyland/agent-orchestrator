@@ -103,6 +103,10 @@ type MulticaRolePlanEdit struct {
 	At     string `json:"at"`
 }
 
+// MulticaRolePlanRetryRequested marks a step whose free retry was journaled
+// before it was sent, so the runner can resend it after a crash.
+const MulticaRolePlanRetryRequested = "retry_requested"
+
 // Bounds of a role plan record.
 const (
 	MaxMulticaRolePlanCreateAttempts = 3
@@ -213,7 +217,7 @@ func rolePlanStepTerminal(state string) bool {
 // MaxConcurrentRuns steps are in flight and retries stay within the limit.
 func (r MulticaRolePlanRecord) Validate() error {
 	if !rolePlanUUID.MatchString(r.PlanID) || r.ProjectID == "" || len(r.ProjectID) > 256 || r.SessionID == "" || len(r.SessionID) > 256 ||
-		r.ConfirmationID == "" || len(r.ConfirmationID) > 256 || r.ConfirmedBy == "" || len(r.ConfirmedBy) > 256 || !rolePlanTime(r.ConfirmedAt) || r.Version < 0 {
+		r.ConfirmationID == "" || len(r.ConfirmationID) > 200 || r.ConfirmedBy == "" || len(r.ConfirmedBy) > 256 || !rolePlanTime(r.ConfirmedAt) || r.Version < 0 {
 		return ErrDelegationInvalid
 	}
 	if !r.Intent.validate() || MulticaRolePlanIntentHash(r.Intent) != r.IntentHash {
@@ -385,7 +389,7 @@ func (r MulticaRolePlanRecord) FollowsRolePlan(next MulticaRolePlanRecord) bool 
 		if after.Attempts < before.Attempts || after.Retries < before.Retries || (before.IssueID != "" && (after.IssueID != before.IssueID || after.Identifier != before.Identifier)) {
 			return false
 		}
-		if before.DelegationRequestID != "" && after.DelegationRequestID != before.DelegationRequestID && after.Retries == before.Retries {
+		if before.DelegationRequestID != "" && after.DelegationRequestID != before.DelegationRequestID && after.Retries == before.Retries && before.FailureCode != MulticaRolePlanRetryRequested {
 			return false
 		}
 	}
