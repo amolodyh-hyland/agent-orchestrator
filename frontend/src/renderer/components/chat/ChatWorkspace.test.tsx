@@ -15,6 +15,8 @@ import { captureFileReference } from "../../../shared/chat-file-reference";
 import { drawnComposerPlaceholder, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activityRevealScrollDelta, ChatWorkspace, CHAT_WELCOME_HEADINGS, ORCHESTRATOR_WELCOME_HEADINGS, SENT_OUTSIDE_TRANSCRIPT, currentScrollMarker, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
+import { dictationClient } from "../../lib/dictation-client";
+import type { DictationEvent } from "../../../shared/dictation";
 import { onComposerSent } from "../../lib/guided-tour-signals";
 import { AssistantMessage, BubbleReplies, HumanMessage, LiveWorkingMarkOverride, OriginMessage, ReportChatSetUp } from "./ChatTimelineItems";
 import { AutomationMessage } from "./AutomationMessage";
@@ -9932,6 +9934,41 @@ describe("ChatWorkspace message actions", () => {
 	it("does not show a writing caret while prose is streaming", () => {
 		render(<ChatWorkspace snapshot={chatFixture} />);
 		expect(screen.queryByLabelText("still writing")).not.toBeInTheDocument();
+	});
+});
+
+describe("ChatWorkspace dictation tab visibility", () => {
+	it.each(["reviewer", "shell"])("releases the microphone when switching to %s", async (tab) => {
+		const listeners = new Set<(event: DictationEvent) => void>();
+		const spies = [
+			vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }),
+			vi.spyOn(dictationClient, "start").mockResolvedValue(),
+			vi.spyOn(dictationClient, "cancel").mockResolvedValue(),
+		];
+		const previous = useUiStore.getState().dictation;
+		useUiStore.setState({ dictation: true });
+		const emit = (event: DictationEvent) => act(() => { for (const listener of listeners) listener(event); });
+		try {
+			const common = { snapshot: idleSnapshot(), session: chatSession };
+			const view = render(<ChatWorkspace {...common} />);
+			const editor = screen.getByRole("combobox", { name: "Message the agent" });
+			await typeInLexicalEditor(editor, "keep this draft");
+			fireEvent.click(await screen.findByRole("button", { name: /^Dictate$/ }));
+			emit({ type: "listening" });
+			expect(dictationClient.cancel).not.toHaveBeenCalled();
+			view.rerender(<ChatWorkspace {...common}
+				reviewerChatSelected={tab === "reviewer"}
+				shellTarget={tab === "shell" ? { kind: "shell", handleId: "shell-1", sessionId: chatSession.id, generation: "1", title: "Shell" } : undefined}
+			/>);
+			await waitFor(() => expect(dictationClient.cancel).toHaveBeenCalled());
+			emit({ type: "end", text: "discard this speech" });
+			expect(editor).toHaveTextContent("keep this draft");
+			expect(screen.getByTestId("chat-conversation-panel")).toHaveAttribute("hidden");
+			view.unmount();
+		} finally {
+			spies.forEach((spy) => spy.mockRestore());
+			useUiStore.setState({ dictation: previous });
+		}
 	});
 });
 

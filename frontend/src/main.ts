@@ -12,7 +12,7 @@ import { bootstrapDaemonWithRecovery, verifyDesktopDaemonHandshake } from "./mai
 import { startUpdateControl } from "./main/update-control";
 import { deferStaleCopyCleanup } from "./main/stale-app-copies";
 import { protectedStorageBackend, requireProtectedCiphertext } from "./main/safe-storage-policy";
-import { registerDictationIpc } from "./main/dictation";
+import { dictationHelperPath, registerDictationIpc } from "./main/dictation";
 import { registerOuterNative } from "./main/outer-native";
 import { registerFactoryRunConfirmation } from "./main/factory-run-confirmation";
 import { approveLocalServerLogs, approveLocalServerMutation } from "./main/multica-local-server-approval";
@@ -5252,10 +5252,7 @@ const artifactSnapshotStore = createArtifactSnapshotStore({
 });
 registerArtifactSnapshotIpc({ ipcMain, store: artifactSnapshotStore });
 const dictation = registerDictationIpc(
-	path.join(
-		app.isPackaged ? process.resourcesPath : app.getAppPath(),
-		"dictation-helper", "Orchestrator.app", "Contents", "MacOS", "Orchestrator",
-	),
+	dictationHelperPath(process.platform, app.isPackaged ? process.resourcesPath : app.getAppPath()) ?? "",
 	// The chat composer, or a browser page's annotation composer while annotating.
 	(sender) => sender === getShellWebContents() || Boolean(browserViewHost?.isAnnotationDictationSender(sender)),
 );

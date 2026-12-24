@@ -414,7 +414,7 @@ test("packaging resource inventory stays covered by prerequisites and Forge nati
 	const inventory = forge.match(/export function extraResourcesForPlatform\([\s\S]*?return \[([\s\S]*?)\n\t\];/)[1];
 	assert.deepEqual([...inventory.matchAll(/"([^"]+)"/g)].map((match) => match[1]), [
 		"daemon", "browser-extension", "agent-browser", "resources/acp-runtime",
-		"darwin", "update-helper", "wake-helper", "dictation-helper", "cloudflared", "assets/mac/en.lproj",
+		"darwin", "update-helper", "wake-helper", "dictation-helper", "cloudflared", "assets/mac/en.lproj", "win32", "dictation-helper",
 		"darwin", "assets/Assets.car", "darwin", "linux", "tmux",
 		"assets/icon.png", "assets/icon.ico", "assets/trayIconTemplate.png", "assets/trayIconTemplate@2x.png",
 		"assets/trayAwakeIconTemplate.png", "assets/trayAwakeIconTemplate@2x.png", "assets/trayAwakeIcon.LICENSE", "app-update.yml",
