@@ -497,7 +497,7 @@ completed plan accepts no further writes.
   id for delegation steps. A retry stays requested while role runs are off.
   Further failures, failed creates, cancelled or deleted issues, or the breaker
   pause the plan; failed creates and failed runs both count toward the breaker.
-  Resuming a paused plan is not part of this unit.
+  A paused plan resumes only through a confirmed Resume or diff confirmation.
 - A teammate's reassignment or status change is recorded and never reverted;
   a reassigned step gets no retries.
 - Stop works even with role runs off. It cancels only active runs on issues the
@@ -512,13 +512,59 @@ completed plan accepts no further writes.
   The creation time never proves an issue absent, because Multica's clock may
   differ: a same-title sub-issue by the consented member that fails any check
   leaves the step unresolved. Such a step, for example an orphan a teammate
-  reassigned, stays `stop_unresolved` until the user resolves it; surfacing it
-  with a manual resolve action is part of the plan UI (U4).
+  reassigned, stays `stop_unresolved` until the user marks it resolved in the
+  plan dialog.
 - `resumeAll` continues unfinished plans from the journal after a restart.
 
 The hash and proof are pinned across Go and TypeScript by the shared fixture
 `backend/internal/domain/testdata/multica-role-plan.json`. Coverage is in the
 domain, store, journal route and authority Go tests and in
 `multica-role-plan.test.ts`, `multica-role-plan-journal.test.ts` and
-`multica-role-plan-runner.test.ts`. The plan builder, confirmation dialog and
-limit settings come in later units.
+`multica-role-plan-runner.test.ts`.
+
+### Plan and diff confirmation (TK-MA80)
+
+The renderer only drafts. `MulticaRolePlanDialog` appears in the session topbar
+while the "Multica role runs" setting is on. It lists the session's active
+plans and drafts a plan as titled steps, each with a stage and a role from the
+project role map, plus the plan limits. Main maps each role to its target, so the
+renderer never names an assignee.
+
+`frontend/src/main/multica-role-plan-confirmation.ts` builds the exact preview:
+destination server and workspace, each step's role, target, title and brief, and
+the limits. It keeps the preview for two minutes. The confirm button carries
+only the preview id and hash. As with delegation, the preload guard in
+`shared/multica-role-plan-user-action.ts` forwards only a trusted click from the
+focused main frame. Main then shows a native dialog with the full plan text,
+rebuilds the plan from the current role map and refuses `target_changed` if
+anything moved. Only then does it pass the acting member from `/api/me` and the
+confirmation to the runner. The session's agent cannot reach any of these
+steps.
+
+- One confirmation per plan covers its issues, later stages, the free retries
+  and reading its own results. A free retry needs no new confirmation.
+- A change to a running or paused plan is a diff confirmation. The preview
+  marks each step added, changed, removed or unchanged, and shows limit changes
+  and which failed or cancelled step a new step replaces. A started step cannot
+  change. The runner accepts the change only against the intent hash it was
+  drafted from (`plan_changed` otherwise), and the daemon checks it with
+  `AmendsRolePlan` and a `role-plan-amendment-v1` proof. Changes to the role
+  map after confirmation are never picked up silently.
+- Resume continues a paused plan as confirmed after a native confirmation. It
+  is refused when a role target moved, a step in the open stage failed, or the
+  parent could not be updated. Those need a diff confirmation or Stop.
+- Stop and "Mark resolved" also need a trusted click and a native
+  confirmation. "Mark resolved" appears only on a `stop_unresolved` step of a
+  stopping plan and records `resolved_by_user`.
+
+`multica-role-plan-desktop.ts` wires this into the app. It sets up the daemon
+journal client, and the write client for the watched server whose origin matches
+the plan binding. It also wires the awareness read client: `listChildren` for
+Stop and adoption, and `actingMember` from `/api/me`. A ticker advances active
+plans every 15 seconds while the daemon is ready. Only issue steps are drafted
+here: the desktop refuses delegation steps with
+`delegation_steps_unsupported`, and importing results into the session comes
+in a later unit. Coverage is in `multica-role-plan-confirmation.test.ts`,
+`multica-role-plan-confirmation-ipc.test.ts`,
+`multica-role-plan-user-action.test.ts`, `multica-role-plan-desktop.test.ts`,
+`multica-role-plan-reads.test.ts` and `MulticaRolePlanDialog.test.tsx`.
