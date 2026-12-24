@@ -52,15 +52,16 @@ func TestMulticaRolePlanFixtureHashAndValidation(t *testing.T) {
 		"unknown state":              func(r *MulticaRolePlanRecord) { r.State = "waiting" },
 		"pause without reason":       func(r *MulticaRolePlanRecord) { r.State = "paused" },
 		"retries over limit":         func(r *MulticaRolePlanRecord) { r.Steps[0].Retries = 2 },
+		"attempt without time":       func(r *MulticaRolePlanRecord) { r.Parent = MulticaRolePlanIssue{State: "creating", Attempts: 1} },
 		"step before parent": func(r *MulticaRolePlanRecord) {
-			r.Steps[0] = MulticaRolePlanStep{ID: "design", State: "creating", Attempts: 1}
+			r.Steps[0] = MulticaRolePlanStep{ID: "design", State: "creating", Attempts: 1, FirstAttemptAt: "2026-12-24T09:00:00Z"}
 		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
 			r := cloneRolePlan(t, record)
 			mutate(&r)
-			if name != "changed brief keeps hash" && name != "unknown state" && name != "pause without reason" && name != "retries over limit" && name != "step before parent" {
+			if name != "changed brief keeps hash" && name != "unknown state" && name != "pause without reason" && name != "retries over limit" && name != "step before parent" && name != "attempt without time" {
 				r.IntentHash = MulticaRolePlanIntentHash(r.Intent)
 			}
 			if r.Validate() == nil {
@@ -72,8 +73,8 @@ func TestMulticaRolePlanFixtureHashAndValidation(t *testing.T) {
 
 func startedRolePlan(t *testing.T) MulticaRolePlanRecord {
 	r := cloneRolePlan(t, rolePlanFixture(t))
-	r.Parent = MulticaRolePlanIssue{State: "created", IssueID: "77777777-7777-4777-8777-777777777777", Identifier: "MUL-1", Attempts: 1}
-	r.Steps[0] = MulticaRolePlanStep{ID: "design", State: "running", IssueID: "88888888-8888-4888-8888-888888888888", Identifier: "MUL-2", Attempts: 1}
+	r.Parent = MulticaRolePlanIssue{State: "created", IssueID: "77777777-7777-4777-8777-777777777777", Identifier: "MUL-1", Attempts: 1, FirstAttemptAt: "2026-12-24T09:00:00Z"}
+	r.Steps[0] = MulticaRolePlanStep{ID: "design", State: "running", IssueID: "88888888-8888-4888-8888-888888888888", Identifier: "MUL-2", Attempts: 1, FirstAttemptAt: "2026-12-24T09:00:00Z"}
 	return r
 }
 
@@ -83,19 +84,19 @@ func TestMulticaRolePlanStageGatingAndConcurrency(t *testing.T) {
 		t.Fatal(err)
 	}
 	early := cloneRolePlan(t, r)
-	early.Steps[2] = MulticaRolePlanStep{ID: "build", State: "creating", Attempts: 1}
+	early.Steps[2] = MulticaRolePlanStep{ID: "build", State: "creating", Attempts: 1, FirstAttemptAt: "2026-12-24T09:00:00Z"}
 	if early.Validate() == nil {
 		t.Fatal("stage 2 started while stage 1 is open")
 	}
-	r.Steps[0].State, r.Steps[1] = "succeeded", MulticaRolePlanStep{ID: "research", State: "succeeded", DelegationRequestID: "request-1", Attempts: 1}
-	r.Steps[2] = MulticaRolePlanStep{ID: "build", State: "creating", Attempts: 1}
+	r.Steps[0].State, r.Steps[1] = "succeeded", MulticaRolePlanStep{ID: "research", State: "succeeded", DelegationRequestID: "request-1", Attempts: 1, FirstAttemptAt: "2026-12-24T09:00:00Z"}
+	r.Steps[2] = MulticaRolePlanStep{ID: "build", State: "creating", Attempts: 1, FirstAttemptAt: "2026-12-24T09:00:00Z"}
 	if err := r.Validate(); err != nil {
 		t.Fatalf("stage 2 after stage 1 ended: %v", err)
 	}
 	busy := startedRolePlan(t)
 	busy.Intent.Limits.MaxConcurrentRuns = 1
 	busy.IntentHash = MulticaRolePlanIntentHash(busy.Intent)
-	busy.Steps[1] = MulticaRolePlanStep{ID: "research", State: "creating", Attempts: 1}
+	busy.Steps[1] = MulticaRolePlanStep{ID: "research", State: "creating", Attempts: 1, FirstAttemptAt: "2026-12-24T09:00:00Z"}
 	if busy.Validate() == nil {
 		t.Fatal("two in-flight steps accepted with a concurrency limit of one")
 	}
@@ -122,6 +123,11 @@ func TestMulticaRolePlanSuccessorKeepsCreatedIssuesAndEndedSteps(t *testing.T) {
 	next.IntentHash = MulticaRolePlanIntentHash(next.Intent)
 	if r.FollowsRolePlan(next) {
 		t.Fatal("confirmed intent changed")
+	}
+	next = cloneRolePlan(t, r)
+	next.Steps[0].FirstAttemptAt = "2026-12-24T09:30:00Z"
+	if r.FollowsRolePlan(next) {
+		t.Fatal("first attempt time moved")
 	}
 	next = cloneRolePlan(t, r)
 	next.Failures = nil

@@ -48,12 +48,12 @@ func TestMulticaRolePlanReserveSaveAndRestart(t *testing.T) {
 	progressed := rolePlanRecord(t)
 	progressed.ConfirmationID = "plan-approval-2"
 	progressed.PlanID = "9d0f5d8e-3c1a-4c55-9a43-0b7f4e2a9c12"
-	progressed.Parent = domain.MulticaRolePlanIssue{State: "creating", Attempts: 1}
+	progressed.Parent = domain.MulticaRolePlanIssue{State: "creating", Attempts: 1, FirstAttemptAt: "2026-12-24T09:00:00Z"}
 	if _, err := s.ReserveMulticaRolePlan(ctx, progressed); !errors.Is(err, domain.ErrDelegationInvalid) {
 		t.Fatalf("reserve with progress = %v", err)
 	}
 
-	record.Parent = domain.MulticaRolePlanIssue{State: "creating", Attempts: 1}
+	record.Parent = domain.MulticaRolePlanIssue{State: "creating", Attempts: 1, FirstAttemptAt: "2026-12-24T09:00:00Z"}
 	saved, err := s.SaveMulticaRolePlan(ctx, record)
 	if err != nil || saved.Version != 1 {
 		t.Fatalf("save = %+v, %v", saved, err)
@@ -75,7 +75,7 @@ func TestMulticaRolePlanReserveSaveAndRestart(t *testing.T) {
 		t.Fatalf("after restart = %+v, %v", active, err)
 	}
 	saved = active[0]
-	saved.Parent = domain.MulticaRolePlanIssue{State: "created", IssueID: "77777777-7777-4777-8777-777777777777", Identifier: "MUL-1", Attempts: 1}
+	saved.Parent = domain.MulticaRolePlanIssue{State: "created", IssueID: "77777777-7777-4777-8777-777777777777", Identifier: "MUL-1", Attempts: 1, FirstAttemptAt: "2026-12-24T09:00:00Z"}
 	saved.State, saved.Stop = "stopped", &domain.MulticaDelegationApproval{ID: "stop-1", UserID: "user-1", At: "2026-12-24T10:00:00Z"}
 	for n := range saved.Steps {
 		saved.Steps[n].State = "cancelled"

@@ -78,6 +78,9 @@ type MulticaRolePlanIssue struct {
 	IssueID    string `json:"issueId"`
 	Identifier string `json:"identifier"`
 	Attempts   int    `json:"attempts"`
+	// FirstAttemptAt is when the first create was journaled; an issue Multica
+	// reports as a duplicate is adopted only if it was created after it.
+	FirstAttemptAt string `json:"firstAttemptAt"`
 }
 
 // MulticaRolePlanStep tracks one step. Attempts counts create requests whose
@@ -92,6 +95,7 @@ type MulticaRolePlanStep struct {
 	Retries             int    `json:"retries"`
 	LastRunID           string `json:"lastRunId"`
 	FailureCode         string `json:"failureCode"`
+	FirstAttemptAt      string `json:"firstAttemptAt"`
 }
 
 // MulticaRolePlanEdit records a teammate's change to a plan issue. The runner
@@ -208,6 +212,13 @@ func (i MulticaRolePlanIntent) validate() bool {
 	return true
 }
 
+func rolePlanFirstAttempt(attempts int, at string) bool {
+	if attempts == 0 {
+		return at == ""
+	}
+	return rolePlanTime(at)
+}
+
 func rolePlanStepTerminal(state string) bool {
 	return state == "succeeded" || state == "failed" || state == "cancelled"
 }
@@ -241,14 +252,14 @@ func (r MulticaRolePlanRecord) Validate() error {
 	default:
 		return ErrDelegationInvalid
 	}
-	if p.Attempts > MaxMulticaRolePlanCreateAttempts || len(r.Steps) != len(r.Intent.Steps) {
+	if p.Attempts > MaxMulticaRolePlanCreateAttempts || len(r.Steps) != len(r.Intent.Steps) || !rolePlanFirstAttempt(p.Attempts, p.FirstAttemptAt) {
 		return ErrDelegationInvalid
 	}
 	inFlight, allEnded, allSucceeded := 0, true, true
 	openBefore := map[int]bool{}
 	for n, s := range r.Steps {
 		intent := r.Intent.Steps[n]
-		if s.ID != intent.ID || s.Attempts < 0 || s.Attempts > MaxMulticaRolePlanCreateAttempts || s.Retries < 0 || s.Retries > limits.FreeRetries || len(s.LastRunID) > 256 || len(s.FailureCode) > 64 {
+		if s.ID != intent.ID || s.Attempts < 0 || s.Attempts > MaxMulticaRolePlanCreateAttempts || s.Retries < 0 || s.Retries > limits.FreeRetries || len(s.LastRunID) > 256 || len(s.FailureCode) > 64 || !rolePlanFirstAttempt(s.Attempts, s.FirstAttemptAt) {
 			return ErrDelegationInvalid
 		}
 		if (s.IssueID != "" && (intent.Kind != "issue" || !rolePlanUUID.MatchString(s.IssueID))) || (s.DelegationRequestID != "" && (intent.Kind != "delegation" || len(s.DelegationRequestID) > 256)) || len(s.Identifier) > 40 || (s.Identifier != "" && s.IssueID == "") {
@@ -378,7 +389,7 @@ func (r MulticaRolePlanRecord) FollowsRolePlan(next MulticaRolePlanRecord) bool 
 	if r.Stop != nil && (next.Stop == nil || *r.Stop != *next.Stop) {
 		return false
 	}
-	if next.Parent.Attempts < r.Parent.Attempts || (r.Parent.IssueID != "" && next.Parent != r.Parent) {
+	if next.Parent.Attempts < r.Parent.Attempts || (r.Parent.IssueID != "" && next.Parent != r.Parent) || (r.Parent.FirstAttemptAt != "" && next.Parent.FirstAttemptAt != r.Parent.FirstAttemptAt) {
 		return false
 	}
 	for n, before := range r.Steps {
@@ -386,7 +397,7 @@ func (r MulticaRolePlanRecord) FollowsRolePlan(next MulticaRolePlanRecord) bool 
 		if rolePlanStepTerminal(before.State) && after != before {
 			return false
 		}
-		if after.Attempts < before.Attempts || after.Retries < before.Retries || (before.IssueID != "" && (after.IssueID != before.IssueID || after.Identifier != before.Identifier)) {
+		if after.Attempts < before.Attempts || after.Retries < before.Retries || (before.FirstAttemptAt != "" && after.FirstAttemptAt != before.FirstAttemptAt) || (before.IssueID != "" && (after.IssueID != before.IssueID || after.Identifier != before.Identifier)) {
 			return false
 		}
 		if before.DelegationRequestID != "" && after.DelegationRequestID != before.DelegationRequestID && after.Retries == before.Retries && before.FailureCode != MulticaRolePlanRetryRequested {
