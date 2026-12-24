@@ -8708,5 +8708,8 @@
 	"factoryRun.timelinePending": "尚无回执",
 	"factoryRun.timelinePass": "第 {{pass}} 轮",
 	"factoryRun.timelineCurrent": "当前阶段",
-	"factoryRun.timelineReasons": "{{step}} 暂停原因"
+	"factoryRun.timelineReasons": "{{step}} 暂停原因",
+	"factoryRun.timelineAwaitingRelease": "等待发布决定",
+	"factoryRun.timelineNotLoaded": "未加载",
+	"factoryRun.timelineOlderMissing": "无法加载较早的事件，因此可能缺少之前的回执。"
 }

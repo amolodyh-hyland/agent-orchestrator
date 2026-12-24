@@ -106,14 +106,16 @@ export function FactoryRunDialog({ projectId, sessionId, initialRunId = "", deci
 }
 
 type RunEvidence = components["schemas"]["RunEvidence"];
-type StepState = "verified" | "held" | "claimed" | "pending";
+type StepState = "verified" | "held" | "claimed" | "awaiting" | "pending" | "unloaded";
+type TimelineDetail = components["schemas"]["RunDetail"] & { olderMissing?: boolean };
 type TimelineStep = { key: string; label: string; state: StepState; reasons: string[]; recordedAt?: string; current?: boolean; pass?: number };
 
 const STAGE_STEPS = ["design", "implementation", "review", "handoff"] as const;
 const RECEIPT_STEPS = ["ship", "build", "install", "cleanup"] as const;
-const STAGE_RECEIPT: Record<(typeof STAGE_STEPS)[number], string> = { design: "created", implementation: "completion", review: "review", handoff: "advance" };
+const STAGE_CLAIM: Record<(typeof STAGE_STEPS)[number], string | undefined> = { design: "created", implementation: "completion", review: "review", handoff: undefined };
 const NON_TIMELINE_KINDS = new Set(["created", "completion", "review", "advance", "hold", "specialist_result"]);
-const STATE_BADGE = { verified: "success", held: "warning", claimed: "outline", pending: "neutral" } as const;
+const STATE_BADGE = { verified: "success", held: "warning", claimed: "outline", awaiting: "outline", pending: "neutral", unloaded: "neutral" } as const;
+const HISTORY_PAGES = 10;
 
 function receiptState(evidence: RunEvidence): Pick<TimelineStep, "state" | "reasons" | "recordedAt"> {
 	const reasons = evidence.blockers ?? [];
@@ -122,7 +124,16 @@ function receiptState(evidence: RunEvidence): Pick<TimelineStep, "state" | "reas
 	return { state, reasons, recordedAt: evidence.recordedAt };
 }
 
-export function runTimelineSteps(detail: components["schemas"]["RunDetail"], label: (step: string) => string): TimelineStep[] {
+function currentStageState(detail: TimelineDetail, stage: (typeof STAGE_STEPS)[number], event: RunEvidence | undefined): Pick<TimelineStep, "state" | "reasons" | "recordedAt"> {
+	const recordedAt = event?.recordedAt;
+	if (event && event.kind !== "hold" && !event.confirmed) return { state: "claimed", reasons: [], recordedAt };
+	if ((detail.blockers ?? []).length > 0) return { state: "held", reasons: detail.blockers, recordedAt };
+	if (event?.kind === "hold") return { state: "held", reasons: event.blockers ?? [], recordedAt };
+	if (stage === "handoff") return { state: "awaiting", reasons: [], recordedAt };
+	return { state: event ? "verified" : "pending", reasons: [], recordedAt };
+}
+
+export function runTimelineSteps(detail: TimelineDetail, label: (step: string) => string): TimelineStep[] {
 	const evidence = detail.evidence ?? [];
 	const latest = (match: (e: RunEvidence) => boolean) => [...evidence].reverse().find(match);
 	const currentIndex = STAGE_STEPS.indexOf(detail.run.stage as (typeof STAGE_STEPS)[number]);
@@ -131,12 +142,13 @@ export function runTimelineSteps(detail: components["schemas"]["RunDetail"], lab
 		const base = { key: stage, label: label(stage), reasons: [], pass: stage === "review" && passes > 0 ? passes : undefined };
 		if (index < currentIndex) return { ...base, state: "verified" };
 		if (index > currentIndex) return { ...base, state: "pending" };
-		const event = latest((e) => e.stage === stage && (e.kind === STAGE_RECEIPT[stage] || e.kind === "hold"));
-		return { ...base, current: true, ...(event ? receiptState(event) : { state: "pending" }) };
+		const event = latest((e) => e.stage === stage && (e.kind === STAGE_CLAIM[stage] || e.kind === "hold"));
+		return { ...base, current: true, ...currentStageState(detail, stage, event) };
 	});
+	const absent: StepState = detail.olderMissing ? "unloaded" : "pending";
 	for (const kind of RECEIPT_STEPS) {
 		const event = latest((e) => e.kind === kind);
-		steps.push({ key: kind, label: label(kind), reasons: [], ...(event ? receiptState(event) : { state: "pending" }) });
+		steps.push({ key: kind, label: label(kind), reasons: [], ...(event ? receiptState(event) : { state: absent }) });
 	}
 	const known = new Set<string>([...NON_TIMELINE_KINDS, ...RECEIPT_STEPS]);
 	const unknownKinds = [...new Set(evidence.map((e) => e.kind as string).filter((kind) => !known.has(kind)))];
@@ -161,13 +173,31 @@ function RunTimelineSection({ projectId, sessionId, runId, recorded }: { project
 		return () => clearTimeout(timer);
 	}, [runId]);
 	const query = useQuery({
-		queryKey: ["factory-run-timeline", settledRunId],
+		queryKey: ["factory-run-timeline", settledRunId, projectId, sessionId],
 		enabled: settledRunId !== "",
-		queryFn: async ({ signal }) => {
+		queryFn: async ({ signal }): Promise<TimelineDetail | null> => {
 			const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
-			const { data, error } = await apiClient.GET("/api/v1/runs/{runId}", { params: { path: { runId: settledRunId } }, signal: bounded });
+			const path = { runId: settledRunId };
+			const { data, error } = await apiClient.GET("/api/v1/runs/{runId}", { params: { path }, signal: bounded });
 			if (error) throw error;
-			return data ?? null;
+			if (!data || data.run.projectId !== projectId || data.run.sessionId !== sessionId) return data ?? null;
+			const first = data.evidence[0]?.version ?? 0;
+			const older: RunEvidence[] = [];
+			let after = -1;
+			for (let page = 0; after < first - 1 && page < HISTORY_PAGES; page++) {
+				const result = await apiClient.GET("/api/v1/runs/{runId}/evidence", {
+					params: { path, query: { afterVersion: after, limit: 100 } },
+					signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+				}).catch(() => undefined);
+				if (!result?.data || result.error) break;
+				older.push(...result.data.evidence.filter((e) => e.version < first));
+				if (result.data.evidence.length === 0 || result.data.nextAfterVersion <= after) {
+					after = first - 1;
+					break;
+				}
+				after = result.data.nextAfterVersion;
+			}
+			return { ...data, evidence: [...older, ...data.evidence], olderMissing: after < first - 1 };
 		},
 		refetchInterval: 30_000,
 	});
@@ -196,6 +226,8 @@ function RunTimelineSection({ projectId, sessionId, runId, recorded }: { project
 			case "verified": return t("factoryRun.timelineVerified");
 			case "held": return t("factoryRun.timelineHeld");
 			case "claimed": return t("factoryRun.timelineClaimed");
+			case "awaiting": return t("factoryRun.timelineAwaitingRelease");
+			case "unloaded": return t("factoryRun.timelineNotLoaded");
 			default: return t("factoryRun.timelinePending");
 		}
 	};
@@ -210,6 +242,7 @@ function RunTimelineSection({ projectId, sessionId, runId, recorded }: { project
 		</p> : null}
 		{query.isError ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-1.5 text-xs text-destructive">{t("factoryRun.timelineError")}</p> : null}
 		{detail !== undefined && !query.isError && !matches ? <p className="px-(--settings-row-inset) text-xs text-muted-foreground">{t("factoryRun.timelineUnavailable")}</p> : null}
+		{matches && !query.isError && detail.olderMissing ? <p className="px-(--settings-row-inset) text-xs text-muted-foreground">{t("factoryRun.timelineOlderMissing")}</p> : null}
 		{matches && !query.isError ? <ol className="settings-grouped-rows flex w-full flex-col">
 			{runTimelineSteps(detail, label).map((step) => <li key={step.key} aria-current={step.current ? "step" : undefined} className="settings-row-bar flex flex-col items-stretch gap-1">
 				<div className="flex min-w-0 items-center justify-between gap-3">

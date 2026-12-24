@@ -8706,5 +8706,8 @@
 	"factoryRun.timelinePending": "No receipt yet",
 	"factoryRun.timelinePass": "Pass {{pass}}",
 	"factoryRun.timelineCurrent": "Current stage",
-	"factoryRun.timelineReasons": "{{step}} held reasons"
+	"factoryRun.timelineReasons": "{{step}} held reasons",
+	"factoryRun.timelineAwaitingRelease": "Awaiting release decision",
+	"factoryRun.timelineNotLoaded": "Not loaded",
+	"factoryRun.timelineOlderMissing": "Older events could not be loaded, so earlier receipts may be missing."
 }

@@ -8992,5 +8992,8 @@
 	"factoryRun.timelinePending": "Sin comprobante aún",
 	"factoryRun.timelinePass": "Pasada {{pass}}",
 	"factoryRun.timelineCurrent": "Etapa actual",
-	"factoryRun.timelineReasons": "Motivos de retención: {{step}}"
+	"factoryRun.timelineReasons": "Motivos de retención: {{step}}",
+	"factoryRun.timelineAwaitingRelease": "Pendiente de decisión de publicación",
+	"factoryRun.timelineNotLoaded": "No cargado",
+	"factoryRun.timelineOlderMissing": "No se pudieron cargar eventos anteriores, así que pueden faltar comprobantes previos."
 }

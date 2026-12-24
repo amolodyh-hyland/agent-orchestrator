@@ -8050,5 +8050,8 @@
 	"factoryRun.timelinePending": "Henüz makbuz yok",
 	"factoryRun.timelinePass": "{{pass}}. tur",
 	"factoryRun.timelineCurrent": "Geçerli aşama",
-	"factoryRun.timelineReasons": "{{step}} bekletme nedenleri"
+	"factoryRun.timelineReasons": "{{step}} bekletme nedenleri",
+	"factoryRun.timelineAwaitingRelease": "Yayın kararı bekleniyor",
+	"factoryRun.timelineNotLoaded": "Yüklenmedi",
+	"factoryRun.timelineOlderMissing": "Daha eski olaylar yüklenemedi, bu nedenle önceki makbuzlar eksik olabilir."
 }

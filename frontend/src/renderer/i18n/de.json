@@ -8726,5 +8726,8 @@
 	"factoryRun.timelinePending": "Noch kein Beleg",
 	"factoryRun.timelinePass": "Durchgang {{pass}}",
 	"factoryRun.timelineCurrent": "Aktuelle Phase",
-	"factoryRun.timelineReasons": "Gründe für Anhalten: {{step}}"
+	"factoryRun.timelineReasons": "Gründe für Anhalten: {{step}}",
+	"factoryRun.timelineAwaitingRelease": "Wartet auf Freigabeentscheidung",
+	"factoryRun.timelineNotLoaded": "Nicht geladen",
+	"factoryRun.timelineOlderMissing": "Ältere Ereignisse konnten nicht geladen werden. Frühere Belege fehlen möglicherweise."
 }

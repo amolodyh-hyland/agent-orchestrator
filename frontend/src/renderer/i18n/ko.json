@@ -8726,5 +8726,8 @@
 	"factoryRun.timelinePending": "아직 영수증 없음",
 	"factoryRun.timelinePass": "{{pass}}회차",
 	"factoryRun.timelineCurrent": "현재 단계",
-	"factoryRun.timelineReasons": "{{step}} 보류 사유"
+	"factoryRun.timelineReasons": "{{step}} 보류 사유",
+	"factoryRun.timelineAwaitingRelease": "릴리스 결정 대기 중",
+	"factoryRun.timelineNotLoaded": "로드되지 않음",
+	"factoryRun.timelineOlderMissing": "이전 이벤트를 불러오지 못했습니다. 이전 영수증이 누락되었을 수 있습니다."
 }

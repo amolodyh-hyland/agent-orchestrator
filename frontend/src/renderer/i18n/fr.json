@@ -8992,5 +8992,8 @@
 	"factoryRun.timelinePending": "Pas encore de reçu",
 	"factoryRun.timelinePass": "Passe {{pass}}",
 	"factoryRun.timelineCurrent": "Étape actuelle",
-	"factoryRun.timelineReasons": "Motifs de retenue : {{step}}"
+	"factoryRun.timelineReasons": "Motifs de retenue : {{step}}",
+	"factoryRun.timelineAwaitingRelease": "En attente de la décision de publication",
+	"factoryRun.timelineNotLoaded": "Non chargé",
+	"factoryRun.timelineOlderMissing": "Les événements plus anciens n’ont pas pu être chargés. Des reçus antérieurs peuvent manquer."
 }

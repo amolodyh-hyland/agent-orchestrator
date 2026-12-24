@@ -8726,5 +8726,8 @@
 	"factoryRun.timelinePending": "レシートなし",
 	"factoryRun.timelinePass": "{{pass}} 回目",
 	"factoryRun.timelineCurrent": "現在のステージ",
-	"factoryRun.timelineReasons": "{{step}} の保留理由"
+	"factoryRun.timelineReasons": "{{step}} の保留理由",
+	"factoryRun.timelineAwaitingRelease": "リリース判断待ち",
+	"factoryRun.timelineNotLoaded": "未読み込み",
+	"factoryRun.timelineOlderMissing": "古いイベントを読み込めませんでした。以前のレシートが欠けている可能性があります。"
 }

@@ -8992,5 +8992,8 @@
 	"factoryRun.timelinePending": "Ainda sem recibo",
 	"factoryRun.timelinePass": "Passada {{pass}}",
 	"factoryRun.timelineCurrent": "Etapa atual",
-	"factoryRun.timelineReasons": "Motivos de retenção: {{step}}"
+	"factoryRun.timelineReasons": "Motivos de retenção: {{step}}",
+	"factoryRun.timelineAwaitingRelease": "Aguardando decisão de lançamento",
+	"factoryRun.timelineNotLoaded": "Não carregado",
+	"factoryRun.timelineOlderMissing": "Não foi possível carregar eventos mais antigos, então recibos anteriores podem estar faltando."
 }

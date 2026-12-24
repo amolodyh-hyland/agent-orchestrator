@@ -8608,5 +8608,8 @@
 	"factoryRun.timelinePending": "Квитанции пока нет",
 	"factoryRun.timelinePass": "Проход {{pass}}",
 	"factoryRun.timelineCurrent": "Текущий этап",
-	"factoryRun.timelineReasons": "Причины задержки: {{step}}"
+	"factoryRun.timelineReasons": "Причины задержки: {{step}}",
+	"factoryRun.timelineAwaitingRelease": "Ожидает решения о выпуске",
+	"factoryRun.timelineNotLoaded": "Не загружено",
+	"factoryRun.timelineOlderMissing": "Не удалось загрузить более ранние события, поэтому часть прежних квитанций может отсутствовать."
 }
