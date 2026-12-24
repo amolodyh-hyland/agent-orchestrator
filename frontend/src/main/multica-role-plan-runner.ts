@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { MULTICA_ACTIVE_TASK_STATUSES, type AwarenessIssue, type AwarenessRun } from "../shared/multica-awareness";
 import type { MainProcessDelegationAuthority } from "./multica-delegation-authority";
-import type { DelegationIntent, DelegationRecord, MainProcessDelegationActions, MulticaDelegationCoordinator } from "./multica-delegation-coordinator";
+import type { DelegationIntent, DelegationJournal, DelegationRecord, MainProcessDelegationActions, MulticaDelegationCoordinator } from "./multica-delegation-coordinator";
 import type { PublicApiBinding } from "./multica-public-api";
 import type { MulticaPlanTarget, MulticaWriteClient, MulticaWriteFailure } from "./multica-write-client";
 import type { RolePlanJournal } from "./multica-role-plan-journal";
@@ -11,8 +11,10 @@ import {
 } from "./multica-role-plan";
 
 export type RolePlanDraft = { projectId: string; sessionId: string; intent: RolePlanIntent };
+/** A Multica issue with the creator and creation time from its issue response. */
+export type RolePlanObservedIssue = AwarenessIssue & { creatorType: string; creatorId: string; createdAt: string };
 /** What Multica shows for a plan issue now. `issue` is null when the issue no longer exists. */
-export type RolePlanIssueObservation = { issue: AwarenessIssue | null; runs: readonly AwarenessRun[] };
+export type RolePlanIssueObservation = { issue: RolePlanObservedIssue | null; runs: readonly AwarenessRun[] };
 export type RolePlanWriteAccess = { actor: "user_confirmed"; confirmedTargets: MulticaPlanTarget[]; planIssueIds: string[] };
 
 export type RolePlanRunnerOptions = {
@@ -24,9 +26,13 @@ export type RolePlanRunnerOptions = {
 	writeClient: (binding: PublicApiBinding, access: RolePlanWriteAccess) => MulticaWriteClient | null;
 	/** Null while the issue cannot be read. */
 	observeIssue: (binding: PublicApiBinding, issueId: string) => Promise<RolePlanIssueObservation | null>;
+	/** The sub-issues of a parent (GET /api/issues/{id}/children); null while they cannot be read. */
+	listChildren: (binding: PublicApiBinding, parentIssueId: string) => Promise<RolePlanObservedIssue[] | null>;
+	/** The Multica user the consented credential writes as; null while it is unknown. */
+	actingMember: (binding: PublicApiBinding) => Promise<string | null>;
 	/** Whether each step's role still maps to the confirmed target; null while that cannot be checked. */
 	targetsCurrent: (intent: RolePlanIntent, steps: readonly RolePlanStepIntent[]) => Promise<boolean | null>;
-	delegations: { human: MainProcessDelegationActions; coordinator: Pick<MulticaDelegationCoordinator, "process"> };
+	delegations: { human: MainProcessDelegationActions; coordinator: Pick<MulticaDelegationCoordinator, "process">; journal: Pick<DelegationJournal, "find"> };
 	now?: () => Date;
 };
 
@@ -45,6 +51,7 @@ export type MulticaRolePlanRunner = {
 const RETRYABLE_CREATE: readonly MulticaWriteFailure["kind"][] = ["timeout", "unreachable", "server_error", "bad_response", "rate_limited", "no_credential", "unauthorized", "conflict"];
 const MAX_EDITS = 50;
 const RETRY_REQUESTED = "retry_requested";
+const STOP_UNRESOLVED = "stop_unresolved";
 const TRANSIENT_DELEGATION_ERRORS = ["journal_unavailable", "journal_conflict", "connection_changed", "invalid_journal_origin"];
 
 function approval(value: RolePlanApproval): RolePlanApproval {
@@ -106,48 +113,76 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 		if (last?.value !== value && next.edits.length < MAX_EDITS) next.edits.push({ stepId, field, value, at: now() });
 	}
 
+	type Expected = { title: string; parentIssueId: string | null; assignee: { type: string; id: string } | null; firstAttemptAt: string };
+	const parentExpected = (plan: RolePlanRecord): Expected => ({ title: plan.intent.title, parentIssueId: null, assignee: null, firstAttemptAt: plan.parent.firstAttemptAt });
+	function stepExpected(plan: RolePlanRecord, n: number): Expected {
+		const s = intentOf(plan, n);
+		return { title: s.title, parentIssueId: plan.parent.issueId, assignee: { type: s.targetType, id: s.targetId }, firstAttemptAt: plan.steps[n].firstAttemptAt };
+	}
+	// Multica reports timestamps to the second, so the first attempt is compared at that precision.
+	const createdSince = (createdAt: string, firstAttemptAt: string) =>
+		Number.isFinite(Date.parse(createdAt)) && Number.isFinite(Date.parse(firstAttemptAt)) && Date.parse(createdAt) >= Math.floor(Date.parse(firstAttemptAt) / 1000) * 1000;
+	// Multica's duplicate rule ignores the creator, so an issue counts as this plan's only if the
+	// consented user created it after the first attempt, in the confirmed place, for the confirmed target.
+	function made(issue: RolePlanObservedIssue, member: string, expected: Expected): boolean {
+		return issue.creatorType === "member" && issue.creatorId === member && createdSince(issue.createdAt, expected.firstAttemptAt);
+	}
+	function ours(plan: RolePlanRecord, issue: RolePlanObservedIssue, member: string, expected: Expected): boolean {
+		return made(issue, member, expected) && issue.workspaceId === plan.intent.binding.workspaceId && issue.title === expected.title &&
+			issue.parentIssueId === expected.parentIssueId && issue.projectId === (plan.intent.multicaProjectId || null) &&
+			(issue.assigneeType ?? null) === (expected.assignee?.type ?? null) && (issue.assigneeId ?? null) === (expected.assignee?.id ?? null);
+	}
+
 	// After an ambiguous create, Multica's active-duplicate 409 names the issue an earlier attempt made.
-	async function adoptable(plan: RolePlanRecord, issueId: string | undefined, title: string, parentIssueId: string | null): Promise<AwarenessIssue | null> {
+	async function adoptable(plan: RolePlanRecord, issueId: string | undefined, expected: Expected): Promise<RolePlanObservedIssue | null> {
 		if (!issueId) return null;
-		const seen = await options.observeIssue(plan.intent.binding, issueId);
+		const [seen, member] = await Promise.all([options.observeIssue(plan.intent.binding, issueId), options.actingMember(plan.intent.binding)]);
 		const issue = seen?.issue;
-		if (!issue || issue.id !== issueId || issue.workspaceId !== plan.intent.binding.workspaceId || issue.title !== title || issue.parentIssueId !== parentIssueId || issue.projectId !== (plan.intent.multicaProjectId || null)) return null;
+		if (!issue || !member || issue.id !== issueId || !ours(plan, issue, member, expected)) return null;
 		return issue;
 	}
 
 	async function createParent(plan: RolePlanRecord): Promise<RolePlanRecord> {
-		if (plan.parent.attempts >= MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS) return update(plan, (next) => pause(next, "parent_failed"));
+		if (plan.parent.attempts >= MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS) return update(plan, failParent);
 		const retry = plan.parent.state === "creating";
-		plan = await update(plan, (next) => { next.parent = { ...next.parent, state: "creating", attempts: next.parent.attempts + 1 }; });
+		plan = await update(plan, (next) => { next.parent = { ...next.parent, state: "creating", attempts: next.parent.attempts + 1, firstAttemptAt: next.parent.firstAttemptAt || now() }; });
 		const { intent } = plan;
 		const result = await client(plan).createIssue({ title: intent.title, description: intent.description, ...(intent.multicaProjectId ? { projectId: intent.multicaProjectId } : {}) });
 		if (result.ok) return update(plan, (next) => { next.parent = { ...next.parent, state: "created", issueId: result.data.id, identifier: result.data.identifier }; });
-		const adopted = retry && result.kind === "duplicate" ? await adoptable(plan, result.duplicateIssueId, intent.title, null) : null;
+		const adopted = retry && result.kind === "duplicate" ? await adoptable(plan, result.duplicateIssueId, parentExpected(plan)) : null;
 		if (adopted) return update(plan, (next) => { next.parent = { ...next.parent, state: "created", issueId: adopted.id, identifier: adopted.identifier }; });
 		if (RETRYABLE_CREATE.includes(result.kind)) return plan;
-		return update(plan, (next) => pause(next, "parent_failed"));
+		return update(plan, failParent);
 	}
 
+	// Create failures count toward the breaker like failed runs.
+	function failParent(next: RolePlanRecord) {
+		pause(next, recordFailure(next) ? "breaker" : "parent_failed");
+	}
 	function failStep(next: RolePlanRecord, n: number, code: string, reason: Exclude<RolePlanPauseReason, ""> = "step_failed") {
 		next.steps[n] = { ...next.steps[n], state: "failed", failureCode: code.slice(0, 64) };
 		pause(next, reason);
 	}
+	function failCreate(next: RolePlanRecord, n: number, code: string) {
+		failStep(next, n, code, recordFailure(next) ? "breaker" : "step_failed");
+	}
+	const startAttempt = (step: RolePlanRecord["steps"][number]) => ({ ...step, state: "creating" as const, attempts: step.attempts + 1, firstAttemptAt: step.firstAttemptAt || now() });
 
 	async function createStepIssue(plan: RolePlanRecord, n: number): Promise<RolePlanRecord> {
 		const step = plan.steps[n];
-		if (step.attempts >= MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS) return update(plan, (next) => failStep(next, n, "create_unknown"));
+		if (step.attempts >= MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS) return update(plan, (next) => failCreate(next, n, "create_unknown"));
 		const retry = step.state === "creating";
-		plan = await update(plan, (next) => { next.steps[n] = { ...step, state: "creating", attempts: step.attempts + 1 }; });
+		plan = await update(plan, (next) => { next.steps[n] = startAttempt(step); });
 		const s = intentOf(plan, n);
 		const result = await client(plan).createIssue({
 			title: s.title, description: s.brief, assignee: { type: s.targetType, id: s.targetId },
 			parentIssueId: plan.parent.issueId, stage: s.stage, ...(plan.intent.multicaProjectId ? { projectId: plan.intent.multicaProjectId } : {}),
 		});
 		const created = result.ok ? { id: result.data.id, identifier: result.data.identifier }
-			: retry && result.kind === "duplicate" ? await adoptable(plan, result.duplicateIssueId, s.title, plan.parent.issueId) : null;
+			: retry && result.kind === "duplicate" ? await adoptable(plan, result.duplicateIssueId, stepExpected(plan, n)) : null;
 		if (created) return update(plan, (next) => { next.steps[n] = { ...next.steps[n], state: "running", issueId: created.id, identifier: created.identifier }; });
 		if (!result.ok && RETRYABLE_CREATE.includes(result.kind)) return plan;
-		return update(plan, (next) => failStep(next, n, result.ok ? "duplicate" : result.kind));
+		return update(plan, (next) => failCreate(next, n, result.ok ? "duplicate" : result.kind));
 	}
 
 	function delegationIntent(plan: RolePlanRecord, n: number): DelegationIntent {
@@ -165,14 +200,14 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 
 	async function startDelegation(plan: RolePlanRecord, n: number): Promise<RolePlanRecord> {
 		const step = plan.steps[n];
-		if (step.attempts >= MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS) return update(plan, (next) => failStep(next, n, "delegation_unavailable"));
-		plan = await update(plan, (next) => { next.steps[n] = { ...step, state: "creating", attempts: step.attempts + 1 }; });
+		if (step.attempts >= MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS) return update(plan, (next) => failCreate(next, n, "delegation_unavailable"));
+		plan = await update(plan, (next) => { next.steps[n] = startAttempt(step); });
 		let record: DelegationRecord;
 		try {
 			record = await options.delegations.human.confirmFromUserAction(delegationIntent(plan, n), delegationApproval(plan, n, 0));
 		} catch (error) {
 			if (TRANSIENT_DELEGATION_ERRORS.includes(message(error))) return plan;
-			return update(plan, (next) => failStep(next, n, message(error) || "delegation_refused"));
+			return update(plan, (next) => failCreate(next, n, message(error) || "delegation_refused"));
 		}
 		return update(plan, (next) => { next.steps[n] = { ...next.steps[n], state: "running", delegationRequestId: record.requestId }; });
 	}
@@ -220,32 +255,38 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 		const issue = seen.issue;
 		if (!issue) return update(plan, (next) => { edit(next, step.id, "deleted", "true"); next.steps[n] = { ...step, state: "cancelled", failureCode: "issue_deleted" }; pause(next, "step_cancelled"); });
 		const assignee = `${issue.assigneeType ?? "none"}:${issue.assigneeId ?? ""}`;
-		const ours = issue.assigneeType === s.targetType && issue.assigneeId === s.targetId;
-		const editedAway = !ours && plan.edits.every((e) => !(e.stepId === step.id && e.field === "assignee" && e.value === assignee));
+		const assigned = issue.assigneeType === s.targetType && issue.assigneeId === s.targetId;
+		const editedAway = !assigned && plan.edits.every((e) => !(e.stepId === step.id && e.field === "assignee" && e.value === assignee));
 		const done = issue.statusCategory === "done" || issue.status === "done";
 		const cancelled = issue.statusCategory === "cancelled" || issue.status === "cancelled";
 		if (done || cancelled || editedAway) {
 			plan = await update(plan, (next) => {
 				// A teammate's change is recorded and respected, never reverted.
-				if (!ours) edit(next, step.id, "assignee", assignee);
+				if (!assigned) edit(next, step.id, "assignee", assignee);
 				if (done) next.steps[n] = { ...next.steps[n], state: "succeeded", failureCode: "" };
 				else if (cancelled) { edit(next, step.id, "status", issue.status); next.steps[n] = { ...next.steps[n], state: "cancelled" }; pause(next, "step_cancelled"); }
 			});
 			if (done || cancelled) return plan;
 		}
-		if (!ours) return plan;
-		if (step.failureCode === RETRY_REQUESTED) return plan.state === "running" ? sendRetry(plan, n) : update(plan, (next) => failStep(next, n, "run_failed"));
+		if (!assigned) return plan;
+		if (step.failureCode === RETRY_REQUESTED) return retryOrFail(plan, n);
 		const runs = seen.runs.filter((r) => r.issueId === step.issueId);
 		if (runs.some((r) => MULTICA_ACTIVE_TASK_STATUSES.includes(r.status) || r.retryPending || r.outcomeUnknown)) return plan;
 		const latest = [...runs].sort((a, b) => (a.endedAt ?? a.startedAt ?? "").localeCompare(b.endedAt ?? b.startedAt ?? "")).at(-1);
 		if (!latest || latest.status !== "failed" || latest.id === step.lastRunId) return plan;
 		plan = await stepFailed(plan, n, latest.id, latest.failureReason ?? "run_failed");
-		return plan.steps[n].failureCode === RETRY_REQUESTED ? sendRetry(plan, n) : plan;
+		return plan.steps[n].failureCode === RETRY_REQUESTED ? retryOrFail(plan, n) : plan;
+	}
+
+	// The free retry is sent only while role runs are on; until then it stays requested.
+	function retryOrFail(plan: RolePlanRecord, n: number): Promise<RolePlanRecord> {
+		if (plan.state !== "running") return update(plan, (next) => failStep(next, n, "run_failed"));
+		return options.enabled() ? sendRetry(plan, n) : Promise.resolve(plan);
 	}
 
 	async function observeDelegationStep(plan: RolePlanRecord, n: number): Promise<RolePlanRecord> {
 		const step = plan.steps[n];
-		if (step.failureCode === RETRY_REQUESTED) return plan.state === "running" ? sendRetry(plan, n) : update(plan, (next) => failStep(next, n, "run_failed"));
+		if (step.failureCode === RETRY_REQUESTED) return retryOrFail(plan, n);
 		let record: DelegationRecord;
 		try {
 			record = await options.delegations.coordinator.process(step.delegationRequestId, () => plan.state === "running");
@@ -257,7 +298,7 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 		if (record.state === "terminal" && status === "cancelled") return update(plan, (next) => { next.steps[n] = { ...step, state: "cancelled" }; pause(next, "step_cancelled"); });
 		if (record.state !== "terminal" && record.state !== "rejected") return plan;
 		plan = await stepFailed(plan, n, record.requestId, record.remote?.failure_reason ?? record.failureCode ?? "run_failed");
-		return plan.steps[n].failureCode === RETRY_REQUESTED ? sendRetry(plan, n) : plan;
+		return plan.steps[n].failureCode === RETRY_REQUESTED ? retryOrFail(plan, n) : plan;
 	}
 
 	async function startSteps(plan: RolePlanRecord): Promise<RolePlanRecord> {
@@ -315,22 +356,59 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 		return cancelled;
 	}
 
+	// A create whose outcome is unknown is looked up among the parent's sub-issues: the issue is
+	// recorded so its runs can be cancelled, or the step had no issue. Null while it cannot be told.
+	async function findStepIssue(plan: RolePlanRecord, n: number): Promise<RolePlanObservedIssue | "absent" | null> {
+		const expected = stepExpected(plan, n);
+		const [children, member] = await Promise.all([options.listChildren(plan.intent.binding, plan.parent.issueId), options.actingMember(plan.intent.binding)]);
+		if (!children || !member) return null;
+		const candidates = children.filter((c) => c.parentIssueId === plan.parent.issueId && c.title === expected.title && made(c, member, expected));
+		if (candidates.length === 0) return "absent";
+		return candidates.length === 1 && ours(plan, candidates[0], member, expected) ? candidates[0] : null;
+	}
+
+	async function stopIssueStep(plan: RolePlanRecord, n: number): Promise<[RolePlanRecord, boolean]> {
+		if (plan.steps[n].state === "pending") return [plan, true];
+		if (!plan.steps[n].issueId) {
+			const found = await findStepIssue(plan, n);
+			if (found === "absent") return [plan, true];
+			if (!found) return [plan, false];
+			plan = await update(plan, (next) => { next.steps[n] = { ...next.steps[n], state: "running", issueId: found.id, identifier: found.identifier }; });
+		}
+		return [plan, await cancelRuns(plan, plan.steps[n].issueId)];
+	}
+
+	// The step's current delegation is looked up by its task id, which also finds a rerun or a create
+	// that was journaled before its outcome was saved here. It ends only once Multica confirms it.
+	async function stopDelegationStep(plan: RolePlanRecord, n: number, stop: RolePlanApproval): Promise<boolean> {
+		const step = plan.steps[n];
+		if (step.state === "pending") return true;
+		const current = await options.delegations.journal.find(plan.projectId, delegationIntent(plan, n).payload.source.task_id);
+		const requestId = current?.requestId ?? step.delegationRequestId;
+		if (!requestId) return true;
+		const record = await options.delegations.human.cancelFromUserAction(requestId, stop);
+		return record.remote?.terminal === true || record.state === "rejected";
+	}
+
 	async function stopPass(plan: RolePlanRecord): Promise<RolePlanRecord> {
 		const stop = plan.stop;
 		if (!stop) throw new Error("confirmation_required");
-		if (plan.parent.issueId) await cancelRuns(plan, plan.parent.issueId).catch(() => false);
+		// The parent has no assignee, so an unknown parent create starts no run.
+		const parentStopped = plan.parent.issueId ? await cancelRuns(plan, plan.parent.issueId).catch(() => false) : true;
 		for (let n = 0; n < plan.steps.length; n++) {
-			const step = plan.steps[n];
-			if (rolePlanStepEnded(step.state)) continue;
-			let ended = true;
-			if (step.state === "running" && step.issueId) {
-				ended = await cancelRuns(plan, step.issueId).catch(() => false);
-			} else if (step.state === "running" && step.delegationRequestId) {
-				ended = await options.delegations.human.cancelFromUserAction(step.delegationRequestId, stop).then(() => true, () => false);
+			if (rolePlanStepEnded(plan.steps[n].state)) continue;
+			let ended = false;
+			if (intentOf(plan, n).kind === "issue") {
+				const result = await stopIssueStep(plan, n).catch(() => null);
+				if (result) [plan, ended] = result;
+			} else {
+				ended = await stopDelegationStep(plan, n, stop).catch(() => false);
 			}
 			if (ended) plan = await update(plan, (next) => { next.steps[n] = { ...next.steps[n], state: "cancelled" }; });
+			else if (plan.steps[n].failureCode !== STOP_UNRESOLVED) plan = await update(plan, (next) => { next.steps[n].failureCode = STOP_UNRESOLVED; });
 		}
-		if (plan.steps.every((s) => rolePlanStepEnded(s.state))) plan = await update(plan, (next) => { next.state = "stopped"; });
+		// Until every run is cancelled or proven absent the plan stays stopping, and the next pass retries.
+		if (parentStopped && plan.steps.every((s) => rolePlanStepEnded(s.state))) plan = await update(plan, (next) => { next.state = "stopped"; });
 		return plan;
 	}
 
@@ -348,8 +426,8 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 					planId: randomUUID(), projectId: draft.projectId, sessionId: draft.sessionId,
 					confirmationId: by.id, confirmedBy: by.userId, confirmedAt: by.at,
 					intent, intentHash: rolePlanIntentHash(intent), version: 0, state: "running", pauseReason: "",
-					parent: { state: "pending", issueId: "", identifier: "", attempts: 0 },
-					steps: intent.steps.map((s) => ({ id: s.id, state: "pending", issueId: "", identifier: "", delegationRequestId: "", attempts: 0, retries: 0, lastRunId: "", failureCode: "" })),
+					parent: { state: "pending", issueId: "", identifier: "", attempts: 0, firstAttemptAt: "" },
+					steps: intent.steps.map((s) => ({ id: s.id, state: "pending", issueId: "", identifier: "", delegationRequestId: "", attempts: 0, retries: 0, lastRunId: "", failureCode: "", firstAttemptAt: "" })),
 					failures: [], edits: [], stop: null,
 				};
 				return verify(await journal.reserve(record, options.confirmations.rolePlanConfirmationProof(record)));

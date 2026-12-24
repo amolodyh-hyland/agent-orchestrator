@@ -1,11 +1,11 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import type { AwarenessIssue, AwarenessRun } from "../shared/multica-awareness";
+import type { AwarenessRun } from "../shared/multica-awareness";
 import type { DelegationIntent, DelegationRecord } from "./multica-delegation-coordinator";
 import type { RolePlanJournal } from "./multica-role-plan-journal";
 import type { RolePlanIntent, RolePlanLimits, RolePlanRecord } from "./multica-role-plan";
-import { createMulticaRolePlanRunner, type RolePlanIssueObservation, type RolePlanRunnerOptions, type RolePlanWriteAccess } from "./multica-role-plan-runner";
+import { createMulticaRolePlanRunner, type RolePlanIssueObservation, type RolePlanObservedIssue, type RolePlanRunnerOptions, type RolePlanWriteAccess } from "./multica-role-plan-runner";
 import type { CreateCommentInput, CreateIssueInput, MulticaWriteClient, MulticaWriteResult, CreatedIssue } from "./multica-write-client";
 
 const fixture = (): RolePlanRecord => JSON.parse(readFileSync(new URL("../../../backend/internal/domain/testdata/multica-role-plan.json", import.meta.url), "utf8"));
@@ -13,6 +13,7 @@ const WORKSPACE = "11111111-1111-4111-8111-111111111111";
 const PROJECT = "22222222-2222-4222-8222-222222222222";
 const DESIGNER = "33333333-3333-4333-8333-333333333333";
 const SQUAD = "66666666-6666-4666-8666-666666666666";
+const MEMBER = "99999999-9999-4999-8999-999999999999";
 const APPROVAL = { id: "plan-approval-1", userId: "user-1", at: "2026-12-24T09:00:00.000Z" };
 const STOP = { id: "stop-1", userId: "user-1", at: "2026-12-24T10:00:00.000Z" };
 
@@ -49,8 +50,11 @@ function memoryJournal() {
 let ids = 0;
 const uuid = () => `a0000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`;
 
-function issue(id: string, values: Partial<AwarenessIssue> = {}): AwarenessIssue {
-	return { id, workspaceId: WORKSPACE, identifier: `MUL-${id.slice(-3)}`, title: "", status: "todo", statusCategory: "unstarted", assigneeType: null, assigneeId: null, parentIssueId: null, projectId: PROJECT, revision: 1, updatedAt: "2026-12-24T09:00:00Z", ...values };
+function issue(id: string, values: Partial<RolePlanObservedIssue> = {}): RolePlanObservedIssue {
+	return {
+		id, workspaceId: WORKSPACE, identifier: `MUL-${id.slice(-3)}`, title: "", status: "todo", statusCategory: "unstarted", assigneeType: null, assigneeId: null, parentIssueId: null, projectId: PROJECT,
+		revision: 1, updatedAt: "2026-12-24T09:05:00Z", creatorType: "member", creatorId: MEMBER, createdAt: "2026-12-24T09:05:00Z", ...values,
+	};
 }
 function run(id: string, issueId: string, status: AwarenessRun["status"], endedAt: string | null = null): AwarenessRun {
 	return { id, workspaceId: WORKSPACE, issueId, agentId: DESIGNER, status, failureReason: status === "failed" ? "agent_error" : null, retryPending: false, outcomeUnknown: false, startedAt: "2026-12-24T09:01:00Z", endedAt, isLeaderTask: false, autopilotRunId: null, parentTaskId: null, runtimeId: null };
@@ -75,49 +79,69 @@ function harness(overrides: Partial<RolePlanRunnerOptions> = {}, journalState = 
 			return { ok: true, data: { id, workspaceId: WORKSPACE, identifier: `MUL-${ids}`, status: "todo", revision: 1, parentIssueId: input.parentIssueId ?? null, projectId: input.projectId ?? null, stage: input.stage ?? null, assigneeType: input.assignee?.type ?? null, assigneeId: input.assignee?.id ?? null, runOutcome: null } };
 		},
 		createComment: async (input) => { comments.push(input); return { ok: true, data: { id: uuid(), issueId: input.issueId, type: "comment", replayed: false, triggerOutcomes: [] } }; },
-		cancelTask: async (input) => { cancels.push(input); return { ok: true, data: { id: input.taskId, issueId: input.issueId, status: "cancelled" } }; },
+		cancelTask: async (input) => {
+			cancels.push(input);
+			if (failCancels.has(input.issueId)) return { ok: false, kind: "server_error" };
+			return { ok: true, data: { id: input.taskId, issueId: input.issueId, status: "cancelled" } };
+		},
 		isPlanIssue: () => true,
 	};
+	const failCancels = new Set<string>();
 	const delegationRecords = new Map<string, DelegationRecord>();
+	const delegationControl = { confirmError: "", cancelConfirmed: true };
 	const confirmed: { intent: DelegationIntent; approvalId: string; rerunOf?: string }[] = [];
 	const delegationCancels: { requestId: string; approvalId: string }[] = [];
 	const human = {
 		confirmFromUserAction: vi.fn(async (delegation: DelegationIntent, approved: { id: string }, rerunOf?: string) => {
 			confirmed.push({ intent: delegation, approvalId: approved.id, rerunOf });
-			const record = { requestId: `request-${confirmed.length}`, state: "accepted", remote: null, failureCode: null } as unknown as DelegationRecord;
+			const record = { requestId: `request-${confirmed.length}`, taskId: delegation.payload.source.task_id, state: "accepted", remote: null, failureCode: null } as unknown as DelegationRecord;
 			delegationRecords.set(record.requestId, record);
+			if (delegationControl.confirmError) throw new Error(delegationControl.confirmError);
 			return record;
 		}),
 		cancelFromUserAction: vi.fn(async (requestId: string, approved: { id: string }) => {
 			delegationCancels.push({ requestId, approvalId: approved.id });
-			return delegationRecords.get(requestId)!;
+			const record = delegationRecords.get(requestId)!;
+			if (!delegationControl.cancelConfirmed) return record;
+			const cancelled = { ...record, state: "terminal", remote: { status: "cancelled", terminal: true } } as unknown as DelegationRecord;
+			delegationRecords.set(requestId, cancelled);
+			return cancelled;
 		}),
 	};
 	let enabled = true;
 	const targetsCurrent = vi.fn<RolePlanRunnerOptions["targetsCurrent"]>(async () => true);
 	const writeClient = vi.fn<RolePlanRunnerOptions["writeClient"]>((_binding, access) => { accesses.push(access); return client; });
-	const delegations = { human, coordinator: { process: async (requestId: string) => delegationRecords.get(requestId)! } };
+	const delegations = {
+		human, coordinator: { process: async (requestId: string) => delegationRecords.get(requestId)! },
+		journal: { find: async (_projectId: string, taskId: string) => [...delegationRecords.values()].filter((r) => r.taskId === taskId).at(-1) ?? null },
+	};
+	const childrenReadable = { value: true };
 	const runner = createMulticaRolePlanRunner({
 		journal: journalState.journal,
 		confirmations: { rolePlanConfirmationProof: () => "f".repeat(64) },
 		enabled: () => enabled,
 		writeClient,
 		observeIssue: async (_binding, id) => structuredClone(issues.get(id) ?? { issue: null, runs: [] }),
+		listChildren: async (_binding, parent) => (childrenReadable.value ? [...issues.values()].flatMap((o) => (o.issue?.parentIssueId === parent ? [structuredClone(o.issue)] : [])) : null),
+		actingMember: async () => MEMBER,
 		targetsCurrent,
 		delegations,
 		now: () => new Date("2026-12-24T09:05:00Z"),
 		...overrides,
 	});
 	const stepIssue = (plan: RolePlanRecord, stepId: string) => plan.steps.find((s) => s.id === stepId)!.issueId;
-	const setIssue = (id: string, values: Partial<AwarenessIssue>, runs?: AwarenessRun[]) => {
+	const setIssue = (id: string, values: Partial<RolePlanObservedIssue>, runs?: AwarenessRun[]) => {
 		const seen = issues.get(id)!;
 		issues.set(id, { issue: { ...seen.issue!, ...values }, runs: runs ?? seen.runs });
 	};
 	const finishDelegation = (requestId: string, status: string) => {
 		delegationRecords.set(requestId, { ...delegationRecords.get(requestId)!, state: "terminal", remote: { status, failure_reason: status === "failed" ? "agent_error" : null } } as unknown as DelegationRecord);
 	};
-	return { runner, journal: journalState, delegations, issues, creates, comments, cancels, accesses, createResults, confirmed, delegationCancels, human, targetsCurrent, writeClient, stepIssue, setIssue, finishDelegation, setEnabled: (v: boolean) => { enabled = v; } };
+	return { runner, journal: journalState, delegations, failCancels, delegationControl, childrenReadable, issues, creates, comments, cancels, accesses, createResults, confirmed, delegationCancels, human, targetsCurrent, writeClient, stepIssue, setIssue, finishDelegation, setEnabled: (v: boolean) => { enabled = v; } };
 }
+
+const confirm = (h: ReturnType<typeof harness>, limits: Partial<RolePlanLimits> = {}) =>
+	h.runner.human.confirmFromUserAction({ projectId: "project-1", sessionId: "session-1", intent: intent(limits) }, APPROVAL);
 
 async function started(limits: Partial<RolePlanLimits> = {}, h = harness()) {
 	const plan = await h.runner.human.confirmFromUserAction({ projectId: "project-1", sessionId: "session-1", intent: intent(limits) }, APPROVAL);
@@ -279,6 +303,108 @@ describe("role plan runner", () => {
 		h.setEnabled(true);
 		expect((await h.runner.advance(plan.planId)).state).toBe("stopped");
 		expect(h.creates).toHaveLength(2);
+	});
+
+	it("stop finds and cancels an issue step whose create outcome was unknown, and stays stopping until it can", async () => {
+		const h = harness();
+		const plan = await confirm(h, { maxConcurrentRuns: 1 });
+		const parent = uuid();
+		h.issues.set(parent, { issue: issue(parent, { title: "Ship the export button" }), runs: [] });
+		h.createResults.push(created(parent), { ok: false, kind: "timeout" });
+		expect((await h.runner.advance(plan.planId)).steps[0]).toMatchObject({ state: "creating", issueId: "" });
+		// The timed-out create reached Multica and its run started; a teammate's same-title sub-issue is not the plan's.
+		const orphan = uuid();
+		h.issues.set(orphan, { issue: issue(orphan, { title: "Design the export button", parentIssueId: parent, assigneeType: "agent", assigneeId: DESIGNER }), runs: [run("run-orphan", orphan, "running")] });
+		const theirs = uuid();
+		h.issues.set(theirs, { issue: issue(theirs, { title: "Design the export button", parentIssueId: parent, assigneeType: "agent", assigneeId: DESIGNER, creatorId: "someone-else" }), runs: [run("run-theirs", theirs, "running")] });
+
+		h.childrenReadable.value = false;
+		let stopped = await h.runner.human.stopFromUserAction(plan.planId, STOP);
+		expect(stopped.state).toBe("stopping");
+		expect(stopped.steps[0]).toMatchObject({ state: "creating", failureCode: "stop_unresolved" });
+		expect(h.cancels).toEqual([]);
+
+		h.childrenReadable.value = true;
+		stopped = await h.runner.advance(plan.planId);
+		expect(h.cancels).toEqual([{ issueId: orphan, taskId: "run-orphan" }]);
+		expect(stopped.steps[0]).toMatchObject({ state: "cancelled", issueId: orphan });
+		expect(stopped.state).toBe("stopped");
+	});
+
+	it("stop cancels a delegation step whose start outcome was unknown, and stays stopping until Multica confirms", async () => {
+		const h = harness();
+		h.delegationControl.confirmError = "journal_unavailable";
+		const plan = await h.runner.advance((await confirm(h)).planId);
+		expect(plan.steps[1]).toMatchObject({ state: "creating", delegationRequestId: "" });
+
+		h.delegationControl.cancelConfirmed = false;
+		let stopped = await h.runner.human.stopFromUserAction(plan.planId, STOP);
+		expect(h.delegationCancels).toEqual([{ requestId: "request-1", approvalId: "stop-1" }]);
+		expect(stopped.state).toBe("stopping");
+		expect(stopped.steps[1]).toMatchObject({ state: "creating", failureCode: "stop_unresolved" });
+
+		h.delegationControl.cancelConfirmed = true;
+		stopped = await h.runner.advance(plan.planId);
+		expect(h.delegationCancels).toHaveLength(2);
+		expect(stopped.state).toBe("stopped");
+	});
+
+	it.each([
+		["made by another member", { creatorId: "someone-else" }],
+		["made by an agent", { creatorType: "agent" }],
+		["created before the first attempt", { createdAt: "2026-12-24T09:04:59Z" }],
+		["assigned elsewhere", { assigneeType: "squad" as const, assigneeId: SQUAD }],
+	])("does not adopt a duplicate (%s)", async (_name, values: Partial<RolePlanObservedIssue>) => {
+		const h = harness();
+		const plan = await confirm(h, { maxConcurrentRuns: 1 });
+		const parent = uuid();
+		h.issues.set(parent, { issue: issue(parent), runs: [] });
+		const earlier = uuid();
+		h.issues.set(earlier, { issue: issue(earlier, { title: "Design the export button", parentIssueId: parent, assigneeType: "agent", assigneeId: DESIGNER, ...values }), runs: [] });
+		h.createResults.push(created(parent), { ok: false, kind: "timeout" }, { ok: false, kind: "duplicate", duplicateIssueId: earlier });
+		await h.runner.advance(plan.planId);
+		const next = await h.runner.advance(plan.planId);
+		expect(next.steps[0]).toMatchObject({ state: "failed", failureCode: "duplicate", issueId: "" });
+		expect(next.state).toBe("paused");
+	});
+
+	it("holds a requested free retry while role runs are off", async () => {
+		const { h, plan } = await started();
+		const design = h.stepIssue(plan, "design");
+		h.setIssue(design, {}, [run("run-1", design, "failed", "2026-12-24T09:02:00Z")]);
+		h.setEnabled(false);
+		let next = await h.runner.advance(plan.planId);
+		expect(h.comments).toHaveLength(0);
+		expect(next.steps[0]).toMatchObject({ state: "running", retries: 1, failureCode: "retry_requested" });
+		h.setEnabled(true);
+		next = await h.runner.advance(plan.planId);
+		expect(h.comments).toHaveLength(1);
+		expect(next.steps[0].failureCode).toBe("");
+	});
+
+	it("stays stopping while a parent run cannot be cancelled", async () => {
+		const { h, plan } = await started();
+		h.setIssue(plan.parent.issueId, {}, [run("run-parent", plan.parent.issueId, "running")]);
+		h.failCancels.add(plan.parent.issueId);
+		let stopped = await h.runner.human.stopFromUserAction(plan.planId, STOP);
+		expect(stopped.state).toBe("stopping");
+		h.failCancels.clear();
+		stopped = await h.runner.advance(plan.planId);
+		expect(stopped.state).toBe("stopped");
+	});
+
+	it("counts failed creates toward the breaker", async () => {
+		const h = harness();
+		const plan = await confirm(h, { breakerFailures: 1, maxConcurrentRuns: 1 });
+		h.createResults.push(created(uuid()), { ok: false, kind: "forbidden" });
+		const next = await h.runner.advance(plan.planId);
+		expect(next.steps[0]).toMatchObject({ state: "failed", failureCode: "forbidden" });
+		expect(next).toMatchObject({ state: "paused", pauseReason: "breaker", failures: ["2026-12-24T09:05:00.000Z"] });
+
+		const h2 = harness();
+		const p2 = await confirm(h2, { breakerFailures: 1 });
+		h2.createResults.push({ ok: false, kind: "forbidden" });
+		expect(await h2.runner.advance(p2.planId)).toMatchObject({ state: "paused", pauseReason: "breaker" });
 	});
 
 	it("continues an unfinished plan after a restart from the journal alone", async () => {

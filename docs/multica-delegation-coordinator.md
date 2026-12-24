@@ -484,20 +484,31 @@ completed plan accepts no further writes.
 - Stages open lazily: a later stage's issues are created only after every step
   of the earlier stage has succeeded. A step succeeds when its issue is done or
   its delegation completes.
-- Every create attempt is journaled before the request. After an ambiguous
-  outcome such as a timeout, the next attempt adopts Multica's active-duplicate
-  answer only when that issue matches the plan's workspace, title, parent and
-  project. A duplicate on a first attempt is never adopted.
+- Every create attempt is journaled before the request, with the time of the
+  first attempt. After an ambiguous outcome such as a timeout, the next attempt
+  adopts Multica's active-duplicate answer only when that issue was created by
+  the consented member at or after the first attempt, is assigned to the
+  confirmed target, and matches the plan's workspace, title, parent and project.
+  Multica's duplicate rule ignores the creator, so anything else is not adopted:
+  the step fails with `duplicate` and the plan pauses. A duplicate on a first
+  attempt is never adopted.
 - A failed run gets the confirmed number of free retries: an `@mention` with a
   per-retry idempotency key for issue steps, or a rerun with a derived approval
-  id for delegation steps. Further failures, cancelled or deleted issues, or the
-  breaker pause the plan. Resuming a paused plan is not part of this unit.
+  id for delegation steps. A retry stays requested while role runs are off.
+  Further failures, failed creates, cancelled or deleted issues, or the breaker
+  pause the plan; failed creates and failed runs both count toward the breaker.
+  Resuming a paused plan is not part of this unit.
 - A teammate's reassignment or status change is recorded and never reverted;
   a reassigned step gets no retries.
 - Stop works even with role runs off. It cancels only active runs on issues the
-  plan created, cancels running delegations with the stop approval, and marks
-  unfinished steps cancelled. A step whose create outcome is unknown is marked
-  cancelled without searching for the issue.
+  plan created and cancels delegations with the stop approval. A step whose
+  create outcome is unknown is resolved first: an issue step is looked up among
+  the parent's sub-issues with the same ownership checks as adoption, and a
+  delegation step is looked up in the delegation journal by its task id. A step
+  ends only when its runs are cancelled, Multica confirms the delegation ended,
+  or no create was made. Otherwise the step keeps `stop_unresolved`, the plan
+  stays `stopping` and the next pass retries; a failed parent cancel also keeps
+  it `stopping`. The parent has no assignee, so its create starts no run.
 - `resumeAll` continues unfinished plans from the journal after a restart.
 
 The hash and proof are pinned across Go and TypeScript by the shared fixture

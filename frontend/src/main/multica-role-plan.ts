@@ -20,11 +20,12 @@ export type RolePlanIntent = {
 	binding: PublicApiBinding; multicaProjectId: string; title: string; description: string;
 	steps: RolePlanStepIntent[]; limits: RolePlanLimits;
 };
-export type RolePlanIssue = { state: "pending" | "creating" | "created"; issueId: string; identifier: string; attempts: number };
+/** `firstAttemptAt` is when the first create was journaled, empty before it. */
+export type RolePlanIssue = { state: "pending" | "creating" | "created"; issueId: string; identifier: string; attempts: number; firstAttemptAt: string };
 export type RolePlanStepState = "pending" | "creating" | "running" | "succeeded" | "failed" | "cancelled";
 export type RolePlanStep = {
 	id: string; state: RolePlanStepState; issueId: string; identifier: string; delegationRequestId: string;
-	attempts: number; retries: number; lastRunId: string; failureCode: string;
+	attempts: number; retries: number; lastRunId: string; failureCode: string; firstAttemptAt: string;
 };
 export type RolePlanState = "running" | "paused" | "stopping" | "stopped" | "completed";
 export type RolePlanPauseReason = "" | "breaker" | "step_failed" | "step_cancelled" | "target_changed" | "parent_failed";
