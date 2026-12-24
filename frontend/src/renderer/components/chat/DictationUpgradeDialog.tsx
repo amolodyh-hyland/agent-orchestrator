@@ -130,6 +130,11 @@ export function useDictationUpgrade(ownerKey?: string) {
 			publishDictationStatus(data);
 			// Dictation cannot start while a model downloads; the mic button shows how far along it is.
 			if (data.installing) return;
+			// Windows starts on its built-in offline recognizer: nothing to download, so no chooser.
+			if (data.selected === "native-windows" && nativeDictationAvailable()) {
+				onStart();
+				return;
+			}
 			let seen = false;
 			try {
 				seen = localStorage.getItem(dictationUpgradeKey) === "seen";

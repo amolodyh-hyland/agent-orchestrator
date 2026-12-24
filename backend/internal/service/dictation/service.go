@@ -170,6 +170,19 @@ func (b *tailBuffer) lastLine() string {
 	return ""
 }
 
+// nativeEngineID names the recognizer built into this desktop OS, run by the app's native helper
+// rather than the daemon: "native-macos", or the fork's offline "native-windows" (System.Speech,
+// no download). Empty where there is none.
+func nativeEngineID() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "native-macos"
+	case "windows":
+		return "native-windows"
+	}
+	return ""
+}
+
 // Service serializes model installation and owns the reusable inference worker.
 type Service struct {
 	mu                                                   sync.Mutex
@@ -190,12 +203,13 @@ func (s *Service) marker(m modelSpec) string {
 // New restores the selection. Open loads the model for the first recording.
 func New(dataDir string) *Service {
 	s := &Service{host: currentHost, root: filepath.Join(dataDir, "dictation"), selected: "phonon-2.5"}
-	if runtime.GOOS == "darwin" {
-		s.selected = "native-macos"
+	// A desktop OS with a built-in recognizer starts on it: no download, and on macOS audio stays on the Mac.
+	if native := nativeEngineID(); native != "" {
+		s.selected = native
 	}
 	if data, err := os.ReadFile(filepath.Join(s.root, "selected")); err == nil {
 		id := strings.TrimSpace(string(data))
-		if _, ok := findModel(id); ok || (id == "native-macos" && runtime.GOOS == "darwin") {
+		if _, ok := findModel(id); ok || (id != "" && id == nativeEngineID()) {
 			s.selected = id
 		}
 	}
@@ -252,8 +266,11 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		Compute: computeFor(s.host), Loaded: s.worker != nil,
 	}
 	result.Preparing = s.worker != nil && !s.worker.ready
-	if runtime.GOOS == "darwin" {
+	switch nativeEngineID() {
+	case "native-macos":
 		result.Models = append(result.Models, Model{ID: "native-macos", Name: "macOS · on-device", Installed: true, Available: true, LanguageControl: true})
+	case "native-windows":
+		result.Models = append(result.Models, Model{ID: "native-windows", Name: "Windows · built-in (offline)", Installed: true, Available: true, LanguageControl: true})
 	}
 	for _, m := range models {
 		available, reason := modelAvailability(m, s.host)
@@ -273,7 +290,7 @@ func (s *Service) Select(ctx context.Context, id string) error {
 		return ConflictError("wait for dictation or installation to finish")
 	}
 	m, ok := findModel(id)
-	if id != "native-macos" || runtime.GOOS != "darwin" {
+	if id == "" || id != nativeEngineID() {
 		if !ok {
 			return InvalidError("unknown model")
 		}
@@ -314,7 +331,7 @@ func (s *Service) Unload(ctx context.Context) error {
 }
 
 func (s *Service) hasOtherInstalledModel(exclude string) bool {
-	if runtime.GOOS == "darwin" {
+	if nativeEngineID() != "" {
 		return true
 	}
 	for _, m := range models {

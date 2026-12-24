@@ -104,6 +104,26 @@ it("carries a forced language to the local stream and to native dictation", asyn
 	await dictationClient.cancel();
 });
 
+it("keeps native macOS dictation on-device unless Apple's servers were allowed", async () => {
+	mocks.get.mockResolvedValue({ data: { selected: "native-macos", models: [] } });
+	await dictationClient.start();
+	expect(mocks.nativeStart).toHaveBeenLastCalledWith(expect.any(Number), { onDeviceOnly: true });
+	await dictationClient.cancel();
+	localStorage.setItem("ao.dictation.appleServers", "on");
+	await dictationClient.start();
+	expect(mocks.nativeStart).toHaveBeenLastCalledWith(expect.any(Number), { onDeviceOnly: false });
+	await dictationClient.cancel();
+	localStorage.removeItem("ao.dictation.appleServers");
+});
+
+it("starts the built-in Windows recognizer with a language and never asks about servers", async () => {
+	mocks.get.mockResolvedValue({ data: { selected: "native-windows", models: [] } });
+	localStorage.setItem("ao.dictation.language", "fr-FR");
+	await dictationClient.start();
+	expect(mocks.nativeStart).toHaveBeenLastCalledWith(expect.any(Number), { language: "fr-FR" });
+	await dictationClient.cancel();
+});
+
 it("leaves the language out when recognition is automatic", async () => {
 	await dictationClient.start();
 	expect(Socket.instances[0].url).not.toContain("language=");

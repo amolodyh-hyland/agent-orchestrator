@@ -7,6 +7,7 @@ const keys = {
 	language: "ao.dictation.language",
 	microphone: "ao.dictation.microphone",
 	stopAfterSilence: "ao.dictation.stopAfterSilence",
+	appleServers: "ao.dictation.appleServers",
 } as const;
 
 /** Toggle: the mic button starts and stops. Hold: it records while pressed. Auto: silence finishes it. */
@@ -27,6 +28,18 @@ function write(key: string, value: string | null) {
 	} catch {
 		/* Storage can be unavailable in previews. */
 	}
+}
+
+/**
+ * Whether macOS dictation may fall back to Apple's servers for a language with no on-device
+ * recognition. Off unless the person turned it on: by default audio never leaves the Mac.
+ */
+export function dictationAppleServersAllowed(): boolean {
+	return read(keys.appleServers) === "on";
+}
+
+export function setDictationAppleServersAllowed(allowed: boolean) {
+	write(keys.appleServers, allowed ? "on" : null);
 }
 
 /** Whether partial words show in the composer while speaking. Default on. */
