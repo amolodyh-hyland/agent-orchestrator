@@ -1,6 +1,8 @@
 package factoryrun_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runrepo"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/factoryrun"
@@ -107,18 +110,6 @@ func TestFactoryRunCleanupClassifiesWithoutWriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	builds := []string{}
-	for i, session := range []domain.SessionID{child.ID, child.ID, child.ID, other.ID} {
-		dir := filepath.Join(sessionartifacts.Dir(f.dir, session), "build-merged-"+strings.Repeat(fmt.Sprint(i+1), 40))
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		at := now.Add(time.Duration(i) * time.Minute)
-		if err := os.Chtimes(dir, at, at); err != nil {
-			t.Fatal(err)
-		}
-		builds = append(builds, dir)
-	}
 	before := f.snapshot(f.dir, f.repo, f.worktree)
 	first, err := f.svc.Cleanup(f.ctx, "run-1")
 	if err != nil {
@@ -136,10 +127,7 @@ func TestFactoryRunCleanupClassifiesWithoutWriting(t *testing.T) {
 	wantItem(t, items, "local_branch refs/heads/worker", "ao-owned+active", "not_shipped")
 	wantItem(t, items, "session "+string(f.session.ID), "ao-owned+active", "session_live")
 	wantItem(t, items, "session "+string(child.ID), "ao-owned+active", "session_live")
-	wantItem(t, items, "build_dir "+builds[2], "ao-owned+active", "latest_build")
-	wantItem(t, items, "build_dir "+builds[1], "ao-owned+active", "latest_build")
-	wantItem(t, items, "build_dir "+builds[0], "ao-owned+expired", "older_build")
-	if _, ok := items["session "+string(other.ID)]; ok || len(items) != 7 {
+	if _, ok := items["session "+string(other.ID)]; ok || len(items) != 4 {
 		t.Fatalf("inventory reached beyond the run: %+v", items)
 	}
 
@@ -212,5 +200,72 @@ func TestFactoryRunCleanupOffersBranchesOnlyAtTheVerifiedShip(t *testing.T) {
 	wantItem(t, items, "local_branch refs/heads/worker", "ao-owned+expired", "merged_at_verified_sha")
 	if _, ok := items["worktree "+worktree]; ok {
 		t.Fatal("listed a removed worktree")
+	}
+}
+
+func TestFactoryRunCleanupBuildsFollowVerifiedReceipts(t *testing.T) {
+	f := setup(t)
+	f.recordShipBase("origin/main")
+	f.svc = factoryrun.New(f.db, runrepo.Reader{}, f.dir, factoryrun.WithRunningVersion("v1"))
+	detail, ship := f.shipRoot(f.advance(f.create()), strings.Repeat("5", 40))
+	if !ship.Ship.Verified {
+		t.Fatalf("ship not verified: %v", ship.Blockers)
+	}
+	now := time.Now().UTC()
+	builder, err := f.db.CreateSession(f.ctx, domain.SessionRecord{Mode: domain.SessionModeTUI, ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifacts := sessionartifacts.Dir(f.dir, builder.ID)
+	record := func(version, folder string, corrupt bool) domain.RunEvidence {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(artifacts, folder), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(artifacts, folder, "app.dmg"), []byte(version), 0600); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(version))
+		digest := hex.EncodeToString(sum[:])
+		if corrupt {
+			digest = strings.Repeat("0", 64)
+		}
+		build := domain.RunBuildReceipt{RepoName: domain.RootWorkspaceRepoName, SessionID: builder.ID, MergeSHA: strings.Repeat("5", 40), Version: version, Artifacts: []domain.RunBuildArtifact{{Path: folder + "/app.dmg", Digest: digest}}, Signing: "adhoc", Readiness: domain.RunBuildReadiness{Command: "npm test", Passed: 1}}
+		detail, err = f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: version, Build: &build})
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := detail.Evidence[len(detail.Evidence)-1]
+		if last.Build.Verified == corrupt {
+			t.Fatalf("%s: verified=%v %v", version, last.Build.Verified, last.Blockers)
+		}
+		return last
+	}
+	installed := record("v1", "build-merged-1111111", false)
+	record("v2", "build-merged-2222222", false)
+	record("v3", "build-merged-3333333", false)
+	record("v3", "build-merged-3333333", false)
+	record("v4", "build-merged-4444444", false)
+	record("v5", "build-merged-5555555", true)
+	if err := os.MkdirAll(filepath.Join(artifacts, "build-merged-"+strings.Repeat("6", 40)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	install := domain.RunInstallReceipt{RepoName: domain.RootWorkspaceRepoName, BuildReceiptID: installed.ID, Version: "v1"}
+	if _, err := f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "installed", Install: &install}); err != nil {
+		t.Fatal(err)
+	}
+	items := f.inventory()
+	wantItem(t, items, "build_dir "+filepath.Join(artifacts, "build-merged-4444444"), "ao-owned+active", "latest_build")
+	wantItem(t, items, "build_dir "+filepath.Join(artifacts, "build-merged-3333333"), "ao-owned+active", "latest_build")
+	wantItem(t, items, "build_dir "+filepath.Join(artifacts, "build-merged-2222222"), "ao-owned+expired", "older_build")
+	wantItem(t, items, "build_dir "+filepath.Join(artifacts, "build-merged-1111111"), "ao-owned+active", "installed_build")
+	builds := 0
+	for _, item := range items {
+		if item.Kind == "build_dir" {
+			builds++
+		}
+	}
+	if builds != 4 {
+		t.Fatalf("listed builds without a verified receipt: %+v", items)
 	}
 }
