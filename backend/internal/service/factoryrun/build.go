@@ -3,6 +3,7 @@ package factoryrun
 import (
 	"context"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -19,6 +20,10 @@ type artifactHasher interface {
 func WithRunningVersion(version string) Option {
 	return func(s *Service) { s.running = strings.TrimSpace(version) }
 }
+
+// packagedVersion is the version stamp of packaged Noetaxis builds. A development
+// desktop daemon reports the plain package.json version, so it never verifies an install.
+var packagedVersion = regexp.MustCompile(`^\d+\.\d+\.\d+-noetaxis\.[0-9a-f]{7}$`)
 
 func validVersion(v string) bool { return strings.TrimSpace(v) != "" && len(v) <= 200 }
 
@@ -38,10 +43,12 @@ func validBuild(in domain.RunBuildReceipt) bool {
 	if strings.TrimSpace(r.Command) == "" || len(r.Command) > 1000 || r.Passed < 0 || r.Failed < 0 || len(r.InheritedFailures) > 200 {
 		return false
 	}
+	names := map[string]bool{}
 	for _, name := range r.InheritedFailures {
-		if strings.TrimSpace(name) == "" || len(name) > 512 {
+		if strings.TrimSpace(name) == "" || len(name) > 512 || names[name] {
 			return false
 		}
+		names[name] = true
 	}
 	return true
 }
@@ -104,6 +111,9 @@ func (s *Service) verifyBuild(ctx context.Context, run domain.FactoryRun, curren
 	if claim.Readiness.Failed > len(claim.Readiness.InheritedFailures) {
 		blockers = append(blockers, prefix+"build_failures_unnamed")
 	}
+	if claim.Readiness.Passed+claim.Readiness.Failed == 0 {
+		blockers = append(blockers, prefix+"build_readiness_empty")
+	}
 	claim.Artifacts = slices.Clone(claim.Artifacts)
 	claim.Readiness.InheritedFailures = append([]string{}, claim.Readiness.InheritedFailures...)
 	claim.Observed = &observed
@@ -131,7 +141,7 @@ func (s *Service) verifyInstall(ctx context.Context, run domain.FactoryRun, clai
 			blockers = append(blockers, prefix+"install_version_mismatch")
 		}
 	}
-	if s.running == "" {
+	if !packagedVersion.MatchString(s.running) {
 		blockers = append(blockers, prefix+"install_running_version_unavailable")
 	} else if s.running != claim.Version {
 		blockers = append(blockers, prefix+"install_running_version_mismatch")

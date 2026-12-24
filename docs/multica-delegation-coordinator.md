@@ -460,3 +460,65 @@ explicitly confirmed cancellation of previously accepted work remain available.
 See the [operator checklist](multica-delegation-operator-checklist.md) and
 [shared contract verification](multica-delegation-contract.md) for offline and
 opt-in handler coverage. No unattended rollout or pilot is included.
+
+## Confirmed role plans (TK-MA79)
+
+A role plan is one user confirmation for a whole set of steps: a parent Multica
+issue, child issues assigned to the mapped agent or squad, and delegation steps,
+grouped into ordered stages with confirmed limits (at most 12 steps, 1 to 6
+concurrent runs, 0 to 3 free retries per step, and a failure breaker). The
+daemon journals each plan in `multica_role_plans`, with an append-only
+`multica_role_plan_transitions` history, behind the loopback-only
+`POST /internal/multica-role-plan-journal` route. Requests are signed for the
+`role-plan-v1` purpose, so a delegation journal MAC is refused. Creating a plan
+also needs a `role-plan-confirmation-v1` proof over the plan, its confirmation
+and the hash of the confirmed intent. Saves use version compare-and-set; the
+intent, created issue ids and ended steps never change, and a stopped or
+completed plan accepts no further writes.
+
+`frontend/src/main/multica-role-plan-runner.ts` drives a plan in main:
+
+- The assignees and mention targets given to the write client come only from
+  the confirmed, journaled intent. Role targets are checked again before each
+  stage opens; a moved target pauses the plan.
+- Stages open lazily: a later stage's issues are created only after every step
+  of the earlier stage has succeeded. A step succeeds when its issue is done or
+  its delegation completes.
+- Every create attempt is journaled before the request, with the time of the
+  first attempt. After an ambiguous outcome such as a timeout, the next attempt
+  adopts Multica's active-duplicate answer only when that issue was created by
+  the consented member at or after the first attempt, is assigned to the
+  confirmed target, and matches the plan's workspace, title, parent and project.
+  Multica's duplicate rule ignores the creator, so anything else is not adopted:
+  the step fails with `duplicate` and the plan pauses. A duplicate on a first
+  attempt is never adopted.
+- A failed run gets the confirmed number of free retries: an `@mention` with a
+  per-retry idempotency key for issue steps, or a rerun with a derived approval
+  id for delegation steps. A retry stays requested while role runs are off.
+  Further failures, failed creates, cancelled or deleted issues, or the breaker
+  pause the plan; failed creates and failed runs both count toward the breaker.
+  Resuming a paused plan is not part of this unit.
+- A teammate's reassignment or status change is recorded and never reverted;
+  a reassigned step gets no retries.
+- Stop works even with role runs off. It cancels only active runs on issues the
+  plan created and cancels delegations with the stop approval. A step whose
+  create outcome is unknown is resolved first: an issue step is looked up among
+  the parent's sub-issues with the same ownership checks as adoption, and a
+  delegation step is looked up in the delegation journal by its task id. A step
+  ends only when its runs are cancelled, Multica confirms the delegation ended,
+  or no create was made. Otherwise the step keeps `stop_unresolved`, the plan
+  stays `stopping` and the next pass retries; a failed parent cancel also keeps
+  it `stopping`. The parent has no assignee, so its create starts no run.
+  The creation time never proves an issue absent, because Multica's clock may
+  differ: a same-title sub-issue by the consented member that fails any check
+  leaves the step unresolved. Such a step, for example an orphan a teammate
+  reassigned, stays `stop_unresolved` until the user resolves it; surfacing it
+  with a manual resolve action is part of the plan UI (U4).
+- `resumeAll` continues unfinished plans from the journal after a restart.
+
+The hash and proof are pinned across Go and TypeScript by the shared fixture
+`backend/internal/domain/testdata/multica-role-plan.json`. Coverage is in the
+domain, store, journal route and authority Go tests and in
+`multica-role-plan.test.ts`, `multica-role-plan-journal.test.ts` and
+`multica-role-plan-runner.test.ts`. The plan builder, confirmation dialog and
+limit settings come in later units.

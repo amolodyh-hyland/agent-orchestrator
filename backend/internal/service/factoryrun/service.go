@@ -317,7 +317,7 @@ func (s *Service) Record(ctx context.Context, id string, in RecordInput) (domain
 		return domain.RunDetail{}, invalid("Ship receipts need a pull request URL, review receipt id, full approved head and merge SHAs, and a squash or merge method")
 	}
 	if in.Build != nil && !validBuild(*in.Build) {
-		return domain.RunDetail{}, invalid("Build receipts need a build session, full merge SHA, version, 1 to 16 unique artifact paths with SHA-256 digests, adhoc or notarized signing, and a readiness summary")
+		return domain.RunDetail{}, invalid("Build receipts need a build session, full merge SHA, version, 1 to 16 unique artifact paths with SHA-256 digests, adhoc or notarized signing, and a readiness summary with unique inherited failure names")
 	}
 	if in.Install != nil && !validInstall(*in.Install) {
 		return domain.RunDetail{}, invalid("Install receipts need a build receipt id and the installed version")

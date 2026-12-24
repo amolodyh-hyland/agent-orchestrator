@@ -1,0 +1,33 @@
+{
+  "planId": "8d0f5d8e-3c1a-4c55-9a43-0b7f4e2a9c11",
+  "projectId": "project-1",
+  "sessionId": "session-1",
+  "confirmationId": "plan-approval-1",
+  "confirmedBy": "user-1",
+  "confirmedAt": "2026-12-24T09:00:00.000Z",
+  "intent": {
+    "binding": { "serverKey": "local", "origin": "http://127.0.0.1:4444", "workspaceId": "11111111-1111-4111-8111-111111111111" },
+    "multicaProjectId": "22222222-2222-4222-8222-222222222222",
+    "title": "Ship the export button",
+    "description": "Plan for the export feature, 日本語\u2028",
+    "steps": [
+      { "id": "design", "stage": 1, "kind": "issue", "role": "Designer", "targetType": "agent", "targetId": "33333333-3333-4333-8333-333333333333", "targetLabel": "Design agent", "runtimeId": "", "title": "Design the export button", "brief": "Sketch the export button states." },
+      { "id": "research", "stage": 1, "kind": "delegation", "role": "Researcher", "targetType": "agent", "targetId": "44444444-4444-4444-8444-444444444444", "targetLabel": "Research agent", "runtimeId": "55555555-5555-4555-8555-555555555555", "title": "Research export formats", "brief": "Compare CSV and XLSX." },
+      { "id": "build", "stage": 2, "kind": "issue", "role": "Builder", "targetType": "squad", "targetId": "66666666-6666-4666-8666-666666666666", "targetLabel": "Build squad", "runtimeId": "", "title": "Build the export button", "brief": "Implement the design." }
+    ],
+    "limits": { "maxSteps": 6, "maxConcurrentRuns": 3, "freeRetries": 1, "breakerFailures": 3, "breakerWindowMinutes": 15 }
+  },
+  "intentHash": "c16eba18294fd41e96d54dedd2e3e397f0af76c58af0676e4611a248a5a91ae5",
+  "version": 0,
+  "state": "running",
+  "pauseReason": "",
+  "parent": { "state": "pending", "issueId": "", "identifier": "", "attempts": 0 },
+  "steps": [
+    { "id": "design", "state": "pending", "issueId": "", "identifier": "", "delegationRequestId": "", "attempts": 0, "retries": 0, "lastRunId": "", "failureCode": "" },
+    { "id": "research", "state": "pending", "issueId": "", "identifier": "", "delegationRequestId": "", "attempts": 0, "retries": 0, "lastRunId": "", "failureCode": "" },
+    { "id": "build", "state": "pending", "issueId": "", "identifier": "", "delegationRequestId": "", "attempts": 0, "retries": 0, "lastRunId": "", "failureCode": "" }
+  ],
+  "failures": [],
+  "edits": [],
+  "stop": null
+}

@@ -1,0 +1,17 @@
+-- name: GetMulticaRolePlan :one
+SELECT document FROM multica_role_plans WHERE plan_id = ?;
+
+-- name: FindMulticaRolePlanConfirmation :one
+SELECT document FROM multica_role_plans WHERE confirmation_id = ?;
+
+-- name: ListActiveMulticaRolePlans :many
+SELECT document FROM multica_role_plans WHERE active = 1 ORDER BY plan_id;
+
+-- name: InsertMulticaRolePlan :exec
+INSERT INTO multica_role_plans(plan_id, project_id, session_id, confirmation_id, active, version, document) VALUES (?, ?, ?, ?, 1, 0, ?);
+
+-- name: UpdateMulticaRolePlan :execrows
+UPDATE multica_role_plans SET version = ?, active = ?, document = ? WHERE plan_id = ? AND version = ?;
+
+-- name: InsertMulticaRolePlanTransition :exec
+INSERT INTO multica_role_plan_transitions(plan_id, version, state, document) VALUES (?, ?, ?, ?);

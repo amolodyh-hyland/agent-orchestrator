@@ -147,3 +147,27 @@ func (a *Authority) ConsumeRun(nonce string, expires int64) bool {
 	a.runNonces[nonce] = expires
 	return true
 }
+
+// AuthorizeRolePlan verifies the purpose-separated role plan journal request MAC.
+func (a *Authority) AuthorizeRolePlan(body []byte, proof string) bool {
+	return a.matches(append([]byte("role-plan-v1:"), body...), proof)
+}
+
+// ConfirmRolePlan verifies the single per-plan proof minted by the trusted
+// main-process human flow. It covers the binding and the hash of every
+// confirmed step, target and limit.
+func (a *Authority) ConfirmRolePlan(record domain.MulticaRolePlanRecord, proof string) bool {
+	if record.Validate() != nil {
+		return false
+	}
+	values := []string{record.PlanID, record.ProjectID, record.SessionID, record.ConfirmationID, record.ConfirmedBy, record.ConfirmedAt,
+		record.Intent.Binding.ServerKey, record.Intent.Binding.Origin, record.Intent.Binding.WorkspaceID, record.IntentHash}
+	var subject strings.Builder
+	subject.WriteString("role-plan-confirmation-v1:")
+	for _, value := range values {
+		subject.WriteString(strconv.Itoa(len(value)))
+		subject.WriteByte(':')
+		subject.WriteString(value)
+	}
+	return a.matches([]byte(subject.String()), proof)
+}
