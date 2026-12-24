@@ -1,6 +1,6 @@
 import { validateMulticaServerUrl, type MulticaServer } from "../shared/multica";
 import type { MulticaCredentialSource } from "../shared/multica-awareness";
-import type { MulticaActionActor, MulticaActionInput, MulticaActionKind, MulticaActionScalar } from "../shared/multica-action-log";
+import { MULTICA_ACTION_ACTORS, type MulticaActionActor, type MulticaActionInput, type MulticaActionKind, type MulticaActionScalar } from "../shared/multica-action-log";
 import { normalizeToken, type CredentialFailure, type MulticaCredentials } from "./multica-credentials";
 import { parseRetryAfter } from "./multica-read-client";
 
@@ -254,6 +254,7 @@ export function createMulticaWriteClient(options: MulticaWriteClientOptions): Mu
 	const fetchRequest = options.fetch ?? globalThis.fetch;
 	const now = options.now ?? Date.now;
 	const actor = options.actor;
+	if (!(MULTICA_ACTION_ACTORS as readonly unknown[]).includes(actor)) throw new Error("Invalid actor");
 	const planIssues = new Set([...(options.planIssueIds ?? [])].map(uuid));
 	const targetKey = (target: MulticaPlanTarget) => `${target.type}:${target.id.toLowerCase()}`;
 	const confirmedTargets = new Set(

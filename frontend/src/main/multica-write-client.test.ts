@@ -210,6 +210,28 @@ describe("Multica write client guardrails", () => {
 		expect(await client.cancelTask({ issueId: PARENT, taskId: TASK })).toMatchObject({ ok: false, kind: "bad_response" });
 	});
 
+	it("rejects responses naming another assignee, project or task", async () => {
+		const foreign = "d0000000-0000-4000-8000-00000000000d";
+		const child = { title: "Child", parentIssueId: PARENT, assignee: { type: "agent" as const, id: AGENT }, projectId: contract.child.request.body.project_id };
+		const { client } = setup(
+			[
+				{ status: 201, body: { ...contract.child.response, assignee_id: foreign } },
+				{ status: 201, body: { ...contract.child.response, project_id: foreign } },
+				{ status: 200, body: { ...contract.cancel.response, id: foreign } },
+			],
+			{ planIssueIds: [PARENT] },
+		);
+		expect(await client.createIssue(child)).toMatchObject({ ok: false, kind: "bad_response" });
+		expect(await client.createIssue(child)).toMatchObject({ ok: false, kind: "bad_response" });
+		expect(client.isPlanIssue(CHILD)).toBe(false);
+		expect(await client.cancelTask({ issueId: PARENT, taskId: TASK })).toMatchObject({ ok: false, kind: "bad_response" });
+	});
+
+	it("refuses an actor outside the action log's actors", () => {
+		expect(() => setup([], { actor: "orchestrator" as never })).toThrow("Invalid actor");
+		expect(() => setup([], { actor: undefined as never })).toThrow("Invalid actor");
+	});
+
 	it("reports timeouts and unreachable servers", async () => {
 		const server = resolveMulticaServer({ mode: "local", customUrl: "http://contract.local", apiUrl: "http://contract.local" })!;
 		const base = { server, workspaceId: contract.workspace_id, credentialSource: "pasted" as const, consentGranted: false, actor: "system" as const, confirmedTargets: [], credentials: { resolve: async () => ({ ok: true as const, token: TOKEN }) }, actionLog: { record: async () => undefined } };
