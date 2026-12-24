@@ -153,7 +153,8 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (domain.RunDetail,
 		if err != nil || facts.Branch != repo.row.Branch {
 			return domain.RunDetail{}, invalid("Owned repository facts are unavailable or inconsistent")
 		}
-		run.Repositories = append(run.Repositories, domain.RunRepoBinding{RepoName: repo.row.RepoName, RepoPath: facts.RepoPath, WorktreePath: facts.WorktreePath, BaseSHA: facts.BaseSHA, Branch: facts.Branch})
+		baseRef := strings.TrimSpace(repo.row.BaseRef)
+		run.Repositories = append(run.Repositories, domain.RunRepoBinding{RepoName: repo.row.RepoName, RepoPath: facts.RepoPath, WorktreePath: facts.WorktreePath, BaseSHA: facts.BaseSHA, Branch: facts.Branch, BaseRef: baseRef, BaseBranch: s.baseBranch(ctx, repo.path, baseRef)})
 	}
 	evidence := event(run, "created", in.Actor, in.Decision)
 	if err := s.store.SaveFactoryRun(ctx, run, evidence, true); err != nil {

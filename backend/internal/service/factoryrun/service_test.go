@@ -850,8 +850,73 @@ func TestFactoryRunShipReceiptRejectsAnotherRepositorysApproval(t *testing.T) {
 	}
 }
 
+// recordShipBase records the root worktree's base ref, with origin and upstream remotes configured.
+func (f *fixture) recordShipBase(ref string) {
+	f.t.Helper()
+	git(f.t, f.repo, "remote", "add", "origin", "https://github.com/acme/widgets.git")
+	git(f.t, f.repo, "remote", "add", "upstream", "https://github.com/upstream/widgets.git")
+	if err := f.db.UpsertSessionWorktree(f.ctx, domain.SessionWorktreeRecord{SessionID: f.session.ID, RepoName: domain.RootWorkspaceRepoName, Branch: "worker", BaseSHA: f.base, BaseRef: ref, WorktreePath: f.worktree, State: "active"}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestFactoryRunShipReceiptUsesRecordedBaseAfterArchive(t *testing.T) {
+	for _, tc := range []struct{ ref, want string }{
+		{ref: "upstream/main"},
+		{ref: "refs/remotes/upstream/main"},
+		{ref: "refs/heads/main"},
+		{ref: "HEAD", want: "ship_base_unrecorded"},
+	} {
+		t.Run(tc.ref, func(t *testing.T) {
+			f := setup(t)
+			f.recordShipBase(tc.ref)
+			project, _, err := f.db.GetProject(f.ctx, "p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			project.Kind = domain.ProjectKindWorkspace
+			if err := f.db.UpsertWorkspaceProject(f.ctx, project, nil); err != nil {
+				t.Fatal(err)
+			}
+			detail := f.advance(f.create())
+			if b := detail.Run.Repositories[0]; b.BaseRef != tc.ref || (tc.want == "" && b.BaseBranch != "main") {
+				t.Fatalf("binding did not record the base: %+v", b)
+			}
+			claim := f.claim()
+			detail = f.advance(f.record(detail, claim))
+			head := claim.Facts.HeadSHA
+			review := &domain.RunReviewReceipt{RepoName: claim.RepoName, ReviewerID: "reviewer", Independent: true, ReadOnly: true, SHA: head, BeforeFingerprint: claim.Facts.Fingerprint, AfterFingerprint: claim.Facts.Fingerprint, Verdict: "approved", Round: 1, Artifact: f.artifact}
+			detail, err = f.recordInput(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "review", Review: review})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reviewID := detail.Evidence[len(detail.Evidence)-1].ID
+			prURL := f.seedShipPR()
+			// Archive on merge removes the worker's worktree rows before the ship is recorded.
+			if err := f.db.DeleteSessionWorktrees(f.ctx, f.session.ID); err != nil {
+				t.Fatal(err)
+			}
+			mergeSHA := strings.Repeat("5", 40)
+			f.svc.SetShipReader(&shipReader{base: f.base, pr: ports.SCMPRObservation{Merged: true, HeadSHA: head, MergeCommitSHA: mergeSHA, SourceBranch: "worker", TargetBranch: "main"}, commit: ports.SCMMergeCommit{Parents: []string{f.base}, OnBranch: true, BaseContained: true}})
+			receipt := domain.RunShipReceipt{RepoName: domain.RootWorkspaceRepoName, PRURL: prURL, ApprovedHeadSHA: head, ReviewReceiptID: reviewID, MergeMethod: "squash", MergeSHA: mergeSHA}
+			detail, err = f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "ship", Ship: &receipt})
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := detail.Evidence[len(detail.Evidence)-1]
+			if tc.want == "" && (last.Ship == nil || !last.Ship.Verified || len(last.Blockers) != 0) {
+				t.Fatalf("ship after archive not verified: %+v %v", last.Ship, last.Blockers)
+			}
+			if tc.want != "" && (last.Ship == nil || last.Ship.Verified || strings.Join(last.Blockers, ",") != domain.RootWorkspaceRepoName+":"+tc.want) {
+				t.Fatalf("want held %q: %+v %v", tc.want, last.Ship, last.Blockers)
+			}
+		})
+	}
+}
+
 func TestFactoryRunShipReceiptVerifiesMergeIndependently(t *testing.T) {
 	f := setup(t)
+	f.recordShipBase("origin/main")
 	detail := f.advance(f.create())
 	claim := f.claim()
 	head := claim.Facts.HeadSHA
@@ -870,9 +935,6 @@ func TestFactoryRunShipReceiptVerifiesMergeIndependently(t *testing.T) {
 			}
 			reviewID = e.ID
 		}
-	}
-	if err := f.db.UpsertSessionWorktree(f.ctx, domain.SessionWorktreeRecord{SessionID: f.session.ID, RepoName: domain.RootWorkspaceRepoName, Branch: "worker", BaseSHA: f.base, BaseRef: "origin/main", WorktreePath: f.worktree, State: "active"}); err != nil {
-		t.Fatal(err)
 	}
 	prURL := f.seedShipPR()
 	squashSHA, mergeSHA := strings.Repeat("5", 40), strings.Repeat("6", 40)

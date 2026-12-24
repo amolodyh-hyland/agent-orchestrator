@@ -13962,6 +13962,8 @@ export interface components {
             sessionId: string;
         };
         RunRepoBinding: {
+            baseBranch?: string;
+            baseRef?: string;
             baseSha: string;
             branch: string;
             repoName: string;

@@ -39725,6 +39725,10 @@ components:
       type: object
     RunRepoBinding:
       properties:
+        baseBranch:
+          type: string
+        baseRef:
+          type: string
         baseSha:
           type: string
         branch:

@@ -36,6 +36,11 @@ type RunRepoBinding struct {
 	WorktreePath string `json:"worktreePath"`
 	BaseSHA      string `json:"baseSha"`
 	Branch       string `json:"branch"`
+	// BaseRef is the ref the owned worktree was based on; BaseBranch is that ref as a
+	// branch name with any remote prefix removed. Both are empty for older runs, and
+	// BaseBranch is empty when the base was only HEAD or a commit.
+	BaseRef    string `json:"baseRef,omitempty"`
+	BaseBranch string `json:"baseBranch,omitempty"`
 }
 
 // FactoryRun records human stage decisions around an existing implementation session.

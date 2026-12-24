@@ -56,7 +56,7 @@ func (s *Service) verifyShip(ctx context.Context, run domain.FactoryRun, current
 	if !ok {
 		return claim, append(blockers, prefix+"ship_pr_unavailable"), nil
 	}
-	observed.BaseBranch = s.baseBranch(ctx, run, claim.RepoName)
+	observed.BaseBranch = binding.BaseBranch
 	if !observed.Merged {
 		blockers = append(blockers, prefix+"ship_not_merged")
 	}
@@ -72,7 +72,11 @@ func (s *Service) verifyShip(ctx context.Context, run domain.FactoryRun, current
 	if binding.Branch == "" || observed.SourceBranch != binding.Branch {
 		blockers = append(blockers, prefix+"ship_branch_mismatch")
 	}
-	if observed.BaseBranch == "" || observed.TargetBranch != observed.BaseBranch {
+	// The base is read from the run binding, not live ownership: archiving a merged
+	// worker removes its worktree rows before the ship is usually recorded.
+	if binding.BaseBranch == "" {
+		blockers = append(blockers, prefix+"ship_base_unrecorded")
+	} else if observed.TargetBranch != binding.BaseBranch {
 		blockers = append(blockers, prefix+"ship_target_mismatch")
 	}
 	if !observed.BaseContained {
@@ -94,21 +98,43 @@ func (s *Service) verifyShip(ctx context.Context, run domain.FactoryRun, current
 	return claim, blockers, nil
 }
 
-// baseBranch names the branch the repository's owned worktree was based on, or ""
-// when it is known only as a commit or HEAD.
-func (s *Service) baseBranch(ctx context.Context, run domain.FactoryRun, repoName string) string {
-	_, repos, err := s.owned(ctx, run)
-	if err != nil {
+type remoteLister interface {
+	Remotes(context.Context, string) ([]string, error)
+}
+
+// baseBranch names the branch a base ref points at, resolving remote prefixes against
+// the repository's configured remotes. It is "" when the base is only HEAD or a commit.
+func (s *Service) baseBranch(ctx context.Context, repoPath, ref string) string {
+	if ref == "" || ref == "HEAD" || domain.FullCommit(ref) {
 		return ""
 	}
-	i := slices.IndexFunc(repos, func(r ownedRepo) bool { return r.row.RepoName == repoName })
-	if i < 0 {
+	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+		return branch
+	}
+	var remotes []string
+	if lister, ok := s.repos.(remoteLister); ok {
+		remotes, _ = lister.Remotes(ctx, repoPath)
+	}
+	// Remote names may contain "/", so the longest configured remote wins.
+	slices.SortFunc(remotes, func(a, b string) int { return len(b) - len(a) })
+	if rest, ok := strings.CutPrefix(ref, "refs/remotes/"); ok {
+		for _, remote := range remotes {
+			if branch, ok := strings.CutPrefix(rest, remote+"/"); ok && branch != "" {
+				return branch
+			}
+		}
+		if _, branch, ok := strings.Cut(rest, "/"); ok {
+			return branch
+		}
 		return ""
 	}
-	ref := strings.TrimPrefix(strings.TrimSpace(repos[i].row.BaseRef), "refs/heads/")
-	ref = strings.TrimPrefix(strings.TrimPrefix(ref, "refs/remotes/"), "origin/")
-	if ref == "HEAD" || domain.FullCommit(ref) {
+	if strings.HasPrefix(ref, "refs/") {
 		return ""
+	}
+	for _, remote := range remotes {
+		if branch, ok := strings.CutPrefix(ref, remote+"/"); ok && branch != "" {
+			return branch
+		}
 	}
 	return ref
 }

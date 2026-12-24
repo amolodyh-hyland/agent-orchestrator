@@ -139,10 +139,16 @@ reads it live through the existing provider read path, with the same GitHub
 credential AO already uses and no extra scopes. The pull request must be merged,
 its recorded head must equal `approvedHeadSha`, its source branch must equal the
 run's bound branch for that repository, its target branch must equal the
-branch the owned worktree was based on (the recorded base ref, such as
-`origin/main`, read as `main`), and its merge commit must equal `mergeSha`, be
-contained in the target branch and contain the run's base commit. A base known
-only as `HEAD` or a commit cannot be matched and holds the receipt. GitHub's own record is the
+base branch recorded on the run's repository binding, and its merge commit must
+equal `mergeSha`, be contained in the target branch and contain the run's base
+commit. When a run is created, each binding records the owned worktree's
+`baseRef` and its `baseBranch`: `refs/heads/` is removed, and a remote prefix
+(`upstream/main` or `refs/remotes/upstream/main`) is resolved against the
+repository's configured remotes, so both read as `main`. The ship check reads
+the binding, not live ownership, so it still works after archive on merge has
+removed the worker's worktrees. Runs created before this field existed, and runs
+based only on `HEAD` or a commit, have no recorded base branch and hold as
+`ship_base_unrecorded`. GitHub's own record is the
 proof for both methods: merges use `--match-head-commit`, so GitHub only merges
 when the head matched. The parent count must also match the method: one parent
 for `squash` and two for `merge`.
@@ -167,7 +173,7 @@ receipt with `verified: false` and `<repo>:ship_*` blockers
 (`ship_approval_missing`, `ship_approval_stale`, `ship_pr_unavailable`,
 `ship_approval_unconfirmed`, `ship_not_merged`, `ship_head_moved`,
 `ship_merge_sha_mismatch`, `ship_merge_not_on_target`, `ship_branch_mismatch`,
-`ship_target_mismatch`, `ship_base_not_ancestor`, `ship_merge_method_mismatch`). Earlier events are
+`ship_target_mismatch`, `ship_base_unrecorded`, `ship_base_not_ancestor`, `ship_merge_method_mismatch`). Earlier events are
 never rewritten; a corrected claim is a new receipt. Ship receipts do not change
 the run stage or the handoff gate. Merge verification currently reads GitHub
 only; other providers, an unknown PR or a failed read hold the receipt as
