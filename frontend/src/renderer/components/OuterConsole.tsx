@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { useOuterView } from "../hooks/useOuter";
 import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { readOuter } from "../lib/outer-read";
+import { cn } from "../lib/utils";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -136,8 +137,8 @@ export function OuterConsole() {
 			? new Date(value).toLocaleString()
 			: t("cockpit.unknownTime");
 	const rows = "settings-grouped-rows flex w-full flex-col";
-	const warning = "rounded-md bg-warning/10 px-3 py-2 text-xs text-warning";
-	const failure = "rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive";
+	const warning = "rounded-md bg-warning/10 px-3 py-1.5 text-xs text-warning";
+	const failure = "rounded-md bg-destructive/10 px-3 py-1.5 text-xs text-destructive";
 	const meta = "break-all text-xs text-muted-foreground";
 	const disclosure = "w-fit text-xs text-muted-foreground hover:text-foreground";
 	const source = "mt-1 whitespace-pre-wrap break-all rounded-sm bg-background px-2 py-1.5 font-mono text-caption text-muted-foreground";
@@ -146,7 +147,11 @@ export function OuterConsole() {
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
 			<PageTopbar
-				lead={<PageTopbarTitle as="h1" icon={<Network className="size-icon-sm" aria-hidden="true" />}>{t("outer.title")}</PageTopbarTitle>}
+				lead={
+					<PageTopbarTitle as="h1" icon={<Network className="size-icon-sm" aria-hidden="true" />}>
+						{t("outer.title")}
+					</PageTopbarTitle>
+				}
 				actions={
 					<Button
 						type="button"
@@ -397,7 +402,14 @@ export function OuterConsole() {
 												)
 											}
 										/>
-										<span className={p.missing ? "min-w-0 break-words text-sm text-muted-foreground" : "min-w-0 break-words text-sm text-foreground"}>{p.name}</span>
+										<span
+											className={cn(
+												"min-w-0 break-words text-sm",
+												p.missing ? "text-muted-foreground" : "text-foreground"
+											)}
+										>
+											{p.name}
+										</span>
 										<code className="ml-auto break-all font-mono text-caption text-passive">{p.id}</code>
 									</label>
 								))}
@@ -497,8 +509,21 @@ export function OuterConsole() {
 														{action.id} · {action.sessionId} · {action.state}
 													</p>
 												))}
-												{plan.plan.actions.filter((a) => a.spec.run && ["run.evidence.request", "run.advance.request"].includes(a.spec.operation) && plan.actions.some((r) => r.id === a.id && r.state === "completed")).map((a) => (
-													<FactoryRunDialog key={a.id} projectId={a.spec.projectId} sessionId={a.spec.sessionId!} initialRunId={a.spec.run!.id} decisionsOnly />
+												{plan.plan.actions
+													.filter(
+														(a) =>
+															a.spec.run &&
+															["run.evidence.request", "run.advance.request"].includes(a.spec.operation) &&
+															plan.actions.some((r) => r.id === a.id && r.state === "completed")
+													)
+													.map((a) => (
+														<FactoryRunDialog
+															key={a.id}
+															projectId={a.spec.projectId}
+															sessionId={a.spec.sessionId!}
+															initialRunId={a.spec.run!.id}
+															decisionsOnly
+														/>
 												))}
 												{new Date(plan.approvedAt).getFullYear() < 1971 &&
 												new Date(plan.expiresAt).getFullYear() < 1971 ? (

@@ -88,7 +88,7 @@ export function ProjectCockpit() {
 							{workspaceQuery.isPending ? <p role="status" className="settings-content-row flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />{t("cockpit.loading")}</p> : null}
 						</div>
 					</fieldset>
-					{workspaceQuery.isError ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{t("cockpit.factsError")}</p> : null}
+					{workspaceQuery.isError ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-1.5 text-xs text-destructive">{t("cockpit.factsError")}</p> : null}
 					{!selected.length ? <p className="py-10 text-center text-xs text-muted-foreground">{t("cockpit.empty")}</p> : null}
 					{visible.map(({ id, project }, index) => {
 						const query = reports[index];
@@ -115,8 +115,8 @@ export function ProjectCockpit() {
 								</div>
 								<p className="text-xs tabular-nums text-muted-foreground">{t("cockpit.observed", { timestamp: timestamp(workspaceQuery.dataUpdatedAt) })}</p>
 							</div>
-							{!coordinators.length ? <p className="rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">{t("cockpit.missingCoordinator")}</p> : stale ? <p className="rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">{t("cockpit.staleCoordinator")}</p> : null}
-							{coordinators.length > 1 ? <p className="rounded-md bg-warning/10 px-3 py-2 text-xs text-warning">{t("cockpit.multipleCoordinators")}</p> : null}
+							{!coordinators.length ? <p className="rounded-md bg-warning/10 px-3 py-1.5 text-xs text-warning">{t("cockpit.missingCoordinator")}</p> : stale ? <p className="rounded-md bg-warning/10 px-3 py-1.5 text-xs text-warning">{t("cockpit.staleCoordinator")}</p> : null}
+							{coordinators.length > 1 ? <p className="rounded-md bg-warning/10 px-3 py-1.5 text-xs text-warning">{t("cockpit.multipleCoordinators")}</p> : null}
 							<div className="flex flex-col gap-(--size-settings-section-inner-gap)">
 								<h3 className="px-(--settings-row-inset) text-sm font-medium leading-5 text-foreground">{t("cockpit.sessions")}</h3>
 								{!project.sessions.length ? <p className="px-(--settings-row-inset) text-xs text-muted-foreground">{t("cockpit.noSessions")}</p> : <ul className="settings-grouped-rows flex w-full flex-col">
@@ -141,7 +141,7 @@ export function ProjectCockpit() {
 									<p className="text-control text-muted-foreground">{t("cockpit.claimsOnly")}</p>
 								</div>
 								{query.isPending ? <p role="status" className="flex items-center gap-2 px-(--settings-row-inset) text-xs text-muted-foreground"><Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />{t("cockpit.loading")}</p> : null}
-								{query.isError ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{t("cockpit.reportsError")}</p> : null}
+								{query.isError ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-1.5 text-xs text-destructive">{t("cockpit.reportsError")}</p> : null}
 								{query.data ? <>
 									<p className="px-(--settings-row-inset) text-xs tabular-nums text-muted-foreground">{t("cockpit.observed", { timestamp: timestamp(query.dataUpdatedAt) })}</p>
 									{!query.data.length ? <p className="px-(--settings-row-inset) text-xs text-muted-foreground">{t("cockpit.noReports")}</p> : <ul className="settings-grouped-rows flex w-full flex-col">

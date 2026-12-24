@@ -36,7 +36,7 @@ export function RunMonitoring({ projectId, runId, sessionId }: { projectId?: str
 			<Button type="button" variant="quiet" size="sm" className="shrink-0" disabled={query.isFetching} onClick={() => void query.refetch()}>{copy("refresh", "Request status")}</Button>
 		</div>
 		{query.isPending ? <p role="status" className="flex items-center gap-2 px-(--settings-row-inset) text-xs text-muted-foreground"><Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />{copy("loading", "Reading run references…")}</p> : null}
-		{query.isError ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{copy("error", "Observation unavailable. Retain work in progress; refresh to reconcile.")}</p> : null}
+		{query.isError ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-1.5 text-xs text-destructive">{copy("error", "Observation unavailable. Retain work in progress; refresh to reconcile.")}</p> : null}
 		{query.data?.length ? <div className="settings-grouped-rows flex w-full flex-col">
 			{query.data.map((row) => <div key={row.runId} className="settings-row-bar flex flex-col items-start gap-1">
 				<p className="break-all text-sm leading-5 text-foreground">{row.runId} · {row.stage} · {copy("progress", "In progress")}</p>
