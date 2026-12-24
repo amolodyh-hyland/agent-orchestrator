@@ -653,6 +653,10 @@ if (typeof window !== "undefined") {
 			cancelPreview: async () => undefined,
 			onResult: () => () => undefined,
 		},
+		multicaRolePlans: {
+			status: async () => ({ ok: true, plans: [] }),
+			onChanged: () => () => undefined,
+		},
 		multica: {
 			getState: async () => ({ active: false, status: "unconfigured", url: "" }),
 			setActive: async () => ({ active: false, status: "unconfigured", url: "" }),

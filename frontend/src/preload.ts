@@ -5,6 +5,7 @@ import { OUTER_STAGE, OUTER_CANCEL, OUTER_RESULT, OUTER_READ, installOuterUserAc
 import { RUN_PREVIEW, RUN_CANCEL, RUN_RESULT, installRunUserAction, type RunAction, type RunPreview, type RunResult } from "./shared/factory-run-confirmation";
 import { CHOOSE_PROJECT_CONTEXT_CHANNEL, type ProjectContextLinkRequest, type ProjectContextLinkSelection } from "./shared/project-context";
 import { installDelegationUserAction } from "./shared/multica-delegation-user-action";
+import { ROLE_PLAN_STATUS, ROLE_PLAN_CHANGED, type RolePlanViewBridge } from "./shared/multica-role-plan-view";
 import { DELEGATION_SETTINGS, DELEGATION_SETTINGS_CHANGED, DELEGATION_STATUS, DELEGATION_PREVIEW, DELEGATION_CANCEL_PREVIEW, DELEGATION_RESULT, DELEGATION_CREDENTIAL, type DelegationConfirmationBridge } from "./shared/multica-delegation-confirmation";
 import type { VaultListResult } from "./main/browser-vault-ipc";
 import type { VaultAuditEntry, VaultItemInput, VaultItemSummary } from "./main/browser-vault-store";
@@ -1271,6 +1272,14 @@ const api = {
 			return () => { ipcRenderer.off(DELEGATION_RESULT, wrapped); };
 		},
 	} satisfies DelegationConfirmationBridge,
+	multicaRolePlans: {
+		status: (projectId, sessionId) => ipcRenderer.invoke(ROLE_PLAN_STATUS, projectId, sessionId),
+		onChanged: (listener) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, value: Parameters<typeof listener>[0]) => listener(value);
+			ipcRenderer.on(ROLE_PLAN_CHANGED, wrapped);
+			return () => { ipcRenderer.off(ROLE_PLAN_CHANGED, wrapped); };
+		},
+	} satisfies RolePlanViewBridge,
 	multica: {
 		getState: () => ipcRenderer.invoke(MULTICA_GET_STATE_CHANNEL) as Promise<MulticaViewState>,
 		setActive: (active: boolean) => ipcRenderer.invoke(MULTICA_SET_ACTIVE_CHANNEL, active) as Promise<MulticaViewState>,

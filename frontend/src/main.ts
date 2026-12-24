@@ -18,6 +18,8 @@ import { registerFactoryRunConfirmation } from "./main/factory-run-confirmation"
 import { approveLocalServerLogs, approveLocalServerMutation } from "./main/multica-local-server-approval";
 import { createMainProcessDelegationAuthority } from "./main/multica-delegation-authority";
 import { registerDesktopDelegation } from "./main/multica-delegation-desktop";
+import { createDaemonRolePlanJournal } from "./main/multica-role-plan-journal";
+import { registerRolePlanViewIpc } from "./main/multica-role-plan-view-ipc";
 import { registerProjectContextIpc } from "./main/project-context-ipc";
 import { SideLaunchRecovery } from "./main/side-launch-recovery";
 import { launchTriageInTerminal } from "./main/triage-launch";
@@ -622,6 +624,7 @@ let multicaStatusSyncIpc: { dispose: () => void } | null = null;
 let factoryRunConfirmation: ReturnType<typeof registerFactoryRunConfirmation> | null = null;
 let outerNative: ReturnType<typeof registerOuterNative> | null = null;
 let multicaDelegation: ReturnType<typeof registerDesktopDelegation> | null = null;
+let multicaRolePlanView: ReturnType<typeof registerRolePlanViewIpc> | null = null;
 let multicaLocalServer: MulticaLocalServer | null = null;
 let multicaLocalServerIpc: { dispose: () => void } | null = null;
 let multicaAwareness: MulticaAwareness | null = null;
@@ -1955,6 +1958,10 @@ async function createWindowInternal(): Promise<void> {
 			return result.response === 1;
 		},
 	});
+	multicaRolePlanView = registerRolePlanViewIpc({
+		ipcMain, shellWebContents,
+		journal: createDaemonRolePlanJournal(() => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null, delegationConfirmation.authority, globalThis.fetch),
+	});
 	// Start, stop and restart the self-hosted Multica server (Docker Compose). Nothing runs until
 	// the Settings block is shown; the Multica view host is not involved.
 	multicaLocalServer = createMulticaLocalServer({
@@ -2282,6 +2289,8 @@ async function createWindowInternal(): Promise<void> {
 		outerNative?.dispose();
 		multicaDelegation?.dispose();
 		multicaDelegation = null;
+		multicaRolePlanView?.dispose();
+		multicaRolePlanView = null;
 		multicaLocalServerIpc?.dispose();
 		multicaLocalServerIpc = null;
 		multicaLocalServer?.dispose();
