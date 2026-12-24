@@ -44,7 +44,8 @@ import {
 	ArrowLeft,
 	Monitor,
 	MessagesSquare,
-	PanelsTopLeft,
+	LayoutDashboard,
+	Network,
 } from "@/components/app-icons";
 import {
 	createContext,
@@ -1364,11 +1365,11 @@ export const Sidebar = memo(function Sidebar({
 					</SidebarGroupContent>
 				</SidebarGroup>
 				<SidebarMenu className="mb-4 gap-1 group-data-[collapsible=icon]:gap-1">
-					<SidebarMenuItem><SidebarTopNavRow active={selection.isOuter} icon={<PanelsTopLeft aria-hidden="true" />} label={t("outer.title")} onClick={selection.goOuter} tooltip={isCollapsed ? t("outer.title") : undefined} /></SidebarMenuItem>
+					<SidebarMenuItem><SidebarTopNavRow active={selection.isOuter} icon={<Network aria-hidden="true" />} label={t("outer.title")} onClick={selection.goOuter} tooltip={isCollapsed ? t("outer.title") : undefined} /></SidebarMenuItem>
 					<SidebarMenuItem>
 						<SidebarTopNavRow
 							active={selection.isCockpit}
-							icon={<PanelsTopLeft aria-hidden="true" />}
+							icon={<LayoutDashboard aria-hidden="true" />}
 							label={t("cockpit.title")}
 							onClick={selection.goCockpit}
 							tooltip={isCollapsed ? t("cockpit.title") : undefined}

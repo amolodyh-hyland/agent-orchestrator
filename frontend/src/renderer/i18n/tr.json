@@ -8022,5 +8022,12 @@
 	"cloudDesktop.annotate.errorBlocked": "Sohbet’teki yükleme bitene kadar bekle, sonra yeniden dene.",
 	"cloudDesktop.annotate.errorUpload": "Masaüstü kesiti yüklenemedi. Yeniden eklemeyi dene.",
 	"cloudDesktop.annotate.errorBusy": "Sohbet şu anda meşgul. Birazdan yeniden eklemeyi dene.",
-	"settings.orchestratorModeCloudFailed": "Burada değişti, ancak bazı Cloud projelerin değişmedi. Tekrar deneyin."
+	"settings.orchestratorModeCloudFailed": "Burada değişti, ancak bazı Cloud projelerin değişmedi. Tekrar deneyin.",
+	"outer.mailbox": "Koordinatör posta kutusu",
+	"outer.mailboxInert": "İletiler ve alındı bildirimi kayıtları etkisizdir. Teslimi yürütmek için ayrı ve kesin bir gönderim onayı gerekir.",
+	"outer.mailboxSources": "Kaynak etiketleri",
+	"outer.recordAcknowledged": "Alındı bildirimi kaydedildi",
+	"outer.recordUnacknowledged": "Alındı bildirimi kaydedilmedi",
+	"outer.firstMailboxPage": "İlk sayfa",
+	"outer.nextMailboxPage": "Sonraki sayfa"
 }
