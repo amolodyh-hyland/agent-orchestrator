@@ -236,8 +236,11 @@ export function createRolePlanConfirmationFlow(options: Options) {
 	return {
 		async list(projectId: string, sessionId: string): Promise<RolePlanListResult> {
 			try {
-				const plans = await options.journal.listActive();
-				return { ok: true, plans: plans.filter((plan) => plan.projectId === projectId && plan.sessionId === sessionId).map(view) };
+				const [plans, roles] = await Promise.all([options.journal.listActive(), options.roles(projectId)]);
+				return {
+					ok: true, plans: plans.filter((plan) => plan.projectId === projectId && plan.sessionId === sessionId).map(view),
+					roles: (roles ?? []).filter((r) => targetType(r.kind) && r.serverKey && r.workspaceId && r.targetId).map((r) => ({ role: r.role, targetLabel: targetLabel(r) })),
+				};
 			} catch (error) { return failure(error); }
 		},
 		async preview(input: unknown): Promise<RolePlanResult> {

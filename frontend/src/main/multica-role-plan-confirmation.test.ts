@@ -215,8 +215,10 @@ describe("role plan native confirmation", () => {
 			const p = previewOf(await h.flow.preview({ kind: "create", draft: draft({ sessionId }) }));
 			planOf(await h.flow.confirmFromRendererAction(p.id, p.hash));
 		}
+		h.setRoles([...roleMap(), { role: "Tester" }]);
 		const listed = await h.flow.list("project-1", "session-2");
 		expect(listed.ok && listed.plans.map((p) => p.sessionId)).toEqual(["session-2"]);
+		expect(listed.ok && listed.roles).toEqual([{ role: "Designer", targetLabel: "Design  agent" }, { role: "Builder", targetLabel: "Build squad" }]);
 	});
 });
 

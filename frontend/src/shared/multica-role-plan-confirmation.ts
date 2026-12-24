@@ -9,6 +9,11 @@ export const ROLE_PLAN_ACTION_CLICK = "multicaRolePlan:actionClick";
 export const ROLE_PLAN_RESULT = "multicaRolePlan:result";
 
 export type RolePlanLimitsInput = { maxSteps: number; maxConcurrentRuns: number; freeRetries: number; breakerFailures: number; breakerWindowMinutes: number };
+export const ROLE_PLAN_DEFAULT_LIMITS: Readonly<RolePlanLimitsInput> = Object.freeze({ maxSteps: 6, maxConcurrentRuns: 3, freeRetries: 1, breakerFailures: 3, breakerWindowMinutes: 15 });
+/** Bounds the daemon also enforces. */
+export const ROLE_PLAN_LIMIT_BOUNDS: Readonly<Record<keyof RolePlanLimitsInput, readonly [number, number]>> = Object.freeze({
+	maxSteps: [1, 12], maxConcurrentRuns: [1, 6], freeRetries: [0, 3], breakerFailures: [1, 10], breakerWindowMinutes: [1, 1440],
+});
 /** One step as the user drafts it: main maps the role to its target from the project role map. */
 export type RolePlanStepDraft = { id: string; stage: number; role: string; title: string; brief: string };
 export type RolePlanDraftInput = {
@@ -42,7 +47,9 @@ export type RolePlanResult =
 	| { ok: true; preview: RolePlanPreview }
 	| { ok: true; plan: RolePlanView }
 	| { ok: false; code: string };
-export type RolePlanListResult = { ok: true; plans: RolePlanView[] } | { ok: false; code: string };
+/** A role a step can take: mapped to a target in the project role map. */
+export type RolePlanRoleOption = { role: string; targetLabel: string };
+export type RolePlanListResult = { ok: true; plans: RolePlanView[]; roles: RolePlanRoleOption[] } | { ok: false; code: string };
 
 export type RolePlanBridge = {
 	list: (projectId: string, sessionId: string) => Promise<RolePlanListResult>;
