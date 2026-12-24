@@ -56,7 +56,7 @@ export const dictationClient = {
 		if (error || !data) throw new AoError("DICTATION_STATUS_LOAD_FAILED", "Could not load dictation settings.");
 		if (isNativeDictationModel(data.selected)) {
 			if (!nativeDictationAvailable())
-				throw new AoError("DICTATION_NATIVE_DESKTOP_REQUIRED", "macOS dictation needs the desktop app. Choose a downloaded model in Settings → Dictation.");
+				throw new AoError("DICTATION_NATIVE_DESKTOP_REQUIRED", "Built-in dictation needs the desktop app. Choose a downloaded model in Settings → Dictation.");
 			const access = await aoBridge.dictation.authorize();
 			if (started !== generation) return;
 			if (!access.granted) throw new AoError("DICTATION_ACCESS_DENIED", access.message ?? "Dictation is not available.");
