@@ -8,8 +8,10 @@ import { parseRetryAfter } from "./multica-read-client";
 // Three POSTs are possible and nothing else can be built: create an issue,
 // comment on an issue AO created, and cancel a run on an issue AO created. The
 // token is the server's consented CLI profile or pasted token, sent only to the
-// server's API origin without following redirects. Every attempt, refused or
-// sent, is written to the action log without bodies.
+// server's API origin without following redirects. Assignees and mentions are
+// limited to the agents and squads the caller says the user confirmed, and a
+// response that names another workspace, parent or issue is rejected. Every
+// attempt, refused or sent, is written to the action log without bodies.
 
 export type MulticaWriteKind = "create_issue" | "create_comment" | "cancel_task";
 
@@ -64,7 +66,6 @@ export type MulticaWriteFailure = {
 
 export type MulticaWriteResult<T> = { ok: true; data: T } | MulticaWriteFailure;
 
-export type MulticaAssignee = { type: "agent" | "squad" | "member"; id: string };
 export type MulticaPlanTarget = { type: "agent" | "squad"; id: string };
 
 export type CreateIssueInput = {
@@ -72,7 +73,8 @@ export type CreateIssueInput = {
 	description?: string;
 	status?: string;
 	priority?: MulticaIssuePriority;
-	assignee?: MulticaAssignee;
+	/** Must be one of the confirmed plan targets. */
+	assignee?: MulticaPlanTarget;
 	/** Must be an issue this plan created; omitted for the plan's parent issue. */
 	parentIssueId?: string;
 	projectId?: string;
@@ -122,10 +124,12 @@ export type MulticaWriteClientOptions = {
 	credentials: Pick<MulticaCredentials, "resolve">;
 	actionLog: { record: (input: MulticaActionInput) => Promise<void> };
 	fetch?: typeof globalThis.fetch;
-	actor?: MulticaActionActor;
-	/** Issues and assignees of a plan created before this client existed (for example after a restart). */
+	/** Who caused the writes, as recorded in the action log. */
+	actor: MulticaActionActor;
+	/** The agents and squads the user confirmed for this plan: the only possible assignees and mention targets. */
+	confirmedTargets: Iterable<MulticaPlanTarget>;
+	/** Issues of a plan created before this client existed (for example after a restart). */
 	planIssueIds?: Iterable<string>;
-	planTargets?: Iterable<MulticaPlanTarget>;
 	timeoutMs?: number;
 	now?: () => number;
 };
@@ -186,11 +190,14 @@ function outcome(value: unknown): MulticaRunOutcome | null {
 	return { targetType: value.target_type, targetId: value.target_id, status: value.status, reasonCode: optionalString(value.reason_code) };
 }
 
-function projectIssue(value: unknown): CreatedIssue | null {
+function projectIssue(value: unknown, expectedWorkspaceId: string, payload: Record<string, unknown>): CreatedIssue | null {
 	if (!isRecord(value)) return null;
 	const { id, workspace_id: workspaceId, identifier, status, revision } = value;
 	if (typeof id !== "string" || !UUID.test(id) || typeof workspaceId !== "string" || !UUID.test(workspaceId)) return null;
 	if (typeof identifier !== "string" || typeof status !== "string" || typeof revision !== "number" || !Number.isSafeInteger(revision)) return null;
+	if (workspaceId.toLowerCase() !== expectedWorkspaceId) return null;
+	const echoed = (field: string) => (optionalString(value[field])?.toLowerCase() ?? null) === ((payload[field] as string | undefined)?.toLowerCase() ?? null);
+	if (!echoed("parent_issue_id") || (payload.assignee_id !== undefined && !echoed("assignee_id")) || (payload.project_id !== undefined && !echoed("project_id"))) return null;
 	return {
 		id,
 		workspaceId,
@@ -206,13 +213,13 @@ function projectIssue(value: unknown): CreatedIssue | null {
 	};
 }
 
-function projectComment(value: unknown, replayed: boolean): CreatedComment | null {
-	if (!isRecord(value) || typeof value.id !== "string" || !UUID.test(value.id) || typeof value.issue_id !== "string" || typeof value.type !== "string") return null;
+function projectComment(value: unknown, replayed: boolean, issueId: string): CreatedComment | null {
+	if (!isRecord(value) || typeof value.id !== "string" || !UUID.test(value.id) || typeof value.issue_id !== "string" || value.issue_id.toLowerCase() !== issueId || typeof value.type !== "string") return null;
 	return { id: value.id, issueId: value.issue_id, type: value.type, replayed, triggerOutcomes: outcomes(value.trigger_outcomes) };
 }
 
-function projectTask(value: unknown): CancelledTask | null {
-	if (!isRecord(value) || typeof value.id !== "string" || !UUID.test(value.id) || typeof value.issue_id !== "string" || typeof value.status !== "string") return null;
+function projectTask(value: unknown, issueId: string, taskId: string): CancelledTask | null {
+	if (!isRecord(value) || typeof value.id !== "string" || value.id.toLowerCase() !== taskId || typeof value.issue_id !== "string" || value.issue_id.toLowerCase() !== issueId || typeof value.status !== "string") return null;
 	return { id: value.id, issueId: value.issue_id, status: value.status };
 }
 
@@ -246,10 +253,15 @@ export function createMulticaWriteClient(options: MulticaWriteClientOptions): Mu
 	const workspaceId = uuid(options.workspaceId);
 	const fetchRequest = options.fetch ?? globalThis.fetch;
 	const now = options.now ?? Date.now;
-	const actor = options.actor ?? "user_confirmed";
+	const actor = options.actor;
 	const planIssues = new Set([...(options.planIssueIds ?? [])].map(uuid));
 	const targetKey = (target: MulticaPlanTarget) => `${target.type}:${target.id.toLowerCase()}`;
-	const planTargets = new Set([...(options.planTargets ?? [])].map(targetKey));
+	const confirmedTargets = new Set(
+		[...options.confirmedTargets].map((target) => {
+			if (target?.type !== "agent" && target?.type !== "squad") throw new Error("Invalid plan target");
+			return targetKey({ type: target.type, id: uuid(target.id) });
+		}),
+	);
 	let blockedUntil = 0;
 
 	const log = (prepared: Pick<Prepared, "logKind" | "kind" | "issueId" | "title" | "idempotencyKey" | "logFields">, result: { ok: boolean; code?: string; httpStatus?: number }, identifier?: string): void => {
@@ -329,7 +341,7 @@ export function createMulticaWriteClient(options: MulticaWriteClientOptions): Mu
 		}
 	}
 
-	async function run<T>(kind: MulticaWriteKind, logKind: MulticaActionKind, build: () => Prepared, accept: (sent: Sent) => T | null, success: (sent: Sent) => boolean, after?: (data: T) => void, identifierOf?: (data: T) => string | undefined): Promise<MulticaWriteResult<T>> {
+	async function run<T>(kind: MulticaWriteKind, logKind: MulticaActionKind, build: () => Prepared, accept: (sent: Sent, prepared: Prepared) => T | null, success: (sent: Sent) => boolean, after?: (data: T) => void, identifierOf?: (data: T) => string | undefined): Promise<MulticaWriteResult<T>> {
 		let prepared: Prepared;
 		try {
 			prepared = build();
@@ -352,7 +364,7 @@ export function createMulticaWriteClient(options: MulticaWriteClientOptions): Mu
 			log(prepared, { ok: false, code: failure.kind, httpStatus: sent.status });
 			return failure;
 		}
-		const data = accept(sent);
+		const data = accept(sent, prepared);
 		if (data === null) {
 			log(prepared, { ok: false, code: "bad_response", httpStatus: sent.status });
 			return { ok: false, kind: "bad_response", status: sent.status };
@@ -387,9 +399,12 @@ export function createMulticaWriteClient(options: MulticaWriteClientOptions): Mu
 						payload.priority = input.priority;
 					}
 					if (input.assignee !== undefined) {
-						if (!["agent", "squad", "member"].includes(input.assignee?.type)) refuse("invalid assignee");
-						payload.assignee_type = input.assignee.type;
-						payload.assignee_id = uuid(input.assignee.id);
+						const type = input.assignee?.type;
+						if (type !== "agent" && type !== "squad") refuse("invalid assignee");
+						const id = uuid(input.assignee.id);
+						if (!confirmedTargets.has(targetKey({ type, id }))) refuse("assignee is not a confirmed plan target");
+						payload.assignee_type = type;
+						payload.assignee_id = id;
 					}
 					if (input.parentIssueId !== undefined) payload.parent_issue_id = requirePlanIssue(input.parentIssueId);
 					if (input.projectId !== undefined) payload.project_id = uuid(input.projectId);
@@ -401,12 +416,9 @@ export function createMulticaWriteClient(options: MulticaWriteClientOptions): Mu
 					for (const field of MULTICA_WRITE_ALLOW_LIST.create_issue.bodyFields) if (field in payload) logFields[field] = payload[field] as MulticaActionScalar;
 					return { kind: "create_issue", logKind: "issue_create", path: "/api/issues", payload, title: payload.title as string, logFields };
 				},
-				(sent) => projectIssue(sent.json),
+				(sent, prepared) => projectIssue(sent.json, workspaceId, prepared.payload ?? {}),
 				(sent) => sent.status === 201,
-				(issue) => {
-					planIssues.add(issue.id.toLowerCase());
-					if ((issue.assigneeType === "agent" || issue.assigneeType === "squad") && issue.assigneeId) planTargets.add(targetKey({ type: issue.assigneeType, id: issue.assigneeId }));
-				},
+				(issue) => planIssues.add(issue.id.toLowerCase()),
 				(issue) => issue.identifier,
 			),
 
@@ -429,7 +441,7 @@ export function createMulticaWriteClient(options: MulticaWriteClientOptions): Mu
 						const target = input.target;
 						if (target?.type !== "agent" && target?.type !== "squad") refuse("invalid mention target");
 						const id = uuid(target.id);
-						if (!planTargets.has(targetKey({ type: target.type, id }))) refuse("mention target is not part of this plan");
+						if (!confirmedTargets.has(targetKey({ type: target.type, id }))) refuse("mention target is not a confirmed plan target");
 						const label = text(target.label, MAX_LABEL);
 						if (/[[\]()\n\r]/.test(label)) refuse("invalid mention label");
 						full = `[@${label}](mention://${target.type}/${id}) ${content}`;
@@ -445,7 +457,7 @@ export function createMulticaWriteClient(options: MulticaWriteClientOptions): Mu
 					}
 					return { kind: "create_comment", logKind: input.kind === "note" ? "note_comment" : "comment_create", path: `/api/issues/${issueId}/comments`, payload: { content: full }, issueId, idempotencyKey, logFields };
 				},
-				(sent) => projectComment(sent.json, sent.replayed),
+				(sent, prepared) => projectComment(sent.json, sent.replayed, prepared.issueId ?? ""),
 				(sent) => sent.status === 201 || (sent.status === 200 && sent.replayed),
 			),
 
@@ -458,7 +470,7 @@ export function createMulticaWriteClient(options: MulticaWriteClientOptions): Mu
 					const taskId = uuid(input.taskId);
 					return { kind: "cancel_task", logKind: "task_cancel", path: `/api/issues/${issueId}/tasks/${taskId}/cancel`, payload: null, issueId, logFields: { task_id: taskId } };
 				},
-				(sent) => projectTask(sent.json),
+				(sent, prepared) => projectTask(sent.json, prepared.issueId ?? "", String(prepared.logFields.task_id)),
 				(sent) => sent.status === 200,
 			),
 	};

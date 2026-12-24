@@ -122,10 +122,23 @@ client and checks method, path, headers, body, response projection and the actio
 log records.
 
 The client uses the server's consented CLI profile token or a pasted token,
-never the page sign-in. It writes only to issues it created (or that a caller
-seeds as plan issues), mentions only agents or squads assigned to plan issues,
-refuses hand-written mention links and records every attempt, including refusals,
-without comment or description text. The Multica bridge drift check compares
-Electron IPC channels only and does not cover App API routes. When Multica
-changes these handlers, re-read them at the new commit and update the fixture's
+never the page sign-in. The caller must name the actor for the action log and
+pass the agents and squads the user confirmed for the plan; only those can be
+assigned or mentioned, and nothing is learned from server responses. The client
+writes only to issues it created (or that a caller seeds as plan issues),
+refuses hand-written mention links and records every attempt, including
+refusals, without comment or description text. A response that names another
+workspace, parent, assignee, project, issue or run is treated as a bad response
+and its issue is not adopted.
+
+The Multica bridge drift check compares Electron IPC channels only and does not
+cover App API routes. Instead, the suite fails when the Multica pin in
+`backend/go.mod` no longer matches the fixture's `multica_commit`. When the pin
+moves, re-read these handlers at the new commit and update the fixture's
 `multica_commit` and `sources` with it.
+
+`POST /api/issues` has no idempotency key at this pin. If a create times out,
+the client does not know whether the issue exists, and it does not look for one
+before a retry. Recovering such an issue (record the intent before creating it,
+then find it by plan marker or rely on the active-duplicate `409`) belongs to
+the plan store.

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import contract from "../../../test/contracts/multica-app-api-writes-v1.json";
 import { resolveMulticaServer } from "../shared/multica";
@@ -14,7 +15,7 @@ const TASK = contract.cancel.response.id;
 
 type Reply = { status: number; body?: unknown; headers?: Record<string, string> };
 
-function setup(replies: Reply[], overrides: Partial<MulticaWriteClientOptions> = {}) {
+function setup(replies: Reply[], overrides: Partial<MulticaWriteClientOptions> = {}, token = TOKEN) {
 	const server = resolveMulticaServer({ mode: "local", customUrl: "http://contract.local", apiUrl: "http://contract.local" })!;
 	const sent: { method: string; path: string; headers: Headers; body: unknown }[] = [];
 	const records: MulticaActionRecord[] = [];
@@ -28,13 +29,15 @@ function setup(replies: Reply[], overrides: Partial<MulticaWriteClientOptions> =
 		return new Response(reply.body === undefined ? null : JSON.stringify(reply.body), { status: reply.status, headers: { "Content-Type": "application/json", ...reply.headers } });
 	});
 	const credentials: Pick<MulticaCredentials, "resolve"> = {
-		resolve: vi.fn(async (_server, source, consent) => (source === "profile" && !consent ? { ok: false as const, reason: "no_consent" as const } : { ok: true as const, token: TOKEN })),
+		resolve: vi.fn(async (_server, source, consent) => (source === "profile" && !consent ? { ok: false as const, reason: "no_consent" as const } : { ok: true as const, token })),
 	};
 	const client = createMulticaWriteClient({
 		server,
 		workspaceId: contract.workspace_id,
 		credentialSource: "profile",
 		consentGranted: true,
+		actor: "user_confirmed",
+		confirmedTargets: [{ type: "agent", id: AGENT }],
 		credentials,
 		actionLog: { record: async (input) => void records.push(buildActionRecord(input, String(records.length), new Date(0))) },
 		fetch,
@@ -50,6 +53,13 @@ function allowed(method: string, path: string): boolean {
 }
 
 describe("Multica App API write contract", () => {
+	it("is pinned to the Multica commit the backend builds against", () => {
+		const goMod = readFileSync(new URL("../../../backend/go.mod", import.meta.url), "utf8");
+		const pin = /^replace github\.com\/multica-ai\/multica\/server => \S+ v\S+-([0-9a-f]{12})$/m.exec(goMod)?.[1];
+		expect(pin, "Multica pin in backend/go.mod").toMatch(/^[0-9a-f]{12}$/);
+		expect(contract.multica_commit.startsWith(pin!), "re-read the handlers at the new pin and refresh test/contracts/multica-app-api-writes-v1.json").toBe(true);
+	});
+
 	it("creates a plan parent and child, comments with /note and @mention, and cancels a run exactly as the pinned handlers expect", async () => {
 		const { client, sent, records } = setup([
 			{ status: contract.parent.status, body: contract.parent.response },
@@ -120,7 +130,7 @@ describe("Multica App API write contract", () => {
 
 describe("Multica write client guardrails", () => {
 	it("refuses writes on issues and mention targets outside the plan without sending", async () => {
-		const { client, fetch, records } = setup([], { planIssueIds: [PARENT] });
+		const { client, fetch, records } = setup([], { planIssueIds: [PARENT], confirmedTargets: [] });
 		const stranger = "b0000000-0000-4000-8000-00000000000b";
 		const results = await Promise.all([
 			client.createIssue({ title: "Child", parentIssueId: stranger }),
@@ -131,6 +141,9 @@ describe("Multica write client guardrails", () => {
 			client.createComment({ kind: "plain", issueId: PARENT, content: "/note quiet" }),
 			client.createIssue({ title: "Plan", stage: 0 }),
 			client.createIssue({ title: `Leak ${TOKEN}` }),
+			client.createIssue({ title: "Plan", assignee: { type: "agent", id: AGENT } }),
+			client.createIssue({ title: "Plan", assignee: { type: "member", id: AGENT } as never }),
+			client.createComment({ kind: "plain", issueId: PARENT, content: "hi", idempotencyKey: "has space" }),
 		]);
 		expect(results.every((result) => !result.ok && result.kind === "refused")).toBe(true);
 		expect(fetch).not.toHaveBeenCalled();
@@ -158,5 +171,57 @@ describe("Multica write client guardrails", () => {
 		expect(await client.createIssue({ title: "Plan" })).toMatchObject({ ok: false, kind: "rate_limited", retryAfterMs: 30_000 });
 		expect(await client.createIssue({ title: "Plan" })).toMatchObject({ ok: false, kind: "rate_limited" });
 		expect(fetch).toHaveBeenCalledTimes(2);
+	});
+
+	it("maps failure statuses and network outcomes without adopting an issue", async () => {
+		const cases: [Reply, string][] = [
+			[{ status: 401, body: { error: "unauthorized" } }, "unauthorized"],
+			[{ status: 403, body: { error: "forbidden" } }, "forbidden"],
+			[{ status: 400, body: { error: "title is required" } }, "invalid"],
+			[{ status: 413, body: { error: "too large" } }, "invalid"],
+			[{ status: 422, body: { error: "bad" } }, "invalid"],
+			[{ status: 409, body: { error: "archived" } }, "conflict"],
+			[{ status: 500, body: { error: "boom" } }, "server_error"],
+			[{ status: 201, body: { id: "not-a-uuid" } }, "bad_response"],
+			[{ status: 201, body: { ...contract.parent.response, workspace_id: "c0000000-0000-4000-8000-00000000000c" } }, "bad_response"],
+			[{ status: 200, body: contract.parent.response }, "bad_response"],
+		];
+		for (const [reply, kind] of cases) {
+			const { client, records } = setup([reply]);
+			expect(await client.createIssue({ title: "Plan" }), `${reply.status} -> ${kind}`).toMatchObject({ ok: false, kind, status: reply.status });
+			expect(client.isPlanIssue(PARENT)).toBe(false);
+			expect(records[0].result).toEqual({ ok: false, code: kind, httpStatus: reply.status });
+		}
+	});
+
+	it("rejects responses naming another parent, issue or task", async () => {
+		const foreign = "d0000000-0000-4000-8000-00000000000d";
+		const { client } = setup(
+			[
+				{ status: 201, body: { ...contract.child.response, parent_issue_id: foreign } },
+				{ status: 201, body: { ...contract.comments.note.response, issue_id: foreign } },
+				{ status: 200, body: { ...contract.cancel.response, issue_id: foreign } },
+			],
+			{ planIssueIds: [PARENT] },
+		);
+		expect(await client.createIssue({ title: "Child", parentIssueId: PARENT, assignee: { type: "agent", id: AGENT } })).toMatchObject({ ok: false, kind: "bad_response" });
+		expect(client.isPlanIssue(CHILD)).toBe(false);
+		expect(await client.createComment({ kind: "note", issueId: PARENT, content: "x" })).toMatchObject({ ok: false, kind: "bad_response" });
+		expect(await client.cancelTask({ issueId: PARENT, taskId: TASK })).toMatchObject({ ok: false, kind: "bad_response" });
+	});
+
+	it("reports timeouts and unreachable servers", async () => {
+		const server = resolveMulticaServer({ mode: "local", customUrl: "http://contract.local", apiUrl: "http://contract.local" })!;
+		const base = { server, workspaceId: contract.workspace_id, credentialSource: "pasted" as const, consentGranted: false, actor: "system" as const, confirmedTargets: [], credentials: { resolve: async () => ({ ok: true as const, token: TOKEN }) }, actionLog: { record: async () => undefined } };
+		const hanging = createMulticaWriteClient({ ...base, timeoutMs: 5, fetch: (_url, init) => new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted")))) });
+		expect(await hanging.createIssue({ title: "Plan" })).toEqual({ ok: false, kind: "timeout" });
+		const down = createMulticaWriteClient({ ...base, fetch: async () => { throw new TypeError("fetch failed"); } });
+		expect(await down.createIssue({ title: "Plan" })).toEqual({ ok: false, kind: "unreachable" });
+	});
+
+	it("never sends a body that contains the token", async () => {
+		const { client, fetch } = setup([], {}, "plainsecretvalue42");
+		expect(await client.createIssue({ title: "about plainsecretvalue42" })).toEqual({ ok: false, kind: "refused" });
+		expect(fetch).not.toHaveBeenCalled();
 	});
 });
