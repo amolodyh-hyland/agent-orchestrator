@@ -151,3 +151,121 @@ func TestMulticaRolePlanSuccessorKeepsCreatedIssuesAndEndedSteps(t *testing.T) {
 		t.Fatal("ended plan accepted a write")
 	}
 }
+
+func amendedRolePlan(t *testing.T, r MulticaRolePlanRecord, change func(*MulticaRolePlanRecord)) MulticaRolePlanRecord {
+	t.Helper()
+	next := cloneRolePlan(t, r)
+	change(&next)
+	next.IntentHash = MulticaRolePlanIntentHash(next.Intent)
+	next.Amendments = append(append([]MulticaRolePlanAmendment{}, r.Amendments...), MulticaRolePlanAmendment{ConfirmationID: "amend-1", ConfirmedBy: "desktop-user", ConfirmedAt: "2026-12-24T10:00:00Z", PreviousHash: r.IntentHash})
+	return next
+}
+
+func TestMulticaRolePlanAmendChangesOnlyWhatHasNotStarted(t *testing.T) {
+	r := startedRolePlan(t)
+	allowed := map[string]func(*MulticaRolePlanRecord){
+		"pending target":  func(n *MulticaRolePlanRecord) { n.Intent.Steps[2].TargetID = "12121212-1212-4212-8212-121212121212" },
+		"limits in bound": func(n *MulticaRolePlanRecord) { n.Intent.Limits.MaxConcurrentRuns = 4 },
+		"appended step": func(n *MulticaRolePlanRecord) {
+			s := n.Intent.Steps[2]
+			s.ID, s.Title = "review", "Review the build"
+			n.Intent.Steps = append(n.Intent.Steps, s)
+			n.Steps = append(n.Steps, MulticaRolePlanStep{ID: "review", State: "pending"})
+		},
+		"dropped pending step": func(n *MulticaRolePlanRecord) {
+			n.Intent.Steps, n.Steps = n.Intent.Steps[:2], n.Steps[:2]
+		},
+	}
+	for name, change := range allowed {
+		t.Run(name, func(t *testing.T) {
+			next := amendedRolePlan(t, r, change)
+			if _, err := next.Normalize(); err != nil || !r.AmendsRolePlan(next) {
+				t.Fatalf("refused: %v", err)
+			}
+			if r.FollowsRolePlan(next) {
+				t.Fatal("a plain save changed the confirmed intent")
+			}
+		})
+	}
+	refused := map[string]func(*MulticaRolePlanRecord){
+		"started step brief": func(n *MulticaRolePlanRecord) { n.Intent.Steps[0].Brief = "changed" },
+		"plan title":         func(n *MulticaRolePlanRecord) { n.Intent.Title = "Another plan" },
+		"workspace":          func(n *MulticaRolePlanRecord) { n.Intent.Binding.WorkspaceID = "12121212-1212-4212-8212-121212121212" },
+		"dropped started":    func(n *MulticaRolePlanRecord) { n.Intent.Steps, n.Steps = n.Intent.Steps[1:], n.Steps[1:] },
+		"new step started": func(n *MulticaRolePlanRecord) {
+			s := n.Intent.Steps[2]
+			s.ID, s.Title = "review", "Review the build"
+			n.Intent.Steps = append(n.Intent.Steps, s)
+			n.Steps = append(n.Steps, MulticaRolePlanStep{ID: "review", State: "running", IssueID: "12121212-1212-4212-8212-121212121212", Attempts: 1, FirstAttemptAt: "2026-12-24T10:00:00Z"})
+		},
+		"edits dropped": func(n *MulticaRolePlanRecord) {
+			n.Edits = []MulticaRolePlanEdit{{StepID: "design", Field: "status", Value: "x", At: "2026-12-24T10:00:00Z"}}
+		},
+	}
+	for name, change := range refused {
+		t.Run(name, func(t *testing.T) {
+			if r.AmendsRolePlan(amendedRolePlan(t, r, change)) {
+				t.Fatal("accepted")
+			}
+		})
+	}
+	unconfirmed := cloneRolePlan(t, r)
+	unconfirmed.Intent.Steps[2].Brief = "changed"
+	unconfirmed.IntentHash = MulticaRolePlanIntentHash(unconfirmed.Intent)
+	if r.AmendsRolePlan(unconfirmed) {
+		t.Fatal("change without a diff confirmation accepted")
+	}
+	stopping := cloneRolePlan(t, r)
+	stopping.State, stopping.Stop = "stopping", &MulticaDelegationApproval{ID: "stop", UserID: "desktop-user", At: "2026-12-24T10:00:00Z"}
+	if stopping.AmendsRolePlan(amendedRolePlan(t, stopping, func(n *MulticaRolePlanRecord) { n.Intent.Limits.FreeRetries = 0 })) {
+		t.Fatal("stopping plan amended")
+	}
+}
+
+func TestMulticaRolePlanAmendReplacesEndedStep(t *testing.T) {
+	r := startedRolePlan(t)
+	r.State, r.PauseReason = "paused", "step_failed"
+	r.Steps[0].State, r.Steps[0].FailureCode = "failed", "run_failed"
+	next := amendedRolePlan(t, r, func(n *MulticaRolePlanRecord) {
+		s := n.Intent.Steps[0]
+		s.ID, s.Title, s.TargetID = "design-2", "Design the page again", "12121212-1212-4212-8212-121212121212"
+		n.Intent.Steps = append([]MulticaRolePlanStepIntent{n.Intent.Steps[0], s}, n.Intent.Steps[1:]...)
+		n.Steps = append([]MulticaRolePlanStep{n.Steps[0], {ID: "design-2", State: "pending"}}, n.Steps[1:]...)
+		n.Steps[0].ReplacedBy = "design-2"
+		n.State, n.PauseReason = "running", ""
+	})
+	if _, err := next.Normalize(); err != nil || !r.AmendsRolePlan(next) {
+		t.Fatalf("replacement refused: %v", err)
+	}
+	reopened := cloneRolePlan(t, next)
+	reopened.Steps[0].State = "running"
+	if r.AmendsRolePlan(reopened) {
+		t.Fatal("replaced step reopened")
+	}
+	later := cloneRolePlan(t, next)
+	later.Steps[0].ReplacedBy = "research"
+	if later.Validate() == nil && r.AmendsRolePlan(later) {
+		t.Fatal("replaced by an existing step")
+	}
+	if !next.FollowsRolePlan(cloneRolePlan(t, next)) {
+		t.Fatal("amended plan cannot be saved")
+	}
+	dropped := cloneRolePlan(t, next)
+	dropped.Amendments = nil
+	if next.FollowsRolePlan(dropped) {
+		t.Fatal("amendment history dropped")
+	}
+	done := cloneRolePlan(t, next)
+	done.State = "completed"
+	for n := range done.Steps {
+		if n > 0 {
+			done.Steps[n] = MulticaRolePlanStep{ID: done.Steps[n].ID, State: "succeeded", IssueID: "12121212-1212-4212-8212-12121212121" + string(rune('0'+n)), Attempts: 1, FirstAttemptAt: "2026-12-24T10:00:00Z"}
+			if done.Intent.Steps[n].Kind == "delegation" {
+				done.Steps[n].IssueID, done.Steps[n].DelegationRequestID = "", "request-1"
+			}
+		}
+	}
+	if err := done.Validate(); err != nil {
+		t.Fatalf("plan with a replaced failed step cannot complete: %v", err)
+	}
+}

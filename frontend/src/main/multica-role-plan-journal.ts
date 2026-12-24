@@ -8,6 +8,8 @@ export interface RolePlanJournal {
 	listActive(): Promise<RolePlanRecord[]>;
 	reserve(record: RolePlanRecord, confirmationProof: string): Promise<RolePlanRecord>;
 	save(record: RolePlanRecord): Promise<RolePlanRecord>;
+	/** Records one diff confirmation; the proof covers the new intent and the hash it replaces. */
+	amend(record: RolePlanRecord, confirmationProof: string): Promise<RolePlanRecord>;
 }
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -53,10 +55,10 @@ export function createDaemonRolePlanJournal(origin: () => string | null, authori
 		if (!value || typeof value !== "object" || !("result" in value)) throw new Error("journal_unavailable");
 		return value.result;
 	}
-	async function write(operation: "reserve" | "save", record: RolePlanRecord, confirmationProof?: string) {
+	async function write(operation: "reserve" | "save" | "amend", record: RolePlanRecord, confirmationProof?: string) {
 		const saved = plan(await request(operation, { record, ...(confirmationProof ? { confirmationProof } : {}) }));
 		if (saved.projectId !== record.projectId || saved.confirmationId !== record.confirmationId || saved.intentHash !== record.intentHash || !isDeepStrictEqual(saved.intent, record.intent)) throw new Error("journal_unavailable");
-		if (operation === "save" && !isDeepStrictEqual(saved, { ...record, version: record.version + 1 })) throw new Error("journal_unavailable");
+		if (operation !== "reserve" && !isDeepStrictEqual(saved, { ...record, version: record.version + 1 })) throw new Error("journal_unavailable");
 		return saved;
 	}
 	return {
@@ -74,5 +76,6 @@ export function createDaemonRolePlanJournal(origin: () => string | null, authori
 		},
 		reserve: (record, proof) => write("reserve", record, proof),
 		save: (record) => write("save", record),
+		amend: (record, proof) => write("amend", record, proof),
 	};
 }
