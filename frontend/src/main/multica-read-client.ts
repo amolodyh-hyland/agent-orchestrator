@@ -40,7 +40,7 @@ export class TransportError extends Error {
 
 // Allow-list
 
-/** The GET path templates awareness may use (design section 7.2, phase P1). */
+/** The GET path templates awareness and role plans may use (design section 7.2, phase P1; children for role plan Stop). */
 export const ALLOWED_READ_PATHS: readonly RegExp[] = [
 	/^\/api\/me$/,
 	/^\/api\/workspaces$/,
@@ -50,7 +50,7 @@ export const ALLOWED_READ_PATHS: readonly RegExp[] = [
 	/^\/api\/runtimes$/,
 	/^\/api\/issues$/,
 	new RegExp(`^/api/issues/${MULTICA_ISSUE_REF_SOURCE}$`),
-	new RegExp(`^/api/issues/${MULTICA_ISSUE_REF_SOURCE}/(?:task-runs|active-task)$`),
+	new RegExp(`^/api/issues/${MULTICA_ISSUE_REF_SOURCE}/(?:task-runs|active-task|children)$`),
 ];
 
 export const ALLOWED_QUERY_NAMES: readonly string[] = [
@@ -283,6 +283,8 @@ export type MulticaReadClient = {
 	getIssue: (workspace: WorkspaceRef, issue: string) => Promise<ReadResult>;
 	taskRuns: (workspace: WorkspaceRef, issueId: string, options?: { active?: boolean; scope?: "family" }) => Promise<ReadResult>;
 	activeTask: (workspace: WorkspaceRef, issueId: string) => Promise<ReadResult>;
+	/** The sub-issues of a parent issue. */
+	children: (workspace: WorkspaceRef, issueId: string) => Promise<ReadResult>;
 	/** Cancels queued reads; used when the server is turned off or its credential changes. */
 	dispose: () => void;
 };
@@ -298,6 +300,7 @@ export const READ_CLIENT_METHODS = [
 	"getIssue",
 	"taskRuns",
 	"activeTask",
+	"children",
 	"dispose",
 ] as const;
 
@@ -395,6 +398,10 @@ export function createMulticaReadClient(options: { transport: ReadTransport; bud
 		},
 		activeTask: (workspace, issueId) => {
 			const request = issueRequest(workspace, issueId, "/active-task");
+			return request ? get(request) : refuse();
+		},
+		children: (workspace, issueId) => {
+			const request = issueRequest(workspace, issueId, "/children");
 			return request ? get(request) : refuse();
 		},
 		dispose: () => budget.cancel(),

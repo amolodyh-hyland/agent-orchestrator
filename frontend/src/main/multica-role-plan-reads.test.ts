@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import { resolveMulticaServer } from "../shared/multica";
+import { createMulticaRolePlanReads, type RolePlanConnection } from "./multica-role-plan-reads";
+import type { FetchLike } from "./multica-read-client";
+
+const WS = "11111111-1111-4111-8111-111111111111";
+const ISSUE = "22222222-2222-4222-8222-222222222222";
+const CHILD = "33333333-3333-4333-8333-333333333333";
+const AGENT = "44444444-4444-4444-8444-444444444444";
+const ME = "55555555-5555-4555-8555-555555555555";
+const server = resolveMulticaServer({ mode: "custom", customUrl: "http://127.0.0.1:3000", apiUrl: "http://127.0.0.1:8080" })!;
+const binding = { serverKey: server.key, origin: "http://127.0.0.1:8080", workspaceId: WS };
+
+const issue = (id: string, extra: Record<string, unknown> = {}) => ({
+	id, workspace_id: WS, identifier: "MUL-1", title: "Build", status: "todo", assignee_type: "agent", assignee_id: AGENT,
+	parent_issue_id: null, creator_type: "member", creator_id: ME, created_at: "2026-01-01T00:00:00Z", ...extra,
+});
+
+function harness(routes: Record<string, { status: number; body: unknown }>, connection: RolePlanConnection | null = { server, credentialSource: "profile", consentGranted: true }) {
+	const calls: { url: string; headers: Record<string, string> }[] = [];
+	let resolves = 0;
+	const fetch: FetchLike = async (url, init) => {
+		calls.push({ url, headers: init.headers });
+		const route = routes[new URL(url).pathname] ?? { status: 404, body: {} };
+		return { status: route.status, headers: { get: () => null }, text: async () => JSON.stringify(route.body) };
+	};
+	const reads = createMulticaRolePlanReads({
+		connection: async () => connection,
+		credentials: {
+			resolve: async (_server, source, consent) => {
+				resolves += 1;
+				return source === "profile" && consent ? { ok: true, token: "mul_token" } : { ok: false, reason: "consent_required" };
+			},
+		},
+		fetch,
+	});
+	return { reads, calls, resolves: () => resolves };
+}
+
+describe("role plan reads", () => {
+	it("observes an issue with its creator and only its own runs, with the consented token", async () => {
+		const { reads, calls } = harness({
+			[`/api/issues/${ISSUE}`]: { status: 200, body: issue(ISSUE) },
+			[`/api/issues/${ISSUE}/task-runs`]: { status: 200, body: { tasks: [
+				{ id: "66666666-6666-4666-8666-666666666666", issue_id: ISSUE, agent_id: AGENT, workspace_id: WS, status: "running" },
+				{ id: "77777777-7777-4777-8777-777777777777", issue_id: CHILD, agent_id: AGENT, workspace_id: WS, status: "running" },
+			] } },
+		});
+		const seen = await reads.observeIssue(binding, ISSUE);
+		expect(seen?.issue).toMatchObject({ id: ISSUE, creatorType: "member", creatorId: ME, createdAt: "2026-01-01T00:00:00Z" });
+		expect(seen?.runs.map((run) => run.id)).toEqual(["66666666-6666-4666-8666-666666666666"]);
+		expect(calls[0].headers).toMatchObject({ Authorization: "Bearer mul_token", "X-Workspace-ID": WS });
+		expect(calls.every((call) => call.url.startsWith("http://127.0.0.1:8080/api/"))).toBe(true);
+	});
+
+	it("reports a deleted issue as gone but any other failure, a foreign issue or a missing creator as unknown", async () => {
+		expect(await harness({}).reads.observeIssue(binding, ISSUE)).toEqual({ issue: null, runs: [] });
+		expect(await harness({ [`/api/issues/${ISSUE}`]: { status: 500, body: {} } }).reads.observeIssue(binding, ISSUE)).toBeNull();
+		expect(await harness({ [`/api/issues/${ISSUE}`]: { status: 200, body: issue(CHILD) } }).reads.observeIssue(binding, ISSUE)).toBeNull();
+		expect(await harness({ [`/api/issues/${ISSUE}`]: { status: 200, body: issue(ISSUE, { workspace_id: ME }) } }).reads.observeIssue(binding, ISSUE)).toBeNull();
+		expect(await harness({ [`/api/issues/${ISSUE}`]: { status: 200, body: issue(ISSUE, { creator_id: undefined }) } }).reads.observeIssue(binding, ISSUE)).toBeNull();
+	});
+
+	it("lists children, and treats an unreadable child as an inconclusive list", async () => {
+		const parent = { parent_issue_id: ISSUE };
+		const ok = harness({ [`/api/issues/${ISSUE}/children`]: { status: 200, body: { issues: [issue(CHILD, parent)] } } });
+		expect((await ok.reads.listChildren(binding, ISSUE))?.map((child) => [child.id, child.parentIssueId, child.creatorId])).toEqual([[CHILD, ISSUE, ME]]);
+		const partial = harness({ [`/api/issues/${ISSUE}/children`]: { status: 200, body: { issues: [issue(CHILD, parent), { id: "x" }] } } });
+		expect(await partial.reads.listChildren(binding, ISSUE)).toBeNull();
+		expect(await harness({ [`/api/issues/${ISSUE}/children`]: { status: 503, body: {} } }).reads.listChildren(binding, ISSUE)).toBeNull();
+	});
+
+	it("reads the acting member once per credential", async () => {
+		const { reads, calls } = harness({ "/api/me": { status: 200, body: { id: ME } } });
+		expect(await reads.actingMember(binding)).toBe(ME);
+		expect(await reads.actingMember(binding)).toBe(ME);
+		expect(calls.filter((call) => call.url.endsWith("/api/me"))).toHaveLength(1);
+		expect(await harness({ "/api/me": { status: 401, body: {} } }).reads.actingMember(binding)).toBeNull();
+	});
+
+	it("reads nothing without consent, for a page-only server, or when the binding points elsewhere", async () => {
+		const routes = { "/api/me": { status: 200, body: { id: ME } } };
+		for (const connection of [
+			null,
+			{ server, credentialSource: "profile" as const, consentGranted: false },
+			{ server, credentialSource: "page" as const, consentGranted: true },
+		]) {
+			const { reads, calls } = harness(routes, connection);
+			expect(await reads.actingMember(binding)).toBeNull();
+			expect(calls).toHaveLength(0);
+		}
+		const { reads, calls, resolves } = harness(routes);
+		expect(await reads.actingMember({ ...binding, origin: "http://127.0.0.1:9090" })).toBeNull();
+		expect(await reads.actingMember({ ...binding, serverKey: "cloud" })).toBeNull();
+		expect(calls).toHaveLength(0);
+		expect(resolves()).toBe(0);
+	});
+});

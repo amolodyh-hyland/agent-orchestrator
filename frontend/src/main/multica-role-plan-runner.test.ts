@@ -504,6 +504,7 @@ describe("role plan runner", () => {
 		expect(resumed.state).toBe("running");
 		expect(h.creates.at(-1)).toMatchObject({ title: "Build the export button", assignee: { type: "squad", id: SQUAD } });
 		await expect(h.runner.human.resumeFromUserAction(plan.planId, AMEND)).rejects.toThrow("plan_not_paused");
+		await expect(h.runner.human.resolveFromUserAction(plan.planId, "build", AMEND)).rejects.toThrow("step_not_unresolved");
 	});
 
 	it("lets the user resolve a step Stop could not, and only such a step", async () => {
