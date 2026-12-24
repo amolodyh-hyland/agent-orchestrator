@@ -9,6 +9,7 @@ import { useDictationUpgrade } from "./DictationUpgradeDialog";
 import { ProgressRing } from "../ui/progress-ring";
 import { refreshDictationStatus, useDictationInstall } from "../../lib/dictation-install";
 import { useDictationHold } from "./useDictationHold";
+import { useDictationVisibility } from "./useDictationVisibility";
 import { clipCodeUnits } from "../../lib/clip-code-units";
 import { useSessionPaneAutoFocus } from "../session-pane-context";
 import { hasCodeSelection } from "../diffs/SelectionStableContent";
@@ -1041,6 +1042,8 @@ export const ChatComposer = memo(function ChatComposer({
 	useEffect(() => {
 		if (typingLocked) detachDictation();
 	}, [detachDictation, typingLocked]);
+	// Chat tabs keep this composer mounted but hidden: a hidden composer releases the microphone.
+	useDictationVisibility(formRef, dictating, detachDictation);
 	// Dictation records on this machine, so a session on another host never offers it.
 	const canDictate = useUiStore((state) => state.dictation) && !remoteHost;
 	// A model download carries on in the background: the mic button shows how far along it is.
