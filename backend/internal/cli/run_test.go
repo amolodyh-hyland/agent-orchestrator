@@ -11,7 +11,7 @@ import (
 )
 
 func TestFactoryRunCLIHTTPBoundary(t *testing.T) {
-	for _, operation := range []string{"list", "get", "history", "create", "record", "advance"} {
+	for _, operation := range []string{"list", "get", "history", "cleanup", "create", "record", "advance"} {
 		t.Run(operation, func(t *testing.T) {
 			cfg := setConfigEnv(t)
 			requests := 0
@@ -30,6 +30,8 @@ func TestFactoryRunCLIHTTPBoundary(t *testing.T) {
 					if r.URL.Query().Get("afterVersion") != "4" || r.URL.Query().Get("limit") != "7" {
 						t.Error("lost history cursor")
 					}
+				case "cleanup":
+					path += "/run-1/cleanup"
 				case "create":
 					method = http.MethodPost
 				case "record":
@@ -62,7 +64,7 @@ func TestFactoryRunCLIHTTPBoundary(t *testing.T) {
 			switch operation {
 			case "list":
 				args = append(args, "--project", "p & one")
-			case "get":
+			case "get", "cleanup":
 				args = append(args, "run-1")
 			case "history":
 				args = append(args, "run-1", "--after-version", "4", "--limit", "7")

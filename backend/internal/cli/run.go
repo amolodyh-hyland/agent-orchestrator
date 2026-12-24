@@ -89,7 +89,14 @@ func newRunCommand(ctx *commandContext) *cobra.Command {
 	attention.Flags().StringVarP(&project, "project", "p", "", "Optional project id")
 	attention.Flags().StringVar(&attentionAfter, "after-id", "", "Exclusive run cursor from the previous page")
 	attention.Flags().Int64Var(&attentionLimit, "limit", 100, "Monitoring page size, 1..100")
-	cmd.AddCommand(status, attention)
+	cleanup := &cobra.Command{Use: "cleanup <run-id>", Args: usageArgs(cobra.ExactArgs(1)), Short: "List what a run left behind without removing anything", RunE: func(cmd *cobra.Command, args []string) error {
+		var response json.RawMessage
+		if err := ctx.getJSON(cmd.Context(), "runs/"+url.PathEscape(args[0])+"/cleanup", &response); err != nil {
+			return err
+		}
+		return writeJSON(cmd.OutOrStdout(), response)
+	}}
+	cmd.AddCommand(status, attention, cleanup)
 	cmd.AddCommand(advance)
 	return cmd
 }

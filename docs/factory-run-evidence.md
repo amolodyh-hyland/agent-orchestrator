@@ -179,6 +179,29 @@ the run stage or the handoff gate. Merge verification currently reads GitHub
 only; other providers, an unknown PR or a failed read hold the receipt as
 `ship_pr_unavailable`.
 
+## Cleanup inventory
+
+```sh
+ao run cleanup factory-example-1
+```
+
+`GET /api/v1/runs/{runId}/cleanup` lists what a run left behind. It only reads
+the store, the filesystem and local Git refs: it never fetches, removes or
+rewrites anything, and no cleanup action exists. Removal stays a separate human
+instruction. Each item has a `kind`, a `target`, an optional `repoName` and
+`sha`, a `classification` and a `reason`:
+
+| Kind | Target | Classification and reason |
+| --- | --- | --- |
+| `worktree` | the run's bound worktrees and those of its sessions that still exist | `not-ao-owned` outside `<data dir>/worktrees`; otherwise `ao-owned+active` while a live session uses it (`worktree_in_use`), with uncommitted changes (`uncommitted_changes`) or when it cannot be inspected (`source_unverified`); `ao-owned+expired` (`no_live_session`) when clean and unused |
+| `local_branch`, `remote_branch` | `refs/heads/<branch>` and `refs/remotes/<remote>/<branch>` for each configured remote | `not-ao-owned` for the base branch or a worktree outside the managed root; `ao-owned+expired` (`merged_at_verified_sha`) only when a verified ship receipt names the branch and the ref still points at its approved head; otherwise active with `not_shipped`, `moved_after_ship`, `checked_out` or `refs_unavailable` |
+| `build_dir` | `build-merged-<sha>` directories in the run's session artifact folders | the two newest are `ao-owned+active` (`latest_build`); older ones are `ao-owned+expired` (`older_build`) |
+| `session` | the run session and every session started beneath it | `ao-owned+active` (`session_live`) or `ao-owned+expired` (`session_terminated`) |
+
+Only AO-owned items are ever classified as expired. Like the rest of the run
+API, the inventory is available whether or not the desktop factory controls are
+enabled.
+
 ## Advance, recovery and boundaries
 
 ```sh

@@ -41,6 +41,7 @@ func (c *FactoryRunsController) Register(r chi.Router) {
 	r.Post("/runs/{runId}/attention", c.monitorAcknowledge)
 	r.Get("/runs/{runId}", c.get)
 	r.Get("/runs/{runId}/evidence", c.history)
+	r.Get("/runs/{runId}/cleanup", c.cleanup)
 	r.Post("/runs", c.create)
 	r.Post("/runs/{runId}/evidence", c.record)
 	r.Post("/runs/{runId}/advance", c.advance)
@@ -186,6 +187,25 @@ func (c *FactoryRunsController) history(w http.ResponseWriter, r *http.Request) 
 		next = records[len(records)-1].Version
 	}
 	envelope.WriteJSON(w, http.StatusOK, RunEvidencePage{Evidence: records, NextAfterVersion: next})
+}
+
+func (c *FactoryRunsController) cleanup(w http.ResponseWriter, r *http.Request) {
+	if !c.ready(w, r) {
+		return
+	}
+	svc, ok := c.Svc.(interface {
+		Cleanup(context.Context, string) (domain.RunCleanupInventory, error)
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
+		return
+	}
+	inventory, err := svc.Cleanup(r.Context(), chi.URLParam(r, "runId"))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, inventory)
 }
 
 func (c *FactoryRunsController) monitorList(w http.ResponseWriter, r *http.Request) {

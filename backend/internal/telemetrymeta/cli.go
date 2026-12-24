@@ -280,6 +280,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao run status":                   {},
 	"ao run monitor":                  {},
 	"ao run attention":                {},
+	"ao run cleanup":                  {},
 	"ao run advance":                  {},
 	"ao library":                      {},
 	"ao library ls":                   {},
