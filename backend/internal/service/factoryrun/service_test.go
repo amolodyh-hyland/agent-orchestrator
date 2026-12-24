@@ -1128,7 +1128,7 @@ func TestFactoryRunUnreadableRemotesLeaveBaseUnresolvedUntilShip(t *testing.T) {
 func TestFactoryRunBuildAndInstallReceiptsVerifyIndependently(t *testing.T) {
 	f := setup(t)
 	f.recordShipBase("origin/main")
-	f.svc = factoryrun.New(f.db, runrepo.Reader{}, f.dir, factoryrun.WithRunningVersion("1.0.0-test.5555555"))
+	f.svc = factoryrun.New(f.db, runrepo.Reader{}, f.dir, factoryrun.WithRunningVersion("0.16.1-noetaxis.f7d3481"))
 	artifacts := sessionartifacts.Dir(f.dir, f.session.ID)
 	if err := os.MkdirAll(filepath.Join(artifacts, "build"), 0700); err != nil {
 		t.Fatal(err)
@@ -1142,7 +1142,7 @@ func TestFactoryRunBuildAndInstallReceiptsVerifyIndependently(t *testing.T) {
 	sum := sha256.Sum256(image)
 	digest := hex.EncodeToString(sum[:])
 	mergeSHA := strings.Repeat("5", 40)
-	build := domain.RunBuildReceipt{RepoName: domain.RootWorkspaceRepoName, SessionID: f.session.ID, MergeSHA: mergeSHA, Version: "1.0.0-test.5555555", Artifacts: []domain.RunBuildArtifact{{Path: "build/app.dmg", Digest: digest}}, Signing: "adhoc", Readiness: domain.RunBuildReadiness{Command: "npm test", Passed: 10, Failed: 1, InheritedFailures: []string{"flaky inherited test"}}}
+	build := domain.RunBuildReceipt{RepoName: domain.RootWorkspaceRepoName, SessionID: f.session.ID, MergeSHA: mergeSHA, Version: "0.16.1-noetaxis.f7d3481", Artifacts: []domain.RunBuildArtifact{{Path: "build/app.dmg", Digest: digest}}, Signing: "adhoc", Readiness: domain.RunBuildReadiness{Command: "npm test", Passed: 10, Failed: 1, InheritedFailures: []string{"flaky inherited test"}}}
 	record := func(detail domain.RunDetail, in factoryrun.RecordInput) (domain.RunDetail, domain.RunEvidence) {
 		t.Helper()
 		before := detail.Run.Version
@@ -1202,7 +1202,7 @@ func TestFactoryRunBuildAndInstallReceiptsVerifyIndependently(t *testing.T) {
 		builds[tc.name] = e
 	}
 	b = build
-	b.Version = "1.0.1-test"
+	b.Version = "0.16.2-noetaxis.5555555"
 	detail, newer := record(detail, factoryrun.RecordInput{Decision: "newer build", Build: &b})
 	held(newer, newer.Build.Verified, "")
 
@@ -1211,14 +1211,15 @@ func TestFactoryRunBuildAndInstallReceiptsVerifyIndependently(t *testing.T) {
 	}{
 		{name: "installed", build: builds["verified build"].ID, version: build.Version},
 		{name: "install of a held build", build: builds["hash mismatch"].ID, version: build.Version, want: "install_build_unverified"},
-		{name: "install version differs from build", build: builds["verified build"].ID, version: "1.0.1-test", want: "install_version_mismatch"},
-		{name: "running app reports another version", build: newer.ID, version: "1.0.1-test", want: "install_running_version_mismatch"},
+		{name: "install version differs from build", build: builds["verified build"].ID, version: "0.16.2-noetaxis.5555555", want: "install_version_mismatch"},
+		{name: "full ao version line", build: builds["verified build"].ID, version: "0.16.1-noetaxis.f7d3481 commit f7d34816e783 built 2026-12-20T10:00:00Z", want: "install_version_mismatch"},
+		{name: "running app reports another version", build: newer.ID, version: "0.16.2-noetaxis.5555555", want: "install_running_version_mismatch"},
 	}
 	for _, tc := range installs {
 		var e domain.RunEvidence
 		detail, e = record(detail, factoryrun.RecordInput{Decision: tc.name, Install: &domain.RunInstallReceipt{RepoName: domain.RootWorkspaceRepoName, BuildReceiptID: tc.build, Version: tc.version}})
 		held(e, e.Install.Verified, tc.want)
-		if e.Install.Observed.RunningVersion != "1.0.0-test.5555555" {
+		if e.Install.Observed.RunningVersion != "0.16.1-noetaxis.f7d3481" {
 			t.Fatalf("running version not observed: %+v", e.Install.Observed)
 		}
 	}

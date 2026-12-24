@@ -219,6 +219,13 @@ can be recorded. The version must equal the build's version and the version the
 daemon itself is running. A daemon without an app version (a development build)
 holds the install as unavailable.
 
+Versions compare as exact strings. Packaging (`frontend/scripts/noetaxis-macos`)
+stamps one version, such as `0.16.1-noetaxis.f7d3481`, into the app, the bundled
+`ao` binary and the `Version:` line of `BUILD-INFO.txt`. Record that value in the
+build and install receipts. The daemon reads the same value: the app passes it
+as `AO_TELEMETRY_APP_VERSION`. `ao version` prints it first, followed by
+` commit … built …`; only the first word is the version.
+
 Like ship receipts, build and install receipts are verified by the daemon when
 they are recorded, with no native confirmation: it hashes the files and reads its
 own version, so confirming would add ceremony without adding assurance. The
