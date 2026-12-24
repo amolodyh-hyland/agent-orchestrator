@@ -11,19 +11,20 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// MergeCommit reads sha's parents and tree, headSHA's tree, and whether branch contains sha, using only GET requests.
-func (p *Provider) MergeCommit(ctx context.Context, repo ports.SCMRepo, branch, sha, headSHA string) (ports.SCMMergeCommit, error) {
+// MergeCommit reads the merge commit's parents and tree, the head's tree, whether
+// the branch contains the merge commit and whether it contains the base, using only GET requests.
+func (p *Provider) MergeCommit(ctx context.Context, repo ports.SCMRepo, q ports.SCMMergeCommitQuery) (ports.SCMMergeCommit, error) {
 	if p == nil || p.client == nil {
 		return ports.SCMMergeCommit{}, errors.Errorf("github scm: merge commit provider is not configured")
 	}
-	if !mergeHeadSHAPattern.MatchString(sha) || !mergeHeadSHAPattern.MatchString(headSHA) || strings.TrimSpace(branch) == "" {
-		return ports.SCMMergeCommit{}, errors.Errorf("github scm: invalid merge commit, head or branch")
+	if !mergeHeadSHAPattern.MatchString(q.SHA) || !mergeHeadSHAPattern.MatchString(q.HeadSHA) || !mergeHeadSHAPattern.MatchString(q.BaseSHA) || strings.TrimSpace(q.Branch) == "" {
+		return ports.SCMMergeCommit{}, errors.Errorf("github scm: invalid merge commit, head, base or branch")
 	}
-	commit, err := p.gitCommit(ctx, repo, sha)
+	commit, err := p.gitCommit(ctx, repo, q.SHA)
 	if err != nil {
 		return ports.SCMMergeCommit{}, err
 	}
-	head, err := p.gitCommit(ctx, repo, headSHA)
+	head, err := p.gitCommit(ctx, repo, q.HeadSHA)
 	if err != nil {
 		return ports.SCMMergeCommit{}, err
 	}
@@ -31,23 +32,33 @@ func (p *Provider) MergeCommit(ctx context.Context, repo ports.SCMRepo, branch, 
 	for _, parent := range commit.Parents {
 		out.Parents = append(out.Parents, parent.SHA)
 	}
-	segments := strings.Split(branch, "/")
+	if out.OnBranch, err = p.contains(ctx, repo, q.Branch, q.SHA); err != nil {
+		return ports.SCMMergeCommit{}, err
+	}
+	if out.BaseContained, err = p.contains(ctx, repo, q.SHA, q.BaseSHA); err != nil {
+		return ports.SCMMergeCommit{}, err
+	}
+	return out, nil
+}
+
+// contains reports whether ref (a branch or commit) contains sha.
+func (p *Provider) contains(ctx context.Context, repo ports.SCMRepo, ref, sha string) (bool, error) {
+	segments := strings.Split(ref, "/")
 	elems := append([]string{"compare", sha + "..." + segments[0]}, segments[1:]...)
 	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, elems...), url.Values{"per_page": {"1"}}, nil)
 	if err != nil {
-		return ports.SCMMergeCommit{}, errors.Errorf("github scm: compare branch: %w", err)
+		return false, errors.Errorf("github scm: compare: %w", err)
 	}
 	var compare struct {
 		BehindBy *int `json:"behind_by"`
 	}
 	if err := json.Unmarshal(resp.Body, &compare); err != nil {
-		return ports.SCMMergeCommit{}, errors.Errorf("github scm: decode comparison: %w", err)
+		return false, errors.Errorf("github scm: decode comparison: %w", err)
 	}
 	if compare.BehindBy == nil {
-		return ports.SCMMergeCommit{}, errors.New("github scm: comparison has no behind_by")
+		return false, errors.New("github scm: comparison has no behind_by")
 	}
-	out.OnBranch = *compare.BehindBy == 0
-	return out, nil
+	return *compare.BehindBy == 0, nil
 }
 
 type gitCommit struct {

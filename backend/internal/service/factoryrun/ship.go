@@ -2,6 +2,7 @@ package factoryrun
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -39,13 +40,23 @@ func (s *Service) verifyShip(ctx context.Context, run domain.FactoryRun, current
 	if latest < 0 || current[latest].Review.Verdict != "approved" || current[latest].Review.SHA != claim.ApprovedHeadSHA {
 		blockers = append(blockers, prefix+"ship_approval_stale")
 	}
-	observed, ok, err := s.readShip(ctx, claim)
+	// An unconfirmed review is an agent claim; shipping on it would launder that claim
+	// into a verified receipt. Confirmation appends a copy, so either event id may be referenced.
+	if latest < 0 || !current[latest].Confirmed || referenced == nil || referenced.Review == nil || !reflect.DeepEqual(*current[latest].Review, *referenced.Review) {
+		blockers = append(blockers, prefix+"ship_approval_unconfirmed")
+	}
+	binding := domain.RunRepoBinding{}
+	if i := slices.IndexFunc(run.Repositories, func(b domain.RunRepoBinding) bool { return b.RepoName == claim.RepoName }); i >= 0 {
+		binding = run.Repositories[i]
+	}
+	observed, ok, err := s.readShip(ctx, claim, binding.BaseSHA)
 	if err != nil {
 		return claim, nil, err
 	}
 	if !ok {
 		return claim, append(blockers, prefix+"ship_pr_unavailable"), nil
 	}
+	observed.BaseBranch = s.baseBranch(ctx, run, claim.RepoName)
 	if !observed.Merged {
 		blockers = append(blockers, prefix+"ship_not_merged")
 	}
@@ -58,9 +69,14 @@ func (s *Service) verifyShip(ctx context.Context, run domain.FactoryRun, current
 	if !observed.OnTarget {
 		blockers = append(blockers, prefix+"ship_merge_not_on_target")
 	}
-	binding := slices.IndexFunc(run.Repositories, func(b domain.RunRepoBinding) bool { return b.RepoName == claim.RepoName })
-	if binding < 0 || observed.SourceBranch != run.Repositories[binding].Branch {
+	if binding.Branch == "" || observed.SourceBranch != binding.Branch {
 		blockers = append(blockers, prefix+"ship_branch_mismatch")
+	}
+	if observed.BaseBranch == "" || observed.TargetBranch != observed.BaseBranch {
+		blockers = append(blockers, prefix+"ship_target_mismatch")
+	}
+	if !observed.BaseContained {
+		blockers = append(blockers, prefix+"ship_base_not_ancestor")
 	}
 	parents := observed.MergeParents
 	squash := len(parents) == 1 && claim.MergeSHA != claim.ApprovedHeadSHA
@@ -76,6 +92,25 @@ func (s *Service) verifyShip(ctx context.Context, run domain.FactoryRun, current
 	claim.Observed = &observed
 	claim.Verified = len(blockers) == 0
 	return claim, blockers, nil
+}
+
+// baseBranch names the branch the repository's owned worktree was based on, or ""
+// when it is known only as a commit or HEAD.
+func (s *Service) baseBranch(ctx context.Context, run domain.FactoryRun, repoName string) string {
+	_, repos, err := s.owned(ctx, run)
+	if err != nil {
+		return ""
+	}
+	i := slices.IndexFunc(repos, func(r ownedRepo) bool { return r.row.RepoName == repoName })
+	if i < 0 {
+		return ""
+	}
+	ref := strings.TrimPrefix(strings.TrimSpace(repos[i].row.BaseRef), "refs/heads/")
+	ref = strings.TrimPrefix(strings.TrimPrefix(ref, "refs/remotes/"), "origin/")
+	if ref == "HEAD" || domain.FullCommit(ref) {
+		return ""
+	}
+	return ref
 }
 
 func (s *Service) reviewEvidence(ctx context.Context, run domain.FactoryRun, id string) (*domain.RunEvidence, error) {
@@ -97,8 +132,8 @@ func (s *Service) reviewEvidence(ctx context.Context, run domain.FactoryRun, id 
 	return nil, nil
 }
 
-func (s *Service) readShip(ctx context.Context, claim domain.RunShipReceipt) (domain.RunShipObservation, bool, error) {
-	if s.ship == nil {
+func (s *Service) readShip(ctx context.Context, claim domain.RunShipReceipt, baseSHA string) (domain.RunShipObservation, bool, error) {
+	if s.ship == nil || !domain.FullCommit(baseSHA) {
 		return domain.RunShipObservation{}, false, nil
 	}
 	pr, ok, err := s.store.GetPR(ctx, claim.PRURL)
@@ -119,7 +154,7 @@ func (s *Service) readShip(ctx context.Context, claim domain.RunShipReceipt) (do
 	if !live.Merged || !domain.FullCommit(live.MergeCommitSHA) || live.TargetBranch == "" {
 		return observed, true, nil
 	}
-	commit, err := s.ship.MergeCommit(ctx, repo, live.TargetBranch, live.MergeCommitSHA, claim.ApprovedHeadSHA)
+	commit, err := s.ship.MergeCommit(ctx, repo, ports.SCMMergeCommitQuery{Branch: live.TargetBranch, SHA: live.MergeCommitSHA, HeadSHA: claim.ApprovedHeadSHA, BaseSHA: baseSHA})
 	if err != nil {
 		return domain.RunShipObservation{}, false, nil
 	}
@@ -127,5 +162,6 @@ func (s *Service) readShip(ctx context.Context, claim domain.RunShipReceipt) (do
 	observed.MergeTree = commit.Tree
 	observed.HeadTree = commit.HeadTree
 	observed.OnTarget = commit.OnBranch
+	observed.BaseContained = commit.BaseContained
 	return observed, true, nil
 }

@@ -191,7 +191,7 @@ func (s *Service) owned(ctx context.Context, run domain.FactoryRun) (domain.Sess
 		return session, nil, err
 	}
 	if len(rows) == 0 && project.Kind.WithDefault() == domain.ProjectKindSingleRepo {
-		rows = []domain.SessionWorktreeRecord{{SessionID: session.ID, RepoName: domain.RootWorkspaceRepoName, Branch: session.Metadata.Branch, BaseSHA: session.Metadata.DiffBaseSHA, WorktreePath: session.Metadata.WorkspacePath, State: "active"}}
+		rows = []domain.SessionWorktreeRecord{{SessionID: session.ID, RepoName: domain.RootWorkspaceRepoName, Branch: session.Metadata.Branch, BaseSHA: session.Metadata.DiffBaseSHA, BaseRef: session.Metadata.DiffBaseRef, WorktreePath: session.Metadata.WorkspacePath, State: "active"}}
 	}
 	if len(rows) > 8 {
 		return session, nil, invalid("At most eight owned repositories are supported per run")

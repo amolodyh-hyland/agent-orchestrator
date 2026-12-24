@@ -14012,6 +14012,8 @@ export interface components {
         };
         RunShipObservation: {
             approvedHeadParent: boolean;
+            baseBranch: string;
+            baseContained: boolean;
             headSha: string;
             headTree: string;
             mergeCommitSha: string;

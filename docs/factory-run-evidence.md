@@ -129,14 +129,20 @@ approving review event, `mergeMethod` (`squash` or `merge`) and the full
 
 The daemon verifies the claim itself when it is recorded. The referenced review
 event must be an approved review of the same repository at `approvedHeadSha`, and
-the repository's latest review receipt must still be that approval. The pull
+the repository's latest review receipt must still be that approval and must be
+natively confirmed (either the claimed event or its confirmed copy may be
+referenced). An unconfirmed approval is still an agent claim and holds the ship
+as `ship_approval_unconfirmed`. The pull
 request must already be in AO's PR store (AO records PRs it observes for its
 sessions); `ao run record` does not discover or import PRs. The daemon then
 reads it live through the existing provider read path, with the same GitHub
 credential AO already uses and no extra scopes. The pull request must be merged,
 its recorded head must equal `approvedHeadSha`, its source branch must equal the
-run's bound branch for that repository, and its merge commit must equal
-`mergeSha` and be contained in the target branch. GitHub's own record is the
+run's bound branch for that repository, its target branch must equal the
+branch the owned worktree was based on (the recorded base ref, such as
+`origin/main`, read as `main`), and its merge commit must equal `mergeSha`, be
+contained in the target branch and contain the run's base commit. A base known
+only as `HEAD` or a commit cannot be matched and holds the receipt. GitHub's own record is the
 proof for both methods: merges use `--match-head-commit`, so GitHub only merges
 when the head matched. The parent count must also match the method: one parent
 for `squash` and two for `merge`.
@@ -145,7 +151,8 @@ Two extra signals are recorded on `observed` and never hold a receipt.
 `treeEqual` is true when the merge commit's tree equals the approved head's
 tree; it is expected to be false for a squash of a branch that was behind its
 target. `approvedHeadParent` is true when a merge commit's second parent is the
-approved head.
+approved head. `baseBranch` and `baseContained` record the expected target and
+the ancestry result.
 
 No provider write is performed.
 
@@ -155,12 +162,12 @@ receipts are agent claims the daemon cannot verify, so they wait for native
 confirmation; a ship receipt is checked by the daemon itself against the
 provider, so confirming it would add ceremony without adding assurance. Anything
 the check cannot establish, such as an unavailable provider or a branch
-mismatch, leaves the receipt unverified with a visible blocker. Any mismatch appends the
+or target mismatch, leaves the receipt unverified with a visible blocker. Any mismatch appends the
 receipt with `verified: false` and `<repo>:ship_*` blockers
 (`ship_approval_missing`, `ship_approval_stale`, `ship_pr_unavailable`,
-`ship_not_merged`, `ship_head_moved`, `ship_merge_sha_mismatch`,
-`ship_merge_not_on_target`, `ship_branch_mismatch`,
-`ship_merge_method_mismatch`). Earlier events are
+`ship_approval_unconfirmed`, `ship_not_merged`, `ship_head_moved`,
+`ship_merge_sha_mismatch`, `ship_merge_not_on_target`, `ship_branch_mismatch`,
+`ship_target_mismatch`, `ship_base_not_ancestor`, `ship_merge_method_mismatch`). Earlier events are
 never rewritten; a corrected claim is a new receipt. Ship receipts do not change
 the run stage or the handoff gate. Merge verification currently reads GitHub
 only; other providers, an unknown PR or a failed read hold the receipt as

@@ -39871,6 +39871,10 @@ components:
       properties:
         approvedHeadParent:
           type: boolean
+        baseBranch:
+          type: string
+        baseContained:
+          type: boolean
         headSha:
           type: string
         headTree:
@@ -39899,6 +39903,8 @@ components:
       - mergeCommitSha
       - sourceBranch
       - targetBranch
+      - baseBranch
+      - baseContained
       - mergeParents
       - mergeTree
       - headTree

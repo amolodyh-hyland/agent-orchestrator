@@ -122,15 +122,18 @@ type RunReviewReceipt struct {
 
 // RunShipObservation is what the provider reported about the shipped pull request.
 type RunShipObservation struct {
-	Merged         bool     `json:"merged"`
-	HeadSHA        string   `json:"headSha"`
-	MergeCommitSHA string   `json:"mergeCommitSha"`
-	SourceBranch   string   `json:"sourceBranch"`
-	TargetBranch   string   `json:"targetBranch"`
-	MergeParents   []string `json:"mergeParents"`
-	MergeTree      string   `json:"mergeTree"`
-	HeadTree       string   `json:"headTree"`
-	OnTarget       bool     `json:"onTarget"`
+	Merged         bool   `json:"merged"`
+	HeadSHA        string `json:"headSha"`
+	MergeCommitSHA string `json:"mergeCommitSha"`
+	SourceBranch   string `json:"sourceBranch"`
+	TargetBranch   string `json:"targetBranch"`
+	// BaseBranch is the branch the run's worktree was based on; the target must equal it.
+	BaseBranch    string   `json:"baseBranch"`
+	BaseContained bool     `json:"baseContained"`
+	MergeParents  []string `json:"mergeParents"`
+	MergeTree     string   `json:"mergeTree"`
+	HeadTree      string   `json:"headTree"`
+	OnTarget      bool     `json:"onTarget"`
 	// TreeEqual and ApprovedHeadParent are signals only and never hold a receipt.
 	TreeEqual          bool `json:"treeEqual"`
 	ApprovedHeadParent bool `json:"approvedHeadParent"`
