@@ -156,24 +156,86 @@ type RunShipReceipt struct {
 	Observed        *RunShipObservation `json:"observed,omitempty"`
 }
 
+// RunBuildArtifact names one built file, relative to the build session's artifact
+// directory, with the SHA-256 the build claims for it.
+type RunBuildArtifact struct {
+	Path   string `json:"path"`
+	Digest string `json:"digest"`
+}
+
+// RunBuildReadiness summarises the readiness tests run against a build. Every failure
+// must be named as inherited from the source.
+type RunBuildReadiness struct {
+	Command           string   `json:"command"`
+	Passed            int      `json:"passed"`
+	Failed            int      `json:"failed"`
+	InheritedFailures []string `json:"inheritedFailures"`
+}
+
+// RunBuildArtifactObservation is the digest the daemon recomputed for a claimed artifact.
+type RunBuildArtifactObservation struct {
+	Path   string `json:"path"`
+	Digest string `json:"digest"`
+	Size   int64  `json:"size"`
+}
+
+// RunBuildObservation is what the daemon itself read when the build was recorded.
+type RunBuildObservation struct {
+	ShipReceiptID string                        `json:"shipReceiptId"`
+	ShipMergeSHA  string                        `json:"shipMergeSha"`
+	Artifacts     []RunBuildArtifactObservation `json:"artifacts"`
+}
+
+// RunBuildReceipt records a build claim; the daemon sets Verified and Observed by
+// recomputing artifact digests and matching the source to the verified ship.
+type RunBuildReceipt struct {
+	RepoName  string               `json:"repoName"`
+	SessionID SessionID            `json:"sessionId"`
+	MergeSHA  string               `json:"mergeSha"`
+	Version   string               `json:"version"`
+	Artifacts []RunBuildArtifact   `json:"artifacts"`
+	Signing   string               `json:"signing" enum:"adhoc,notarized"`
+	Readiness RunBuildReadiness    `json:"readiness"`
+	Verified  bool                 `json:"verified"`
+	Observed  *RunBuildObservation `json:"observed,omitempty"`
+}
+
+// RunInstallObservation is the build version referenced and the version the running app reports.
+type RunInstallObservation struct {
+	BuildVersion   string `json:"buildVersion"`
+	RunningVersion string `json:"runningVersion"`
+}
+
+// RunInstallReceipt records a human install; the daemon sets Verified and Observed
+// from the referenced build and its own running version.
+type RunInstallReceipt struct {
+	RepoName       string                 `json:"repoName"`
+	BuildReceiptID string                 `json:"buildReceiptId"`
+	Version        string                 `json:"version"`
+	Verified       bool                   `json:"verified"`
+	Observed       *RunInstallObservation `json:"observed,omitempty"`
+}
+
 // RunEvidence is one immutable receipt or human stage decision.
 type RunEvidence struct {
-	ID                 string            `json:"id"`
-	RunID              string            `json:"runId"`
-	Version            int64             `json:"version"`
-	Kind               string            `json:"kind" enum:"created,completion,review,advance,hold,specialist_result,ship"`
-	Actor              string            `json:"actor"`
-	Decision           string            `json:"decision"`
-	Stage              string            `json:"stage"`
-	Confirmed          bool              `json:"confirmed"`
-	ConfirmationDigest string            `json:"confirmationDigest,omitempty"`
-	RecordedAt         time.Time         `json:"recordedAt"`
-	Completion         *RunCompletion    `json:"completion,omitempty"`
-	SpecialistResult   *RunResultReceipt `json:"specialistResult,omitempty"`
-	Review             *RunReviewReceipt `json:"review,omitempty"`
-	Ship               *RunShipReceipt   `json:"ship,omitempty"`
-	Observed           []RunRepoFacts    `json:"observed"`
-	Blockers           []string          `json:"blockers"`
+	ID                 string             `json:"id"`
+	RunID              string             `json:"runId"`
+	Version            int64              `json:"version"`
+	Kind               string             `json:"kind" enum:"created,completion,review,advance,hold,specialist_result,ship,build,install"`
+	Actor              string             `json:"actor"`
+	Decision           string             `json:"decision"`
+	Stage              string             `json:"stage"`
+	Confirmed          bool               `json:"confirmed"`
+	ConfirmationDigest string             `json:"confirmationDigest,omitempty"`
+	RecordedAt         time.Time          `json:"recordedAt"`
+	Completion         *RunCompletion     `json:"completion,omitempty"`
+	SpecialistResult   *RunResultReceipt  `json:"specialistResult,omitempty"`
+	Review             *RunReviewReceipt  `json:"review,omitempty"`
+	Ship               *RunShipReceipt    `json:"ship,omitempty"`
+	Build              *RunBuildReceipt   `json:"build,omitempty"`
+	Install            *RunInstallReceipt `json:"install,omitempty"`
+	Observed           []RunRepoFacts     `json:"observed"`
+	Blockers           []string           `json:"blockers"`
 }
 
 // RunDetail combines durable history with freshly derived evidence blockers.

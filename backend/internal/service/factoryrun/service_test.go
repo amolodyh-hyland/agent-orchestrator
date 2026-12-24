@@ -1066,3 +1066,193 @@ func TestFactoryRunShipReceiptVerifiesMergeIndependently(t *testing.T) {
 		t.Fatal("ship admitted past the evidence bound")
 	}
 }
+
+// shipRoot records a confirmed approval and a verified squash ship of the root repository.
+func (f *fixture) shipRoot(detail domain.RunDetail, mergeSHA string) (domain.RunDetail, domain.RunEvidence) {
+	f.t.Helper()
+	claim := f.claim()
+	detail = f.advance(f.record(detail, claim))
+	head := claim.Facts.HeadSHA
+	review := &domain.RunReviewReceipt{RepoName: claim.RepoName, ReviewerID: "reviewer", Independent: true, ReadOnly: true, SHA: head, BeforeFingerprint: claim.Facts.Fingerprint, AfterFingerprint: claim.Facts.Fingerprint, Verdict: "approved", Round: 1, Artifact: f.artifact}
+	detail, err := f.recordInput(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "review", Review: review})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	reviewID := detail.Evidence[len(detail.Evidence)-1].ID
+	f.svc.SetShipReader(&shipReader{base: f.base, pr: ports.SCMPRObservation{Merged: true, HeadSHA: head, MergeCommitSHA: mergeSHA, SourceBranch: "worker", TargetBranch: "main"}, commit: ports.SCMMergeCommit{Parents: []string{f.base}, OnBranch: true, BaseContained: true}})
+	receipt := domain.RunShipReceipt{RepoName: domain.RootWorkspaceRepoName, PRURL: f.seedShipPR(), ApprovedHeadSHA: head, ReviewReceiptID: reviewID, MergeMethod: "squash", MergeSHA: mergeSHA}
+	detail, err = f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "ship", Ship: &receipt})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return detail, detail.Evidence[len(detail.Evidence)-1]
+}
+
+type failingRemotes struct {
+	runrepo.Reader
+	fail bool
+}
+
+func (r *failingRemotes) Remotes(ctx context.Context, repoPath string) ([]string, error) {
+	if r.fail {
+		return nil, errors.New("remotes unavailable")
+	}
+	return r.Reader.Remotes(ctx, repoPath)
+}
+
+func TestFactoryRunUnreadableRemotesLeaveBaseUnresolvedUntilShip(t *testing.T) {
+	f := setup(t)
+	f.recordShipBase("upstream/main")
+	reader := &failingRemotes{fail: true}
+	f.svc = factoryrun.New(f.db, reader, f.dir)
+	detail := f.advance(f.create())
+	if b := detail.Run.Repositories[0]; b.BaseRef != "upstream/main" || b.BaseBranch != "" {
+		t.Fatalf("unresolved remote ref recorded as a branch: %+v", b)
+	}
+	mergeSHA := strings.Repeat("5", 40)
+	detail, ship := f.shipRoot(detail, mergeSHA)
+	if ship.Ship == nil || ship.Ship.Verified || strings.Join(ship.Blockers, ",") != domain.RootWorkspaceRepoName+":ship_base_unrecorded" {
+		t.Fatalf("want ship_base_unrecorded while remotes are unreadable: %+v %v", ship.Ship, ship.Blockers)
+	}
+	reader.fail = false
+	receipt := *ship.Ship
+	detail, err := f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "ship retry", Ship: &receipt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := detail.Evidence[len(detail.Evidence)-1]; last.Ship == nil || !last.Ship.Verified || len(last.Blockers) != 0 || last.Ship.Observed.BaseBranch != "main" {
+		t.Fatalf("ship retry did not re-resolve the base: %+v %v", last.Ship, last.Blockers)
+	}
+}
+
+func TestFactoryRunBuildAndInstallReceiptsVerifyIndependently(t *testing.T) {
+	f := setup(t)
+	f.recordShipBase("origin/main")
+	f.svc = factoryrun.New(f.db, runrepo.Reader{}, f.dir, factoryrun.WithRunningVersion("0.16.1-noetaxis.f7d3481"))
+	artifacts := sessionartifacts.Dir(f.dir, f.session.ID)
+	if err := os.MkdirAll(filepath.Join(artifacts, "build"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Larger than the source artifact limit, as installer images are.
+	image := make([]byte, 33<<20)
+	image[0] = 1
+	if err := os.WriteFile(filepath.Join(artifacts, "build", "app.dmg"), image, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(image)
+	digest := hex.EncodeToString(sum[:])
+	mergeSHA := strings.Repeat("5", 40)
+	build := domain.RunBuildReceipt{RepoName: domain.RootWorkspaceRepoName, SessionID: f.session.ID, MergeSHA: mergeSHA, Version: "0.16.1-noetaxis.f7d3481", Artifacts: []domain.RunBuildArtifact{{Path: "build/app.dmg", Digest: digest}}, Signing: "adhoc", Readiness: domain.RunBuildReadiness{Command: "npm test", Passed: 10, Failed: 1, InheritedFailures: []string{"flaky inherited test"}}}
+	record := func(detail domain.RunDetail, in factoryrun.RecordInput) (domain.RunDetail, domain.RunEvidence) {
+		t.Helper()
+		before := detail.Run.Version
+		in.ExpectedVersion, in.Actor = before, "human"
+		detail, err := f.svc.Record(f.ctx, detail.Run.ID, in)
+		if err != nil {
+			t.Fatalf("%s: %v", in.Decision, err)
+		}
+		last := detail.Evidence[len(detail.Evidence)-1]
+		if detail.Run.Version != before+1 || last.Confirmed {
+			t.Fatalf("%s: receipt changed run beyond one appended event: %+v", in.Decision, last)
+		}
+		return detail, last
+	}
+	held := func(e domain.RunEvidence, verified bool, want string) {
+		t.Helper()
+		got := strings.Join(e.Blockers, ",")
+		if verified != (want == "") || (want == "" && got != "") || (want != "" && !strings.Contains(got, domain.RootWorkspaceRepoName+":"+want)) {
+			t.Fatalf("%s: want %q, got verified=%v %q", e.Decision, want, verified, got)
+		}
+	}
+
+	detail := f.advance(f.create())
+	b := build
+	detail, early := record(detail, factoryrun.RecordInput{Decision: "build before ship", Build: &b})
+	held(early, early.Build.Verified, "build_source_unverified")
+	detail, ship := f.shipRoot(detail, mergeSHA)
+	if !ship.Ship.Verified {
+		t.Fatalf("ship not verified: %v", ship.Blockers)
+	}
+
+	cases := []struct {
+		name  string
+		build func(*domain.RunBuildReceipt)
+		want  string
+	}{
+		{name: "verified build"},
+		{name: "hash mismatch", build: func(r *domain.RunBuildReceipt) { r.Artifacts[0].Digest = strings.Repeat("0", 64) }, want: "build_artifact_digest_mismatch"},
+		{name: "source mismatch", build: func(r *domain.RunBuildReceipt) { r.MergeSHA = strings.Repeat("6", 40) }, want: "build_source_mismatch"},
+		{name: "missing artifact", build: func(r *domain.RunBuildReceipt) { r.Artifacts[0].Path = "build/missing.dmg" }, want: "build_artifact_unavailable"},
+		{name: "unknown build session", build: func(r *domain.RunBuildReceipt) { r.SessionID = "missing" }, want: "build_session_unknown"},
+		{name: "unnamed failures", build: func(r *domain.RunBuildReceipt) { r.Readiness.Failed = 2 }, want: "build_failures_unnamed"},
+	}
+	builds := map[string]domain.RunEvidence{}
+	for _, tc := range cases {
+		b := build
+		b.Artifacts = append([]domain.RunBuildArtifact{}, build.Artifacts...)
+		if tc.build != nil {
+			tc.build(&b)
+		}
+		var e domain.RunEvidence
+		detail, e = record(detail, factoryrun.RecordInput{Decision: tc.name, Build: &b})
+		held(e, e.Build.Verified, tc.want)
+		if tc.want == "" && (e.Build.Observed.ShipReceiptID != ship.ID || e.Build.Observed.Artifacts[0].Digest != digest || e.Build.Observed.Artifacts[0].Size != int64(len(image))) {
+			t.Fatalf("build observation incomplete: %+v", e.Build.Observed)
+		}
+		builds[tc.name] = e
+	}
+	b = build
+	b.Version = "0.16.2-noetaxis.5555555"
+	detail, newer := record(detail, factoryrun.RecordInput{Decision: "newer build", Build: &b})
+	held(newer, newer.Build.Verified, "")
+
+	installs := []struct {
+		name, build, version, want string
+	}{
+		{name: "installed", build: builds["verified build"].ID, version: build.Version},
+		{name: "install of a held build", build: builds["hash mismatch"].ID, version: build.Version, want: "install_build_unverified"},
+		{name: "install version differs from build", build: builds["verified build"].ID, version: "0.16.2-noetaxis.5555555", want: "install_version_mismatch"},
+		{name: "full ao version line", build: builds["verified build"].ID, version: "0.16.1-noetaxis.f7d3481 commit f7d34816e783 built 2026-12-20T10:00:00Z", want: "install_version_mismatch"},
+		{name: "running app reports another version", build: newer.ID, version: "0.16.2-noetaxis.5555555", want: "install_running_version_mismatch"},
+	}
+	for _, tc := range installs {
+		var e domain.RunEvidence
+		detail, e = record(detail, factoryrun.RecordInput{Decision: tc.name, Install: &domain.RunInstallReceipt{RepoName: domain.RootWorkspaceRepoName, BuildReceiptID: tc.build, Version: tc.version}})
+		held(e, e.Install.Verified, tc.want)
+		if e.Install.Observed.RunningVersion != "0.16.1-noetaxis.f7d3481" {
+			t.Fatalf("running version not observed: %+v", e.Install.Observed)
+		}
+	}
+	f.svc = factoryrun.New(f.db, runrepo.Reader{}, f.dir)
+	detail, unknown := record(detail, factoryrun.RecordInput{Decision: "dev daemon", Install: &domain.RunInstallReceipt{RepoName: domain.RootWorkspaceRepoName, BuildReceiptID: builds["verified build"].ID, Version: build.Version}})
+	held(unknown, unknown.Install.Verified, "install_running_version_unavailable")
+
+	for name, mutate := range map[string]func(*domain.RunBuildReceipt){
+		"signing":       func(r *domain.RunBuildReceipt) { r.Signing = "unsigned" },
+		"digest":        func(r *domain.RunBuildReceipt) { r.Artifacts[0].Digest = "not-a-digest" },
+		"escaping path": func(r *domain.RunBuildReceipt) { r.Artifacts[0].Path = "../app.dmg" },
+		"no artifacts":  func(r *domain.RunBuildReceipt) { r.Artifacts = nil },
+		"merge sha":     func(r *domain.RunBuildReceipt) { r.MergeSHA = "abc" },
+	} {
+		b := build
+		b.Artifacts = append([]domain.RunBuildArtifact{}, build.Artifacts...)
+		mutate(&b)
+		if _, err := f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: name, Build: &b}); err == nil {
+			t.Fatalf("invalid build admitted: %s", name)
+		}
+	}
+	if _, err := f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "no build id", Install: &domain.RunInstallReceipt{RepoName: domain.RootWorkspaceRepoName, Version: build.Version}}); err == nil {
+		t.Fatal("install without a build receipt admitted")
+	}
+	current, err := f.db.CurrentRunEvidence(f.ctx, detail.Run.ID, detail.Run.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]bool{}
+	for _, e := range current {
+		kinds[e.Kind] = true
+	}
+	if !kinds["build"] || !kinds["install"] || !kinds["ship"] {
+		t.Fatalf("current evidence projection lost receipt kinds: %v", kinds)
+	}
+}

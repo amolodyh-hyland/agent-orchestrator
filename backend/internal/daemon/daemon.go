@@ -622,7 +622,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			}
 		},
 	})
-	factoryRunSvc := factoryrun.New(store, runrepo.Reader{}, cfg.DataDir)
+	factoryRunSvc := factoryrun.New(store, runrepo.Reader{}, cfg.DataDir, factoryrun.WithRunningVersion(cfg.Telemetry.AppVersion))
 	chatSvc := chatsvc.New(chatOptions)
 	chatSvc.SetFeedbackAdmission(factoryRunSvc)
 	factoryRunSvc.SetFeedbackTransport(chatSvc)
