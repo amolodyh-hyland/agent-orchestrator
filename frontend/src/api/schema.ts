@@ -4054,6 +4054,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs/{runId}/cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List and classify what a run left behind without removing anything */
+        get: operations["getFactoryRunCleanup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runs/{runId}/evidence": {
         parameters: {
             query?: never;
@@ -13871,6 +13888,22 @@ export interface components {
             output: components["schemas"]["RunArtifact"];
             sha: string;
             verifiedBy: string;
+        };
+        RunCleanupInventory: {
+            items: components["schemas"]["RunCleanupItem"][];
+            runId: string;
+            /** Format: int64 */
+            runVersion: number;
+        };
+        RunCleanupItem: {
+            /** @enum {string} */
+            classification: "ao-owned+expired" | "ao-owned+active" | "not-ao-owned";
+            /** @enum {string} */
+            kind: "worktree" | "local_branch" | "remote_branch" | "build_dir" | "session";
+            reason: string;
+            repoName?: string;
+            sha?: string;
+            target: string;
         };
         RunCompletion: {
             attempt: number;
@@ -30984,6 +31017,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunMonitoring"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getFactoryRunCleanup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunCleanupInventory"];
                 };
             };
             /** @description Bad Request */

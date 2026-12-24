@@ -11342,6 +11342,55 @@ paths:
         work
       tags:
       - runs
+  /api/v1/runs/{runId}/cleanup:
+    get:
+      operationId: getFactoryRunCleanup
+      parameters:
+      - in: path
+        name: runId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunCleanupInventory'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List and classify what a run left behind without removing anything
+      tags:
+      - runs
   /api/v1/runs/{runId}/evidence:
     get:
       operationId: listFactoryRunEvidence
@@ -39472,6 +39521,52 @@ components:
       - exitCode
       - verifiedBy
       - output
+      type: object
+    RunCleanupInventory:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/RunCleanupItem'
+          type: array
+        runId:
+          type: string
+        runVersion:
+          format: int64
+          type: integer
+      required:
+      - runId
+      - runVersion
+      - items
+      type: object
+    RunCleanupItem:
+      properties:
+        classification:
+          enum:
+          - ao-owned+expired
+          - ao-owned+active
+          - not-ao-owned
+          type: string
+        kind:
+          enum:
+          - worktree
+          - local_branch
+          - remote_branch
+          - build_dir
+          - session
+          type: string
+        reason:
+          type: string
+        repoName:
+          type: string
+        sha:
+          type: string
+        target:
+          type: string
+      required:
+      - kind
+      - target
+      - classification
+      - reason
       type: object
     RunCompletion:
       properties:

@@ -349,3 +349,22 @@ func TestIndexedDirectoryDeletionRemainsDirty(t *testing.T) {
 		t.Fatal("missing indexed directory was hidden", facts)
 	}
 }
+
+func TestBranchesReadsOnlyExactConfiguredRefs(t *testing.T) {
+	path, base := repoFixture(t)
+	ctx := context.Background()
+	fixtureGit(t, path, "remote", "add", "origin", "https://example.invalid/widgets.git")
+	for _, ref := range []string{"refs/heads/feature", "refs/heads/feature-2", "refs/remotes/origin/feature", "refs/remotes/stale/feature", "refs/tags/feature"} {
+		fixtureGit(t, path, "update-ref", ref, base)
+	}
+	refs, err := (Reader{}).Branches(ctx, path, "feature")
+	want := []domain.RunBranchRef{{Ref: "refs/heads/feature", SHA: base}, {Ref: "refs/remotes/origin/feature", SHA: base}}
+	if err != nil || !slices.Equal(refs, want) {
+		t.Fatalf("got %+v %v; want %+v", refs, err, want)
+	}
+	for _, branch := range []string{"", "-x", "feat*"} {
+		if _, err := (Reader{}).Branches(ctx, path, branch); err == nil {
+			t.Fatalf("accepted branch %q", branch)
+		}
+	}
+}
