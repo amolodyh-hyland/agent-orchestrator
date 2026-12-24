@@ -537,6 +537,12 @@ export const aoBridge: AoBridge =
 			setCredential: async () => false,
 			onResult: () => () => undefined,
 		},
+		multicaRolePlans: {
+			list: async () => ({ ok: true, plans: [] }),
+			preview: async () => ({ ok: false, code: "role_runs_disabled" }),
+			cancelPreview: async () => undefined,
+			onResult: () => () => undefined,
+		},
 		multica: {
 			getState: async () => ({ active: false, status: "unconfigured", url: "" }),
 			setActive: async () => ({ active: false, status: "unconfigured", url: "" }),

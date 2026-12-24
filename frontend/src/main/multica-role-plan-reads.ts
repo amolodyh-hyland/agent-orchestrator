@@ -2,7 +2,8 @@
 // member, a plan issue with its runs, and a parent's children. Each read is a GET on the P1 allow-list.
 
 import { createHash } from "node:crypto";
-import { validateMulticaServerUrl, type MulticaCredentialSource, type MulticaServer } from "../shared/multica";
+import { validateMulticaServerUrl, type MulticaServer } from "../shared/multica";
+import type { MulticaCredentialSource } from "../shared/multica-awareness";
 import type { MulticaCredentials } from "./multica-credentials";
 import type { PublicApiBinding } from "./multica-public-api";
 import { createFetchTransport, createMulticaReadClient, createReadBudget, type FetchLike, type MulticaReadClient, type ReadResult } from "./multica-read-client";

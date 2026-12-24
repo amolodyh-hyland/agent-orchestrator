@@ -8,7 +8,7 @@ const ISSUE = "22222222-2222-4222-8222-222222222222";
 const CHILD = "33333333-3333-4333-8333-333333333333";
 const AGENT = "44444444-4444-4444-8444-444444444444";
 const ME = "55555555-5555-4555-8555-555555555555";
-const server = resolveMulticaServer({ mode: "custom", customUrl: "http://127.0.0.1:3000", apiUrl: "http://127.0.0.1:8080" })!;
+const server = resolveMulticaServer({ mode: "local", customUrl: "http://127.0.0.1:3000", apiUrl: "http://127.0.0.1:8080" })!;
 const binding = { serverKey: server.key, origin: "http://127.0.0.1:8080", workspaceId: WS };
 
 const issue = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -29,7 +29,7 @@ function harness(routes: Record<string, { status: number; body: unknown }>, conn
 		credentials: {
 			resolve: async (_server, source, consent) => {
 				resolves += 1;
-				return source === "profile" && consent ? { ok: true, token: "mul_token" } : { ok: false, reason: "consent_required" };
+				return source === "profile" && consent ? { ok: true, token: "mul_token" } : { ok: false, reason: "no_consent" as const };
 			},
 		},
 		fetch,
