@@ -4,8 +4,25 @@ import Speech
 
 // Streams one dictation as JSON lines on stdout. "stop" on stdin (or EOF)
 // ends the audio and waits for the final transcript; "cancel" exits at once.
+// With --authorize it only asks macOS for the speech and microphone access
+// dictation needs, reports the answer as one "authorization" line, and exits.
 
 let output = DispatchQueue(label: "ao.dictation.output")
+
+/// The value after `name` on the command line, if given.
+func argument(_ name: String) -> String? {
+	guard let index = CommandLine.arguments.firstIndex(of: name), CommandLine.arguments.indices.contains(index + 1) else { return nil }
+	return CommandLine.arguments[index + 1]
+}
+
+/// A forced recognition language, or nil to follow the system.
+let forcedLanguage = argument("--language")
+let locale = forcedLanguage.map { Locale(identifier: $0) } ?? Locale.current
+
+/// macOS names locales with underscores (`de_DE`); the setting uses tags (`de-DE`).
+func sameLocale(_ candidate: Locale) -> Bool {
+	candidate.identifier.replacingOccurrences(of: "_", with: "-").caseInsensitiveCompare(locale.identifier) == .orderedSame
+}
 
 // Serialized on the output queue: the meter's levels come from the real-time
 // audio thread, which must not do this work.
@@ -23,8 +40,8 @@ func finish(_ event: [String: Any], code: Int32) -> Never {
 	exit(code)
 }
 
-func fail(_ message: String, error: String = "failed") -> Never {
-	finish(["type": "error", "error": error, "message": message], code: 1)
+func fail(_ message: String) -> Never {
+	finish(["type": "error", "message": message], code: 1)
 }
 
 // Loudness of one render cycle of the first channel, mapped from -60...-10 dBFS onto 0...1.
@@ -36,7 +53,6 @@ func level(_ samples: UnsafePointer<Float>, count: Int) -> Double {
 }
 
 final class Dictation {
-	private let recognizer: SFSpeechRecognizer
 	private let engine = AVAudioEngine()
 	private let request = SFSpeechAudioBufferRecognitionRequest()
 	private var task: SFSpeechRecognitionTask?
@@ -44,28 +60,29 @@ final class Dictation {
 	/** What was heard, one utterance per pause. `end` is the audio time an ended utterance ran to. */
 	private var utterances: [(text: String, end: TimeInterval?)] = []
 	private var stopping = false
-	private var tapped = false
-
-	init(_ recognizer: SFSpeechRecognizer) { self.recognizer = recognizer }
 
 	func start() {
-		guard !stopping else { return }
-		guard recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else {
-			fail("Speech recognition is not available for your language.", error: "unavailable")
+		if let forcedLanguage, !SFSpeechRecognizer.supportedLocales().contains(where: sameLocale) {
+			fail("macOS speech recognition does not support \(forcedLanguage). Choose another language or leave it automatic.")
+		}
+		guard let recognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(), recognizer.isAvailable else {
+			fail(forcedLanguage.map { "Speech recognition is not available for \($0)." } ?? "Speech recognition is not available for your language.")
 		}
 		request.shouldReportPartialResults = true
-		request.taskHint = .dictation
 		if #available(macOS 13, *) { request.addsPunctuation = true }
-		request.requiresOnDeviceRecognition = true
+		if recognizer.supportsOnDeviceRecognition {
+			request.requiresOnDeviceRecognition = true
+		} else if CommandLine.arguments.contains("--on-device-only") {
+			fail("On-device speech recognition is unavailable for this language. Choose a downloaded model in Settings → Dictation.")
+		}
 
 		let input = engine.inputNode
 		let format = input.outputFormat(forBus: 0)
-		guard format.sampleRate > 0, format.channelCount > 0 else { fail("No microphone found.", error: "microphone") }
+		guard format.sampleRate > 0, format.channelCount > 0 else { fail("No microphone found.") }
 		let request = self.request
 		input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
 			request.append(buffer)
 		}
-		tapped = true
 		// The tap hands over about 100 ms at a time, too late for the meter. A sink
 		// node runs every render cycle, so levels leave within a few milliseconds.
 		let sink = AVAudioSinkNode { _, frameCount, audio in
@@ -87,15 +104,14 @@ final class Dictation {
 				} else if error != nil {
 					// Stopping with no speech also ends here; keep whatever was heard.
 					if self.stopping { finish(["type": "end", "text": self.text], code: 0) }
-					fail("Dictation stopped.")
+					fail(error?.localizedDescription ?? "Dictation stopped.")
 				}
 			}
 		}
 
 		engine.prepare()
-		do { try engine.start() } catch { fail("Could not start the microphone.", error: "microphone") }
+		do { try engine.start() } catch { fail("Could not start the microphone.") }
 		emit(["type": "listening"])
-		DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in self?.stop() }
 	}
 
 	// The recognizer reports one utterance at a time: partial results while it
@@ -133,12 +149,9 @@ final class Dictation {
 		stopping = true
 		// Stopped before access was granted and listening began: nothing to finish.
 		guard task != nil else { finish(["type": "end", "text": ""], code: 0) }
-		engine.stop()
-		if tapped {
-			engine.inputNode.removeTap(onBus: 0)
-			tapped = false
-		}
 		emit(["type": "finishing"])
+		engine.stop()
+		engine.inputNode.removeTap(onBus: 0)
 		request.endAudio()
 		DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
 			finish(["type": "end", "text": self?.text ?? ""], code: 0)
@@ -149,7 +162,7 @@ final class Dictation {
 // macOS asks the responsible process (the app or terminal that launched AO)
 // for speech and microphone access, and kills the helper when that process
 // has no usage strings. Relaunch once so the helper is responsible for itself
-// and macOS reads the helper app bundle's usage strings and icon.
+// and macOS reads the usage strings embedded in this binary.
 @_silgen_name("responsibility_spawnattrs_setdisclaim")
 func responsibility_spawnattrs_setdisclaim(_ attrs: UnsafeMutablePointer<posix_spawnattr_t?>, _ disclaim: Int32) -> Int32
 
@@ -158,58 +171,55 @@ var disclaimedChild: pid_t = 0
 if getenv("AO_DICTATION_DISCLAIMED") == nil, let executable = Bundle.main.executablePath {
 	setenv("AO_DICTATION_DISCLAIMED", "1", 1)
 	var attrs: posix_spawnattr_t?
-	guard posix_spawnattr_init(&attrs) == 0 else { fail("Dictation is not available.", error: "unavailable") }
-	guard responsibility_spawnattrs_setdisclaim(&attrs, 1) == 0 else { fail("Dictation is not available.", error: "unavailable") }
-	let argv: [UnsafeMutablePointer<CChar>?] = CommandLine.arguments.map { strdup($0) } + [nil]
-	let spawned = posix_spawn(&disclaimedChild, executable, nil, &attrs, argv, environ)
-	posix_spawnattr_destroy(&attrs)
-	for argument in argv { free(argument) }
-	if spawned == 0 {
+	posix_spawnattr_init(&attrs)
+	_ = responsibility_spawnattrs_setdisclaim(&attrs, 1)
+	// Arguments such as --authorize must survive the relaunch.
+	let argv: [UnsafeMutablePointer<CChar>?] = [strdup(executable)] + CommandLine.arguments.dropFirst().map { strdup($0) } + [nil]
+	if posix_spawn(&disclaimedChild, executable, nil, &attrs, argv, environ) == 0 {
 		signal(SIGTERM) { _ in
 			kill(disclaimedChild, SIGTERM)
-			exit(0)
+			_exit(0)
 		}
 		var status: Int32 = 0
 		waitpid(disclaimedChild, &status, 0)
 		exit((status & 0x7f) == 0 ? (status >> 8) & 0xff : 1)
 	}
-	fail("Dictation is not available.", error: "unavailable")
 }
 
-let args = CommandLine.arguments
-guard args.count == 3, ["--probe", "--record"].contains(args[1]),
-	let identifier = dictationLocaleIdentifier(requested: args[2], supported: SFSpeechRecognizer.supportedLocales().map(\.identifier), preferred: Locale.current.identifier),
-	let recognizer = SFSpeechRecognizer(locale: Locale(identifier: identifier)),
-	recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else {
-	fail("Speech recognition is not available for your language.", error: "unavailable")
-}
-let speechPermission = SFSpeechRecognizer.authorizationStatus()
-let microphonePermission = AVCaptureDevice.authorizationStatus(for: .audio)
-if speechPermission == .denied || speechPermission == .restricted || microphonePermission == .denied || microphonePermission == .restricted {
-	fail("Allow Speech Recognition and Microphone access for Orchestrator in System Settings > Privacy & Security.", error: "permission")
-}
-if args[1] == "--probe" {
-	finish(["type": "listening"], code: 0)
-}
+let dictation = Dictation()
 
-let dictation = Dictation(recognizer)
-
-Thread.detachNewThread {
-	while let line = readLine() {
-		if line == "cancel" { exit(0) }
-		if line == "stop" { break }
-	}
-	DispatchQueue.main.async { dictation.stop() }
-}
-
-SFSpeechRecognizer.requestAuthorization { status in
-	guard status == .authorized else {
-		fail("Allow Speech Recognition for Orchestrator in System Settings > Privacy & Security.", error: "permission")
-	}
-	AVCaptureDevice.requestAccess(for: .audio) { granted in
-		guard granted else {
-			fail("Allow Microphone access for Orchestrator in System Settings > Privacy & Security.", error: "permission")
+/// Asks macOS for speech recognition, then microphone access. Each prompt only
+/// appears while its answer is still undecided, so once both are granted this
+/// returns at once. `nil` means both were granted.
+func requestAccess(_ completion: @escaping (String?) -> Void) {
+	SFSpeechRecognizer.requestAuthorization { status in
+		guard status == .authorized else {
+			completion("Allow Speech Recognition for Orchestrator in System Settings > Privacy & Security.")
+			return
 		}
+		AVCaptureDevice.requestAccess(for: .audio) { granted in
+			completion(granted ? nil : "Allow Microphone access for Orchestrator in System Settings > Privacy & Security.")
+		}
+	}
+}
+
+if CommandLine.arguments.contains("--authorize") {
+	requestAccess { message in
+		var event: [String: Any] = ["type": "authorization", "granted": message == nil]
+		if let message { event["message"] = message }
+		finish(event, code: 0)
+	}
+} else {
+	Thread.detachNewThread {
+		while let line = readLine() {
+			if line == "cancel" { exit(0) }
+			if line == "stop" { break }
+		}
+		DispatchQueue.main.async { dictation.stop() }
+	}
+
+	requestAccess { message in
+		if let message { fail(message) }
 		DispatchQueue.main.async { dictation.start() }
 	}
 }

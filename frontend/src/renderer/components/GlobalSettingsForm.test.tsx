@@ -42,6 +42,8 @@ vi.mock("./settings/DefaultCloudSandboxRow", () => ({
 	DefaultCloudSandboxSection: () => <div data-testid="default-cloud-sandbox-section" />,
 }));
 
+vi.mock("./settings/DictationSection", () => ({ DictationSection: () => <div data-testid="dictation-section" /> }));
+
 // The real section polls the daemon's /computer-use routes; ComputerUseSection.test covers it.
 vi.mock("./settings/ComputerUseSection", () => ({
 	ComputerUseSection: () => <div data-testid="computer-use-section" />,
@@ -282,7 +284,7 @@ beforeEach(async () => {
 		saving: false,
 		saveError: false,
 	});
-	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, windowTranslucency: false, chatSendKeyMode: "enter", chatFollowUpMode: "queue", navigationGestures: true });
+	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, dictation: false, windowTranslucency: false, chatSendKeyMode: "enter", chatFollowUpMode: "queue", navigationGestures: true });
 	useTopbarTabsStore.setState({ overflow: "scroll", density: "comfortable", colorCoding: false });
 	for (const key of [TOPBAR_TABS_STORAGE_KEYS.overflow, TOPBAR_TABS_STORAGE_KEYS.density, TOPBAR_TABS_STORAGE_KEYS.colorCoding]) {
 		window.localStorage.removeItem(key);
@@ -314,6 +316,12 @@ describe("GlobalSettingsForm", () => {
 			opens_orchestrator: true,
 			source: "settings",
 		});
+	});
+
+	it("shows the Dictation page without Developer Mode", () => {
+		useUiStore.setState({ developerMode: false, dictation: true });
+		renderForm("dictation");
+		expect(screen.getByTestId("dictation-section")).toBeInTheDocument();
 	});
 
 	it("saves the navigation gestures switch", async () => {

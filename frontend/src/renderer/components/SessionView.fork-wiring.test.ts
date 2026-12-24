@@ -21,7 +21,7 @@ describe("SessionView keeps the fork's wiring", () => {
 		["pane preview component", "SessionPanePreview", 3],
 		["on-demand inspector open state", "readInspectorOpen", 2],
 		["inspector visibility context", "InspectorPanelVisibleContext", 2],
-		["unsaved draft risk publishing", "publishVisibleDraftRisk", 2],
+		["unsaved draft risk publishing (upstream window registry)", "getWindowChatDraftRisks", 2],
 		["file draft store", "file-draft-store", 1],
 	])("%s (%s)", (_label, marker, minimum) => {
 		expect(count(marker)).toBeGreaterThanOrEqual(minimum);

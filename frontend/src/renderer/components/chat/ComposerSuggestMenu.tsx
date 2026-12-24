@@ -18,7 +18,8 @@
  */
 
 import { useEffect, useRef, type ReactNode } from "react";
-import { Box, Chat, ChevronLeft, ChevronRight, Folder, GitPullRequest, Loader2, Minimize2, Package, Users } from "@/components/app-icons";
+import { Box, Chat, ChevronLeft, ChevronRight, CircleAlert, Folder, GitPullRequest, Loader2, Minimize2, Package, Users } from "@/components/app-icons";
+import { Button } from "../ui/button";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
@@ -45,6 +46,7 @@ export function ComposerSuggestMenu({
 	highlighted,
 	onPick,
 	loadingNote,
+	failedNote,
 }: {
 	/** Shared with the editor's `aria-controls`, so the pairing is announced. */
 	id: string;
@@ -57,6 +59,11 @@ export function ComposerSuggestMenu({
 	 * it can stand alone while nothing matches yet without taking Enter.
 	 */
 	loadingNote?: string;
+	/**
+	 * The candidates could not be read. Shown in the note's place, without the
+	 * spinner, with the reason and a way to ask again.
+	 */
+	failedNote?: { text: string; retryLabel: string; onRetry?: () => void };
 }) {
 	const list = useRef<HTMLUListElement>(null);
 	const previousHighlighted = useRef(highlighted);
@@ -77,7 +84,7 @@ export function ComposerSuggestMenu({
 		row?.scrollIntoView({ block: "nearest" });
 	}, [highlighted, items]);
 
-	if (items.length === 0 && !loadingNote) return null;
+	if (items.length === 0 && !loadingNote && !failedNote) return null;
 
 	return (
 		<div
@@ -106,6 +113,22 @@ export function ComposerSuggestMenu({
 				</ul>
 			) : null}
 
+			{failedNote && !loadingNote ? (
+				<div
+					className={cn(
+						"flex min-h-8 items-center gap-2 py-1 pl-2 text-xs text-muted-foreground",
+						items.length > 0 && "mt-1 border-t border-border",
+					)}
+				>
+					<CircleAlert aria-hidden="true" className="size-icon-xs shrink-0 text-destructive" />
+					<span role="status" className="min-w-0 flex-1">{failedNote.text}</span>
+					{failedNote.onRetry ? (
+						<Button type="button" variant="ghost" size="xs" className="shrink-0" onClick={failedNote.onRetry}>
+							{failedNote.retryLabel}
+						</Button>
+					) : null}
+				</div>
+			) : null}
 			{loadingNote ? (
 				<p
 					role="status"
@@ -125,7 +148,6 @@ export function ComposerSuggestMenu({
 function MenuRow({ id, item, kind, active, onPick }: { id: string; item: Suggestion; kind: TriggerKind; active: boolean; onPick: (value: string) => void }) {
 	const { t } = useTranslation();
 	const opens = Boolean(item.opens) && !item.back;
-	const badge = displayBadge(item.badge);
 	return (
 		<Pressable
 			tabIndex={-1}
@@ -164,7 +186,6 @@ function MenuRow({ id, item, kind, active, onPick }: { id: string; item: Suggest
 				{item.skill?.trustState ? <span className="shrink-0 text-caption text-muted-foreground">{t(item.skill.trustState === "approved" ? "library.approved" : item.skill.trustState === "native_unverified" ? "library.nativeUnverified" : item.skill.trustState === "revoked" ? "library.revoked" : "library.unapproved")}</span> : null}
 				{item.disabled ? <span className="shrink-0 text-caption text-muted-foreground">{t("library.unavailable", { reason: item.skill?.reasonCode || item.skill?.status })}</span> : null}
 				{item.skill?.entryId && item.token ? <span className="shrink-0 text-caption text-muted-foreground">{item.token}</span> : null}
-				{badge ? <span className="shrink-0 text-caption text-muted-foreground">{badge}</span> : null}
 			{opens ? <ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" /> : null}
 		</Pressable>
 	);
@@ -222,9 +243,4 @@ function iconFor(icon: SuggestionIcon): ReactNode {
 					return <Users className={ICON} />;
 			}
 	}
-}
-
-function displayBadge(badge?: string): string | undefined {
-	if (!badge || badge.toLowerCase() === "agent") return undefined;
-	return badge.toLowerCase() === "ao" ? "Orchestrator" : badge;
 }

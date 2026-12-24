@@ -359,7 +359,7 @@ test("both build modes use owned configuration and preserve build metadata", asy
 		assert.ok(pack.args.includes("agent-browser@0.38.1"));
 		assert.equal(pack.options.env.npm_config_userconfig, steps[0].options.env.npm_config_userconfig);
 		assert.equal(pack.options.env.npm_config_globalconfig, steps[0].options.env.npm_config_globalconfig);
-		const prerequisites = packagingSteps(JSON.parse(await readFile(path.join(repoRoot, "frontend/package.json"), "utf8")));
+		const prerequisites = packagingSteps(JSON.parse(await readFile(path.join(repoRoot, "frontend/package.json"), "utf8")), await readFile(path.join(repoRoot, "frontend/scripts/prepare-package.mjs"), "utf8"));
 		const runs = steps.filter(({ args }) => args.includes("run"));
 		assert.deepEqual(runs.map(({ args }) => args), prerequisites.map((step) => ["--ignore-scripts", "run", step]));
 		assert.equal(steps.at(-1).command.endsWith("/electron-forge"), true);
@@ -377,14 +377,19 @@ test("both build modes use owned configuration and preserve build metadata", asy
 test("packaging prerequisites derive new steps in source order and reject unsupported shell syntax", async (t) => {
 	const pkg = JSON.parse(await readFile(path.join(repoRoot, "frontend/package.json"), "utf8"));
 	assert.equal(pkg.scripts.prepackage, pkg.scripts.premake);
-	assert.deepEqual(packagingSteps(pkg), ["build:daemon", "build:browser-extension", "build:tmux", "browser-runtime:prepare", "cloudflared:prepare", "build:acp-runtime"]);
-	const scripts = { ...pkg.scripts, "build:future-resource": "node future.mjs", prepackage: `${pkg.scripts.prepackage} && npm run build:future-resource` };
+	const prepare = await readFile(path.join(repoRoot, "frontend/scripts/prepare-package.mjs"), "utf8");
+	assert.deepEqual(packagingSteps(pkg, prepare), ["build:daemon", "build:browser-extension", "build:tmux", "browser-runtime:prepare", "cloudflared:prepare", "build:acp-runtime"]);
+	// A step added to the desktop task list is picked up in source order and must be a real npm script.
+	const prepareWithFuture = prepare.replace('{ name: "build:acp-runtime", script: "build-acp-runtime.mjs" },', '{ name: "build:acp-runtime", script: "build-acp-runtime.mjs" },\n\t{ name: "build:future-resource", script: "future.mjs" },');
+	assert.notEqual(prepareWithFuture, prepare);
+	const scripts = { ...pkg.scripts, "build:future-resource": "node future.mjs" };
+	assert.throws(() => packagingSteps({ scripts: pkg.scripts }, prepareWithFuture), /prerequisite/);
 	for (const publicMode of [false, true]) {
-		const f = await makeBuildFixture(t, { frontendScripts: scripts });
+		const f = await makeBuildFixture(t, { frontendScripts: scripts, preparePackageSource: prepareWithFuture });
 		await f.run(publicMode ? ["--public-registry"] : []);
-		assert.deepEqual(f.calls.filter(({ command, args }) => command === "npm" && args.includes("run")).map(({ args }) => args.at(-1)), packagingSteps({ scripts }));
+		assert.deepEqual(f.calls.filter(({ command, args }) => command === "npm" && args.includes("run")).map(({ args }) => args.at(-1)), packagingSteps({ scripts }, prepareWithFuture));
 	}
-	for (const prepackage of [undefined, "", "npm run absent", "npm run build:daemon; echo unsafe", "npm run build:daemon || true", "npm run build:daemon --registry=foreign", "npm run build:daemon &&", "node ./scripts/new-helper.mjs"]) {
+	for (const prepackage of [undefined, "", "npm run absent", "npm run build:daemon; echo unsafe", "npm run build:daemon || true", "npm run build:daemon --registry=foreign", "npm run build:daemon &&", "node ./scripts/new-helper.mjs", "node ./scripts/prepare-package.mjs"]) {
 		assert.throws(() => packagingSteps({ scripts: { ...pkg.scripts, prepackage } }), /prerequisite/);
 	}
 });
@@ -409,8 +414,8 @@ test("packaging resource inventory stays covered by prerequisites and Forge nati
 	const inventory = forge.match(/export function extraResourcesForPlatform\([\s\S]*?return \[([\s\S]*?)\n\t\];/)[1];
 	assert.deepEqual([...inventory.matchAll(/"([^"]+)"/g)].map((match) => match[1]), [
 		"daemon", "browser-extension", "agent-browser", "resources/acp-runtime",
-		"darwin", "update-helper", "wake-helper", "cloudflared", "assets/mac/en.lproj",
-		"darwin", "win32", "dictation-helper", "darwin", "assets/Assets.car", "darwin", "linux", "tmux",
+		"darwin", "update-helper", "wake-helper", "dictation-helper", "cloudflared", "assets/mac/en.lproj", "win32", "dictation-helper",
+		"darwin", "assets/Assets.car", "darwin", "linux", "tmux",
 		"assets/icon.png", "assets/icon.ico", "assets/trayIconTemplate.png", "assets/trayIconTemplate@2x.png",
 		"assets/trayAwakeIconTemplate.png", "assets/trayAwakeIconTemplate@2x.png", "assets/trayAwakeIcon.LICENSE", "app-update.yml",
 	], "Review any new Forge resource and its producer in the custom build");

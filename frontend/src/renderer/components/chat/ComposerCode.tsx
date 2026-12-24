@@ -30,60 +30,60 @@ type SerializedComposerCode = Spread<{ kind: "inline" | "fenced" }, SerializedEl
 export const COMPOSER_CODE_LANGUAGE_TAG = "ao:composer-code-language";
 
 export class ComposerCodePlaceholderNode extends DecoratorNode<null> {
-	static getType(): string {
+	static override getType(): string {
 		return "composer-code-placeholder";
 	}
-	static clone(node: ComposerCodePlaceholderNode): ComposerCodePlaceholderNode {
+	static override clone(node: ComposerCodePlaceholderNode): ComposerCodePlaceholderNode {
 		return new ComposerCodePlaceholderNode(node.__key);
 	}
-	static importJSON(): ComposerCodePlaceholderNode {
+	static override importJSON(): ComposerCodePlaceholderNode {
 		return new ComposerCodePlaceholderNode();
 	}
-	exportJSON() {
+	override exportJSON() {
 		return { type: ComposerCodePlaceholderNode.getType(), version: 1 };
 	}
-	getTextContent(): string {
+	override getTextContent(): string {
 		return "";
 	}
-	createDOM(): HTMLElement {
+	override createDOM(): HTMLElement {
 		return document.createElement("br");
 	}
-	updateDOM(): boolean {
+	override updateDOM(): boolean {
 		return false;
 	}
-	isInline(): boolean {
+	override isInline(): boolean {
 		return true;
 	}
-	isKeyboardSelectable(): boolean {
+	override isKeyboardSelectable(): boolean {
 		return false;
 	}
-	decorate(): null {
+	override decorate(): null {
 		return null;
 	}
 }
 
 export class ComposerCodeNode extends ElementNode {
 	__kind: "inline" | "fenced";
-	static getType(): string {
+	static override getType(): string {
 		return "composer-code";
 	}
-	static clone(node: ComposerCodeNode): ComposerCodeNode {
+	static override clone(node: ComposerCodeNode): ComposerCodeNode {
 		return new ComposerCodeNode(node.__kind, node.__key);
 	}
 	constructor(kind: "inline" | "fenced" = "inline", key?: NodeKey) {
 		super(key);
 		this.__kind = kind;
 	}
-	static importJSON(value: SerializedComposerCode): ComposerCodeNode {
+	static override importJSON(value: SerializedComposerCode): ComposerCodeNode {
 		return new ComposerCodeNode(value.kind).updateFromJSON(value);
 	}
-	exportJSON(): SerializedComposerCode {
+	override exportJSON(): SerializedComposerCode {
 		return { ...super.exportJSON(), kind: this.__kind };
 	}
-	isInline(): boolean {
+	override isInline(): boolean {
 		return true;
 	}
-	createDOM(_config: EditorConfig): HTMLElement {
+	override createDOM(_config: EditorConfig): HTMLElement {
 		const dom = document.createElement("span");
 		dom.className = this.__kind === "fenced" ? "chat-composer-code-block" : "chat-composer-inline-code";
 		if (this.__kind === "fenced") {
@@ -106,12 +106,12 @@ export class ComposerCodeNode extends ElementNode {
 		}
 		return dom;
 	}
-	getDOMSlot(dom: HTMLElement) {
+	override getDOMSlot(dom: HTMLElement) {
 		if (this.__kind !== "fenced") return super.getDOMSlot(dom);
 		const body = dom.children[1] as HTMLElement;
 		return super.getDOMSlot(dom).withElement(body).withBefore(body.lastChild);
 	}
-	updateDOM(): boolean {
+	override updateDOM(): boolean {
 		return false;
 	}
 }

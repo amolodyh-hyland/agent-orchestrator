@@ -76,7 +76,7 @@ func TestWriteSessionDetails_ShowsEffectivePermissions(t *testing.T) {
 	cmd := &cobra.Command{}
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	if err := writeSessionDetails(cmd, sessionDTO{ID: "demo-1", Status: "working", Permissions: "auto"}); err != nil {
+	if err := writeSessionDetails(cmd, sessionDTO{ID: "demo-1", Status: "working", Permissions: "auto"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "permissions: auto\n") {
@@ -84,7 +84,7 @@ func TestWriteSessionDetails_ShowsEffectivePermissions(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := writeSessionDetails(cmd, sessionDTO{ID: "demo-1", Status: "working"}); err != nil {
+	if err := writeSessionDetails(cmd, sessionDTO{ID: "demo-1", Status: "working"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out.String(), "permissions:") {

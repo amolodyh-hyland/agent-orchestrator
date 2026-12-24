@@ -7,10 +7,9 @@ import type { DictationTransport } from "./dictation-ipc";
 function setup() {
 	const listeners = new Set<(event: DictationMessage) => void>();
 	const transport: DictationTransport = {
-		start: vi.fn(async (_run: number, _locale?: string) => true),
+		start: vi.fn(async (_run: number) => true),
 		stop: vi.fn(async () => undefined),
 		cancel: vi.fn(async () => undefined),
-		availability: vi.fn(async () => ({ available: true as const })),
 		onEvent: (listener) => {
 			listeners.add(listener);
 			return () => listeners.delete(listener);
@@ -35,7 +34,7 @@ describe("createDictationController", () => {
 		emit({ type: "end", text: "hello there" });
 
 		expect(surface.onText).toHaveBeenLastCalledWith("hello there");
-		expect(surface.onEnd).toHaveBeenCalledWith(true, "result");
+		expect(surface.onEnd).toHaveBeenCalledWith(true);
 		expect(controller.phase).toBe("idle");
 		expect(listeners.size).toBe(0);
 	});
@@ -63,26 +62,18 @@ describe("createDictationController", () => {
 		controller.start();
 		emit(event);
 		expect(controller.phase).toBe("idle");
-		expect(surface.onError).toHaveBeenCalledWith(message, event.type === "error" ? undefined : "failed");
-		expect(surface.onEnd).toHaveBeenCalledWith(true, "failed");
+		expect(surface.onError).toHaveBeenCalledWith(message);
 	});
 
-	it("ends the run quietly when main refuses to start it", async () => {
+	it.each([
+		["refuses", async () => false],
+		["fails", async () => { throw new Error("no handler"); }],
+	])("ends the run when main %s to start it", async (_name, answer) => {
 		const { controller, surface, transport } = setup();
-		vi.mocked(transport.start).mockImplementationOnce(async () => false);
+		vi.mocked(transport.start).mockImplementationOnce(answer);
 		controller.start();
 		await vi.waitFor(() => expect(controller.phase).toBe("idle"));
-		expect(surface.onEnd).toHaveBeenCalledWith(true, "refused");
-		expect(surface.onError).not.toHaveBeenCalled();
-	});
-
-	it("ends the run and reports a failure when the start call itself fails", async () => {
-		const { controller, surface, transport } = setup();
-		vi.mocked(transport.start).mockImplementationOnce(async () => { throw new Error("no handler"); });
-		controller.start();
-		await vi.waitFor(() => expect(controller.phase).toBe("idle"));
-		expect(surface.onEnd).toHaveBeenCalledWith(true, "failed");
-		expect(surface.onError).toHaveBeenCalledWith("Dictation could not start.", "failed");
+		expect(surface.onEnd).toHaveBeenCalledWith(true);
 	});
 
 	it("does not let a late refusal end the run started after it", async () => {
@@ -101,7 +92,7 @@ describe("createDictationController", () => {
 		const { controller, emit, surface, transport } = setup();
 		controller.start();
 		emit({ type: "superseded" });
-		expect(surface.onEnd).toHaveBeenCalledWith(true, "superseded");
+		expect(surface.onEnd).toHaveBeenCalledWith(true);
 		expect(surface.onError).not.toHaveBeenCalled();
 		expect(transport.cancel).not.toHaveBeenCalled();
 	});
@@ -123,49 +114,5 @@ describe("createDictationController", () => {
 		expect(transport.cancel).toHaveBeenCalledTimes(2);
 		expect(surface.onEnd).toHaveBeenCalledTimes(1);
 		expect(controller.phase).toBe("idle");
-	});
-
-	it("passes the locale to main, and none when the surface names none", () => {
-		const { controller, transport } = setup();
-		controller.start("fr-FR");
-		expect(transport.start).toHaveBeenLastCalledWith(expect.any(Number), "fr-FR");
-		controller.halt();
-		controller.start();
-		expect(transport.start).toHaveBeenLastCalledWith(expect.any(Number), undefined);
-	});
-
-	it("reports the error code the engine named", () => {
-		const { controller, emit, surface } = setup();
-		controller.start();
-		emit({ type: "error", message: "Dictation needs permission.", code: "permission" });
-		expect(surface.onError).toHaveBeenCalledWith("Dictation needs permission.", "permission");
-	});
-
-	it("keeps the words of a failed run by default, and removes them when the surface asks", () => {
-		const keeping = setup();
-		keeping.controller.start();
-		keeping.emit({ type: "error", message: "failed" });
-		expect(keeping.surface.onEnd).toHaveBeenCalledWith(true, "failed");
-
-		const listeners = new Set<(event: DictationMessage) => void>();
-		const transport: DictationTransport = {
-			start: vi.fn(async () => true), stop: vi.fn(async () => undefined), cancel: vi.fn(async () => undefined),
-			availability: vi.fn(async () => ({ available: true as const })),
-			onEvent: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
-		};
-		const surface = { onPhase: vi.fn(), onText: vi.fn(), onEnd: vi.fn(), onError: vi.fn(), keepOnError: false };
-		const controller = createDictationController(transport, surface);
-		controller.start();
-		const run = vi.mocked(transport.start).mock.calls.at(-1)?.[0] as number;
-		for (const listener of [...listeners]) listener({ type: "error", message: "failed", run });
-		expect(surface.onEnd).toHaveBeenCalledWith(false, "failed");
-		expect(surface.onError).toHaveBeenCalledWith("failed", undefined);
-	});
-
-	it("reports how a halted run ended", () => {
-		const { controller, surface } = setup();
-		controller.start();
-		controller.halt(false);
-		expect(surface.onEnd).toHaveBeenCalledWith(false, "halted");
 	});
 });

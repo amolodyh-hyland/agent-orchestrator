@@ -29,7 +29,7 @@ func TestValidateSpawnEffort(t *testing.T) {
 		{name: "copilot unsupported", harness: domain.HarnessCopilot, effort: "ultra", wantErr: true, wantMessage: "low, medium, high, xhigh, max"},
 		{name: "gemini unsupported", harness: domain.HarnessGemini, effort: "high", wantErr: true, wantMessage: `harness "gemini"`, wantList: "codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, and open-interpreter"},
 		{name: "cursor unsupported", harness: domain.HarnessCursor, effort: "high", wantErr: true, wantMessage: `harness "cursor"`, wantList: "codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, and open-interpreter"},
-		{name: "opencode unsupported", harness: domain.HarnessOpenCode, effort: "high", wantErr: true, wantMessage: `harness "opencode"`, wantList: "codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, and open-interpreter"},
+		{name: "opencode passes offline", harness: domain.HarnessOpenCode, effort: "high"}, // its effort depends on the session mode
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

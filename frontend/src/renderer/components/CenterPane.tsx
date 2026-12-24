@@ -39,7 +39,6 @@ import { ShellTerminalTab } from "./ShellTerminalTab";
 import { TerminalTabFrame, terminalTabRenameInputClassName } from "./TerminalTabFrame";
 import { TerminalPane } from "./TerminalPane";
 import { SessionTopbarPortal } from "./SessionTopbarPortal";
-import { BotSessionCrumb } from "./bots/BotSessionCrumb";
 import { TopbarToolbar } from "./topbar-tabs/TopbarToolbar";
 import type { SessionTabActions } from "./topbar-tabs/TopbarTab";
 import { RemoteSessionTabAction } from "./topbar-tabs/RemoteSessionTabAction";
@@ -47,6 +46,7 @@ import { beginPaneTabDrag } from "../lib/pane-drag";
 import { SESSION_TAB_KEY } from "../lib/pane-split";
 import { useSplitCloseFocused, useSplitHiddenTabKeys } from "./split-pane-context";
 import { TabContextMenu, TabMenuSpecContext, type TabMenuSpec } from "./TabContextMenu";
+import { SessionOwnerCrumb } from "./SessionOwnerCrumb";
 
 type CenterPaneProps = {
 	session?: WorkspaceSession;
@@ -631,7 +631,7 @@ export function CenterPane({
 	) : null;
 	const terminalTopbar = (
 		<TopbarToolbar
-			leading={<BotSessionCrumb botId={session?.botId} ownerName={session?.ownerName} session={session} />}
+			leading={<SessionOwnerCrumb ownerName={session?.ownerName} session={session} />}
 			fullscreen={isFullscreen}
 			actions={
 				<>

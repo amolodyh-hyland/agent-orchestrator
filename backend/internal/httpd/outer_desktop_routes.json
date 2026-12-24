@@ -167,6 +167,10 @@
     "mode": "held",
     "operation": "native_only"
   },
+  "DELETE /api/v1/task-preparations/{token}/agent": {
+    "mode": "held",
+    "operation": "native_only"
+  },
   "DELETE /api/v1/webhook": {
     "mode": "held",
     "operation": "native_only"
@@ -307,8 +311,16 @@
     "mode": "confirm",
     "operation": "native_only"
   },
+  "PATCH /api/v1/settings/notifications-revamp": {
+    "mode": "confirm",
+    "operation": "native_only"
+  },
   "PATCH /api/v1/settings/orchestrator-mode": {
     "mode": "held",
+    "operation": "native_only"
+  },
+  "PATCH /api/v1/settings/orchestrator-notifications": {
+    "mode": "confirm",
     "operation": "native_only"
   },
   "PATCH /api/v1/settings/session-interface": {
@@ -579,6 +591,10 @@
     "mode": "held",
     "operation": "native_only"
   },
+  "POST /api/v1/cloud-spawns": {
+    "mode": "held",
+    "operation": "native_only"
+  },
   "POST /api/v1/computer-use/call": {
     "mode": "confirm",
     "operation": "native_only"
@@ -653,6 +669,10 @@
   },
   "POST /api/v1/devices/wireless-pairings": {
     "mode": "held",
+    "operation": "native_only"
+  },
+  "POST /api/v1/dictation": {
+    "mode": "confirm",
     "operation": "native_only"
   },
   "POST /api/v1/import": {
@@ -1499,7 +1519,15 @@
     "mode": "confirm",
     "operation": "session.scoped"
   },
+  "PUT /api/v1/settings/standalone-default": {
+    "mode": "confirm",
+    "operation": "native_only"
+  },
   "PUT /api/v1/share-links": {
+    "mode": "held",
+    "operation": "native_only"
+  },
+  "PUT /api/v1/task-preparations/{token}/agent": {
     "mode": "held",
     "operation": "native_only"
   },

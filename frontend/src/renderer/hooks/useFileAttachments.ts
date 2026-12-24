@@ -808,6 +808,10 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		() => pendingReadsRef.current.size > 0 || sharedAttachmentPending(initialKey),
 		[initialKey],
 	);
+	const hasPendingWork = useCallback(
+		() => queuedAddsRef.current > 0 || pendingReadsRef.current.size > 0 || sharedAttachmentPending(initialKey),
+		[initialKey],
+	);
 
 	return {
 		attachments,
@@ -826,5 +830,6 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		toSettledPayload,
 		attachmentSignature,
 		hasPendingReads,
+		hasPendingWork,
 	};
 }

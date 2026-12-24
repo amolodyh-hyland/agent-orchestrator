@@ -12,7 +12,7 @@ import { machoHasX86_64Slice } from "./makers/macho-archs";
 import MakerAppImage from "./makers/maker-appimage";
 import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { MULTICA_DESKTOP_STAGE_DIR, stageMulticaDesktop } from "./scripts/stage-multica-desktop.mjs";
@@ -133,6 +133,36 @@ export function multicaNoticeDir(env: NodeJS.ProcessEnv = process.env): string |
 	return env.AO_MULTICA_NOTICE_DIR?.trim() || undefined;
 }
 
+function runHelperBuild(script: string, arch: string, label: string): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const child = spawn(process.execPath, [path.resolve(script), "--arch", arch], { stdio: "inherit" });
+		child.on("error", reject);
+		child.on("close", (code, signal) => {
+			if (code === 0) resolve();
+			else reject(new Error(`${label} failed (${code ?? signal})`));
+		});
+	});
+}
+
+function macHelpersPresent(arch: string): boolean {
+	const cpu = arch === "arm64" ? "arm64" : arch === "x64" ? "x86_64" : undefined;
+	if (!cpu) return false;
+	const binaries = [
+		"update-helper/ao-update-progress",
+		"wake-helper/ao-wake",
+		"dictation-helper/Orchestrator.app/Contents/MacOS/Orchestrator",
+	];
+	if (!binaries.every((rel) => existsSync(path.resolve(rel)))) return false;
+	for (const rel of binaries) {
+		const check = spawnSync("lipo", ["-archs", path.resolve(rel)], { encoding: "utf8" });
+		if (check.status !== 0 || !check.stdout.trim().split(/\s+/).includes(cpu)) return false;
+	}
+	const seal = spawnSync("codesign", ["--verify", "--strict", path.resolve("dictation-helper/Orchestrator.app")], {
+		stdio: "ignore",
+	});
+	return seal.status === 0;
+}
+
 export function extraResourcesForPlatform(
 	platform: NodeJS.Platform,
 	bundleMultica = multicaDesktopOutDir() !== undefined,
@@ -146,8 +176,9 @@ export function extraResourcesForPlatform(
 		"resources/acp-runtime",
 		...(bundleMultica ? [MULTICA_DESKTOP_STAGE_DIR, UPDATES_DISABLED_MARKER] : []),
 		...(bundleMulticaCli ? [MULTICA_CLI_STAGE_DIR] : []),
-		...(platform === "darwin" ? ["update-helper", "wake-helper", "cloudflared", "assets/mac/en.lproj"] : []),
-		...(platform === "darwin" || platform === "win32" ? ["dictation-helper"] : []),
+		...(platform === "darwin" ? ["update-helper", "wake-helper", "dictation-helper", "cloudflared", "assets/mac/en.lproj"] : []),
+		// The Windows built-in recognizer (ao-dictation.exe), an engine choice beside upstream's downloaded models.
+		...(platform === "win32" ? ["dictation-helper"] : []),
 		// macOS 26+ Liquid Glass app icon (CFBundleIconName below), precompiled
 		// from assets/brand/AO.icon by scripts/generate-brand-assets.swift.
 		...(platform === "darwin" ? ["assets/Assets.car"] : []),
@@ -271,8 +302,19 @@ const ACP_RUNTIME_NODE_ENTITLEMENTS = [
 	"com.apple.security.cs.allow-unsigned-executable-memory",
 ];
 
+// The dictation helper records the microphone itself, and the hardened runtime
+// blocks audio input without this entitlement. Its disclaim only helps dev and
+// terminal launches: signed and nested here, macOS checks the app's usage
+// strings instead (see extendInfo). osx-sign signs its executable, then its bundle.
+const DICTATION_HELPER_PATHS = [
+	"/Contents/Resources/dictation-helper/Orchestrator.app",
+	"/Contents/Resources/dictation-helper/Orchestrator.app/Contents/MacOS/Orchestrator",
+];
+// Fork policy: dictation is on-device speech recognition, so the helper also keeps the speech-recognition entitlement.
+const DICTATION_HELPER_ENTITLEMENTS = ["com.apple.security.device.audio-input", "com.apple.security.personal-information.speech-recognition"];
+
 export function macSignOptionsForFile(filePath: string): { entitlements?: string[] } {
-	if (filePath.endsWith("/dictation-helper/Orchestrator.app") || filePath.endsWith("/dictation-helper/Orchestrator.app/Contents/MacOS/Orchestrator")) return { entitlements: ["com.apple.security.device.audio-input", "com.apple.security.personal-information.speech-recognition"] };
+	if (DICTATION_HELPER_PATHS.some((helper) => filePath.endsWith(helper))) return { entitlements: DICTATION_HELPER_ENTITLEMENTS };
 	if (!filePath.endsWith(ACP_RUNTIME_NODE_PATH)) return {};
 	// Fail closed: an unreadable or unparseable binary throws out of
 	// optionsForFile and aborts the signing pass. Never fall back to
@@ -409,19 +451,18 @@ const config: ForgeConfig = {
 				verifyMulticaCliResources(cliStageDir, platform as NodeJS.Platform);
 			}
 			await prepareNativeDependencies(platform as NodeJS.Platform, arch);
-			if (platform === "darwin" || platform === "win32") {
-				if (platform !== process.platform) throw new Error("Dictation helpers must be compiled on the target OS");
-				const dictationBuild = spawnSync(process.execPath, [path.resolve("scripts/build-dictation-helper.mjs"), "--arch", arch], { stdio: "inherit" });
-				if (dictationBuild.error) throw dictationBuild.error;
-				if (dictationBuild.status !== 0) throw new Error("Dictation helper build failed");
-			}
 			if (platform === "darwin") {
-				const helperBuild = spawnSync(process.execPath, [path.resolve("scripts/build-update-helper.mjs"), "--arch", arch], { stdio: "inherit" });
-				if (helperBuild.error) throw helperBuild.error;
-				if (helperBuild.status !== 0) throw new Error("macOS update helper build failed");
-                const wakeBuild = spawnSync(process.execPath, [path.resolve("scripts/build-wake-helper.mjs"), "--arch", arch], { stdio: "inherit" });
-                if (wakeBuild.error) throw wakeBuild.error;
-                if (wakeBuild.status !== 0) throw new Error("macOS wake helper build failed");
+				if (process.env.AO_MAC_HELPERS_CACHED !== "1" || !macHelpersPresent(arch)) {
+					await Promise.all([
+						runHelperBuild("scripts/build-update-helper.mjs", arch, "macOS update helper build"),
+						runHelperBuild("scripts/build-wake-helper.mjs", arch, "macOS wake helper build"),
+						runHelperBuild("scripts/build-dictation-helper.mjs", arch, "macOS dictation helper build"),
+					]);
+				}
+			}
+			if (platform === "win32") {
+				if (platform !== process.platform) throw new Error("The Windows dictation helper must be compiled on Windows");
+				await runHelperBuild("scripts/build-windows-dictation-helper.mjs", arch, "Windows dictation helper build");
 			}
 			const { owner, name } = parseReleaseRepo(process.env.AO_RELEASE_REPO);
 			const yml = [
@@ -578,9 +619,9 @@ const config: ForgeConfig = {
 				// the real "agent-orchestrator.exe" (not "Agent Orchestrator.exe").
 				executableName: EXECUTABLE_NAME,
 				icon: "assets/icon.ico",
-				// Keep the installer filename unchanged. electron-builder names it
-				// after productName by default.
-				nsis: { artifactName: "Agent Orchestrator Setup ${version}.${ext}" },
+				// The maker owns the installer file name: it keeps the existing x64
+				// name and appends -arm64 for the ARM64 build, which the shared
+				// Windows update feed needs to tell the two installers apart.
 			},
 			["win32"],
 		),

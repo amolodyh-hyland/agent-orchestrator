@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLOSE_SHELL_TERMINAL_SHORTCUT_CHANNEL, APP_MENU_ACTION_CHANNEL, APP_SHORTCUT_CHANNEL, KEYBOARD_SHORTCUTS_HELP_CHANNEL, NEXT_SESSION_SHORTCUT_CHANNEL, NEXT_TAB_SHORTCUT_CHANNEL, NEW_SESSION_SHORTCUT_CHANNEL, NEW_SHELL_TERMINAL_SHORTCUT_CHANNEL, OPEN_SETTINGS_SHORTCUT_CHANNEL, PREVIOUS_SESSION_SHORTCUT_CHANNEL, PREVIOUS_TAB_SHORTCUT_CHANNEL, SET_CLOSE_SHELL_TERMINAL_SHORTCUT_ENABLED_CHANNEL } from "./shared/shortcuts";
-import { SET_CHAT_DRAFT_RISK_CHANNEL } from "./shared/chat-draft-risk";
+import {
+	CHAT_DRAFT_FLUSH_REQUEST_CHANNEL,
+	CHAT_DRAFT_FLUSH_RESULT_CHANNEL,
+	SET_CHAT_DRAFT_RISK_CHANNEL,
+} from "./shared/chat-draft-risk";
 import { OPEN_SESSION_DEEP_LINK_CHANNEL } from "./shared/deep-links";
 import {
 	MULTICA_CHECK_SERVER_CHANNEL,
@@ -50,6 +54,7 @@ await import("./preload");
 const openFolderPathBufferListener = electronMocks.listeners.get("app:openFolderPath");
 const sessionDeepLinkBufferListener = electronMocks.listeners.get(OPEN_SESSION_DEEP_LINK_CHANNEL);
 const openSettingsBufferListener = electronMocks.listeners.get(OPEN_SETTINGS_SHORTCUT_CHANNEL);
+const chatDraftFlushRequestListener = electronMocks.listeners.get(CHAT_DRAFT_FLUSH_REQUEST_CHANNEL);
 const telemetryPolicyBroadcastListener = electronMocks.listeners.get("telemetry:policyChanged");
 const rendererQueuePurgeRequestListener = electronMocks.listeners.get("telemetry:clearRendererQueues");
 const initialExposedBridge = electronMocks.exposeInMainWorld.mock.calls.find(([key]) => key === "ao")?.[1] as AoBridge | undefined;
@@ -377,6 +382,24 @@ describe("preload application shortcut bridges", () => {
 			"persistence-failed",
 			"pending-attachments",
 		], copy);
+	});
+
+	it("flushes Chat drafts on demand and replies immediately when no shell listener is mounted", () => {
+		chatDraftFlushRequestListener?.({}, 7);
+		expect(electronMocks.send).toHaveBeenCalledWith(CHAT_DRAFT_FLUSH_RESULT_CHANNEL, 7, []);
+		electronMocks.send.mockClear();
+
+		const copy = { title: "Unsaved", message: "Unsaved", detail: "Could not save", stay: "Stay", leave: "Leave" };
+		const dispose = exposedBridge().app.onChatDraftFlushRequest((requestId) => {
+			exposedBridge().app.resolveChatDraftFlush(requestId, ["persistence-failed"], copy);
+		});
+		chatDraftFlushRequestListener?.({}, 8);
+		expect(electronMocks.send).toHaveBeenCalledWith(CHAT_DRAFT_FLUSH_RESULT_CHANNEL, 8, ["persistence-failed"], copy);
+		dispose();
+
+		electronMocks.send.mockClear();
+		chatDraftFlushRequestListener?.({}, 9);
+		expect(electronMocks.send).toHaveBeenCalledWith(CHAT_DRAFT_FLUSH_RESULT_CHANNEL, 9, []);
 	});
 
 	it.each([
@@ -719,15 +742,12 @@ describe("project context link bridge", () => {
 
 it("bridges dictation over the shared transport and scopes event listener disposal", async () => {
 	const bridge = exposedBridge().dictation;
-	electronMocks.invoke.mockResolvedValue({ available: true });
-	await bridge.availability("fr");
-	expect(electronMocks.invoke).toHaveBeenLastCalledWith("dictation:availability", "fr");
 	electronMocks.invoke.mockResolvedValue(true);
-	await expect(bridge.start(7, "fr")).resolves.toBe(true);
-	expect(electronMocks.invoke).toHaveBeenLastCalledWith("dictation:start", 7, "fr");
+	await expect(bridge.start(7, { onDeviceOnly: true, language: "fr" })).resolves.toBe(true);
+	expect(electronMocks.invoke).toHaveBeenLastCalledWith("dictation:start", 7, { onDeviceOnly: true, language: "fr" });
 	electronMocks.invoke.mockResolvedValue(false);
 	await expect(bridge.start(8)).resolves.toBe(false);
-	expect(electronMocks.invoke).toHaveBeenLastCalledWith("dictation:start", 8, undefined);
+	expect(electronMocks.invoke).toHaveBeenLastCalledWith("dictation:start", 8);
 	await bridge.stop();
 	expect(electronMocks.invoke).toHaveBeenLastCalledWith("dictation:stop");
 	await bridge.cancel();

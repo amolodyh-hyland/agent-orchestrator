@@ -41,6 +41,7 @@ const postMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { POST: postMock },
+	getApiBaseUrl: () => "",
 	apiErrorMessage: (error: unknown, fallback = "Request failed") =>
 		typeof error === "object" && error !== null && "message" in error
 			? String((error as { message: unknown }).message)

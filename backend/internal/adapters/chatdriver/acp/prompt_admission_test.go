@@ -237,7 +237,7 @@ func TestACPDeferredAdmissionBoundsBlockedTransportWrite(t *testing.T) {
 				admission.RLock()
 				return admission.RUnlock, nil
 			}}
-			transport := &lockedWriteCloser{inner: notifyingPromptWriter{WriteCloser: writer, entered: entered}}
+			transport := newLockedWriteCloser(notifyingPromptWriter{WriteCloser: writer, entered: entered})
 			transport.prompt.Store(submission)
 			done := make(chan error, 1)
 			go func() { _, err := transport.Write([]byte(`{"method":"session/prompt"}`)); done <- err }()

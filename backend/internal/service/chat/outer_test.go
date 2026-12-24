@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 func outerHarness(t *testing.T) (*harness, *outer.Service) {
 	t.Helper()
 	provider := &outerEagerConversation{fakeConversation: newFakeConversation()}
-	h := newHarnessWithConversation(t, provider)
+	h := newCodexHarnessWithConversation(t, provider)
 	h.conv = provider.fakeConversation
 	return h, bindOuterHarness(t, h)
 }
@@ -102,7 +103,7 @@ func TestOuterDeferredActualWriteRechecksAuthority(t *testing.T) {
 	for _, mode := range []string{"expiry", "pause", "settings", "restart"} {
 		t.Run(mode, func(t *testing.T) {
 			provider := &outerDeferredConversation{reportDeferredConversation: &reportDeferredConversation{fakeConversation: newFakeConversation()}}
-			h := newHarnessWithConversation(t, provider)
+			h := newCodexHarnessWithConversation(t, provider)
 			h.conv = provider.fakeConversation
 			s := bindOuterHarness(t, h)
 			ctx := context.Background()
@@ -142,7 +143,7 @@ func TestOuterDeferredActualWriteRechecksAuthority(t *testing.T) {
 
 func TestOuterEagerActualWriteRechecksAfterProviderWait(t *testing.T) {
 	provider := &outerEagerConversation{fakeConversation: newFakeConversation()}
-	h := newHarnessWithConversation(t, provider)
+	h := newCodexHarnessWithConversation(t, provider)
 	h.conv = provider.fakeConversation
 	s := bindOuterHarness(t, h)
 	provider.beforeWrite = func() { h.advance(3 * time.Minute) }
@@ -219,7 +220,7 @@ func TestOuterAmbiguousWriteKeepsSingleUseReceiptAcrossRestart(t *testing.T) {
 }
 
 func TestOuterPromptSuggestionsDoNotStartBackgroundTurns(t *testing.T) {
-	h := newHarness(t)
+	h := newCodexHarness(t)
 	turnID := settledSuggestionTurn(t, h)
 	bindOuterHarness(t, h)
 	called := false
@@ -446,6 +447,21 @@ func outerSendContext(t *testing.T, h *harness, service *outer.Service, key stri
 	}
 	expected := &domain.OuterSendExpectation{BindingRevision: view.Binding.Revision, ScopeRevision: view.Binding.ScopeRevision, ControllerGeneration: view.Session.ControllerGeneration, SettingsDigest: view.Session.SettingsDigest}
 	return domain.WithOuterNativeAction(context.Background(), domain.OuterNativeAction{Operation: "outer.send", SessionID: testSession, RequestID: key, Expected: expected})
+}
+
+func TestOuterSendKeepsOverThresholdTextByteForByte(t *testing.T) {
+	h, s := outerHarness(t)
+	text := "Summarize the reports.\n" + strings.Repeat("a long outer-controlled request line ", 200)
+	const codexSpillThreshold = 1024 // the controller spills Codex text over this size
+	if len(text) <= codexSpillThreshold {
+		t.Fatalf("fixture %d bytes is not over the Codex spill threshold %d", len(text), codexSpillThreshold)
+	}
+	if _, err := s.Send(outerSendContext(t, h, s, "request-long"), text); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.conv.sentTexts(); len(got) != 1 || got[0] != text {
+		t.Fatalf("provider text changed: %d writes, first %q", len(got), got)
+	}
 }
 
 func TestOuterOnlyNativeSendCanQueueAndSubmitOnce(t *testing.T) {

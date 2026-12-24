@@ -101,6 +101,8 @@ export async function makeBuildFixture(t, options = {}) {
 	}
 	const frontendPackage = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 	await writeFile(path.join(source, "frontend/package.json"), JSON.stringify({ version: "0.13.4", scripts: options.frontendScripts ?? frontendPackage.scripts }));
+	await mkdir(path.join(source, "frontend/scripts"), { recursive: true });
+	await writeFile(path.join(source, "frontend/scripts/prepare-package.mjs"), options.preparePackageSource ?? await readFile(new URL("./prepare-package.mjs", import.meta.url), "utf8"));
 	await mkdir(path.join(source, "backend/internal/storage/sqlite/migrations"), { recursive: true });
 	await writeFile(path.join(source, "backend/internal/storage/sqlite/migrations/190_fixture.sql"), "");
 	await writeFile(path.join(source, "backend/go.mod"), `replace github.com/multica-ai/multica/server => github.com/amolodyh-hyland/multica/server v0.0.0-20261127074222-${fixtureMulticaRevision.slice(0, 12)}\n`);

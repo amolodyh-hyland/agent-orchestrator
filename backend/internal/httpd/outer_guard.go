@@ -486,4 +486,11 @@ var outerMutationManifest = map[string]string{
 	"POST /api/v1/system/github-auth/terminal":                                                         "native_only",
 	"POST /api/v1/system/install/{target}":                                                             "native_only",
 	"DELETE /api/v1/task-preparations/{token}":                                                         "native_only",
+	"POST /api/v1/cloud-spawns":                                                                        "native_only",
+	"POST /api/v1/dictation":                                                                           "native_only",
+	"PATCH /api/v1/settings/notifications-revamp":                                                      "native_only",
+	"PATCH /api/v1/settings/orchestrator-notifications":                                                "native_only",
+	"PUT /api/v1/settings/standalone-default":                                                          "native_only",
+	"PUT /api/v1/task-preparations/{token}/agent":                                                      "native_only",
+	"DELETE /api/v1/task-preparations/{token}/agent":                                                   "native_only",
 }

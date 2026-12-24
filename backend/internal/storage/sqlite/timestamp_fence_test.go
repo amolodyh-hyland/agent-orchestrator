@@ -132,20 +132,17 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// PR update triggers ignore timestamp values. Repair preserves the NULL
 	// status of review_observed_at and never inserts or deletes rows in the
 	// PR, details, review or comment tables.
-	// sessions_cdc_update also watches role_agent and owner_name, which repair never writes,
-	// and stamps CURRENT_TIMESTAMP into change_log.created_at when updated_at
-	// is preserved; repair already removes emitted CDC rows transactionally.
+	// sessions_cdc_update also watches role_agent, owner_name, reviewer_harness,
+	// and reviewer_agent_config, none of which repair writes, and stamps
+	// CURRENT_TIMESTAMP into change_log.created_at when updated_at is preserved;
+	// repair already removes emitted CDC rows transactionally.
+	// review_cdc_insert and review_cdc_update fire only on inserts or updates OF
+	// non-timestamp review-surface columns, so timestamp repair never fires them.
 	// telemetry_lifetime_work_sessions_* fire on INSERT and on
 	// is_task_preparation updates; repair does neither.
 	// chat_attachment_leases_commit_* fire on inserts, or on updates OF text and
 	// delivery_content_json only, so a representation-only timestamp rewrite
 	// never fires them.
-	// bots_cdc_update watches no timestamp column (it was recreated without
-	// objective when that column was dropped), and bots_cdc_delete fires
-	// only on DELETE, which repair never does. bot_repos_cdc_*
-	// fire on any bot_repos write, but bot rows only ever hold canonical
-	// timestamps (they postdate the legacy encodings), so repair has nothing
-	// to rewrite there; a stray event would only be a harmless invalidation.
 	// pr_checks_cdc_update also compares url, which repair never writes.
 	// usage_bindings_cdc_update fires only on state or last_error_code changes,
 	// which repair never writes.
@@ -163,7 +160,14 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// that union. They fire on inserts and on reply_at/read_at changes. Its rows only ever
 	// hold canonical timestamps (the table postdates the legacy encodings), and repair
 	// removes any emitted CDC rows transactionally.
-	const reviewed = "9ed894349159f13c93a03b1ed0d0a022125604961d47e447802596df120bda3f"
+	// The 089ec48d sync only redefines and removes upstream triggers. Migration 20261219210000000
+	// drops the bots tables with their CDC triggers. 20261220211156101 redefines
+	// conversation_messages_cdc_insert/update, which fire only on inserts or revision changes,
+	// neither of which repair writes. 20261220215437495 redefines sessions_cdc_update (it already
+	// watched the same timestamp-valued columns, so the exposure is unchanged and the added
+	// conditions are text columns) and review_cdc_insert/update, which fire on inserts or updates
+	// OF non-timestamp columns. The fork adds no trigger in this sync.
+	const reviewed = "de966a6819f154f7634eefc60f7f2db32b214cd3f7bdd3841cc4ffb2f45cc9ed"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}

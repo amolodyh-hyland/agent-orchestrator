@@ -57,8 +57,12 @@ let dictationPlacement: {
 let stopDictationMeter: (() => void) | null = null;
 /** The meter's bars, read when the mic control is (re)built rather than every frame. */
 let dictationBars: HTMLElement[] = [];
-const dictationTransport = dictationIpc(ipcRenderer);
-/** Native dictation (macOS or Windows) into the comment, run on the same controller and transport as the chat composer's. */
+const dictationIpcTransport = dictationIpc(ipcRenderer);
+const dictationTransport = {
+	...dictationIpcTransport,
+	start: (run: number) => dictationIpcTransport.start(run, { onDeviceOnly: true }),
+};
+/** Native macOS dictation into the comment, run as the chat composer's is (useDictation). */
 const dictation = createDictationController(dictationTransport, {
 	onPhase: () => syncDictationButton(),
 	onText: (text) => showDictatedText(text),
@@ -448,8 +452,7 @@ function startDictation(): void {
 		prefix: before && !/(?:[\s([{“‘]|(?:^|\s)["'])$/.test(before) ? " " : "",
 		suffix: after && !/^(?:[\s.,;:!?)\]}”’…]|["'](?:\s|$))/.test(after) ? " " : "",
 	};
-	// main falls back to the app's own language when this one is not a valid tag.
-	dictation.start(navigator.language);
+	dictation.start();
 }
 
 /** Shows the transcript so far in place of the previous one. */

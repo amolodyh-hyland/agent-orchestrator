@@ -97,9 +97,7 @@ func (s *Store) ResolveOuterTarget(ctx context.Context, kind, id string) (domain
 		}
 		for _, awake := range state.Sessions {
 			if awake.ID == id {
-				if awake.Scope == "session" {
-					return s.ResolveOuterTarget(ctx, "session", awake.SessionID)
-				}
+				// Stay Awake requests are global; the session scope no longer exists.
 				return "", "", nil
 			}
 		}
