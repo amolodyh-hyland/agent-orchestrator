@@ -191,7 +191,7 @@ source `mergeSha`, the `version` string, one to 16 `artifacts` (a `path`
 relative to that session's artifact directory and its claimed SHA-256 `digest`),
 `signing` (`adhoc` or `notarized`), and a `readiness` summary: the test
 `command`, `passed` and `failed` counts, and `inheritedFailures` naming each
-failure inherited from the source.
+failure inherited from the source (names must be unique).
 
 ```json
 {"expectedVersion": 12, "actor": "operator", "decision": "build staged",
@@ -208,7 +208,8 @@ session's artifact directory (regular files up to 16 GiB; installer images are
 larger than the 32 MiB source-artifact limit). The build session must belong to
 the run's project. `mergeSha` must equal the merge of the repository's latest
 ship receipt, and that receipt must be verified. More failures than named
-inherited failures hold the build. Signing is recorded, not judged: ad-hoc builds
+inherited failures hold the build, and so does a readiness summary with no
+tests. Signing is recorded, not judged: ad-hoc builds
 are current practice.
 
 An `install` receipt records the human install (installs stay human). It names
@@ -216,8 +217,10 @@ An `install` receipt records the human install (installs stay human). It names
 running app reports. The referenced build must be a verified build receipt of the
 same repository; an earlier verified build is accepted, so a rollback reinstall
 can be recorded. The version must equal the build's version and the version the
-daemon itself is running. A daemon without an app version (a development build)
-holds the install as unavailable.
+daemon itself is running. That running version must be a packaged stamp
+(`x.y.z-noetaxis.<7 hex>`); otherwise the install is held as unavailable. This
+covers a bare daemon, which reports no version, and a development desktop, which
+reports the unstamped package version such as `0.16.2`.
 
 Versions compare as exact strings. Packaging (`frontend/scripts/noetaxis-macos`)
 stamps one version, such as `0.16.1-noetaxis.f7d3481`, into the app, the bundled
@@ -235,7 +238,7 @@ mismatch appends the receipt with `verified: false` and `<repo>:build_*` or
 `<repo>:install_*` blockers (`build_source_unverified`, `build_source_mismatch`,
 `build_session_unknown`, `build_artifact_unavailable`,
 `build_artifact_digest_mismatch`, `build_failures_unnamed`,
-`install_build_unverified`, `install_version_mismatch`,
+`build_readiness_empty`, `install_build_unverified`, `install_version_mismatch`,
 `install_running_version_unavailable`, `install_running_version_mismatch`).
 Earlier events are never rewritten, and neither receipt changes the run stage or
 the handoff gate. The daemon never builds, installs or launches anything.
