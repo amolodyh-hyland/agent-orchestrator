@@ -337,15 +337,18 @@ func (r receiptBuilds) builds(evidence []domain.RunEvidence) []buildDir {
 	return found
 }
 
-// builds keeps the installed build and the two newest builds, and offers the older ones.
+// builds keeps the installed build plus the two newest other builds, and offers the older ones.
 func (c *cleanup) builds(source buildSource, evidence []domain.RunEvidence) {
-	for i, b := range source.builds(evidence) {
+	kept := 0
+	for _, b := range source.builds(evidence) {
 		item := domain.RunCleanupItem{Kind: "build_dir", Target: b.path, SHA: b.sha, Classification: cleanupActive, Reason: "latest_build"}
 		switch {
 		case b.installed:
 			item.Reason = "installed_build"
-		case i >= keptBuilds:
+		case kept >= keptBuilds:
 			item.Classification, item.Reason = cleanupExpired, "older_build"
+		default:
+			kept++
 		}
 		c.add(item)
 	}

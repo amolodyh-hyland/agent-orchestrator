@@ -206,7 +206,7 @@ func TestFactoryRunCleanupOffersBranchesOnlyAtTheVerifiedShip(t *testing.T) {
 func TestFactoryRunCleanupBuildsFollowVerifiedReceipts(t *testing.T) {
 	f := setup(t)
 	f.recordShipBase("origin/main")
-	f.svc = factoryrun.New(f.db, runrepo.Reader{}, f.dir, factoryrun.WithRunningVersion("v1"))
+	f.svc = factoryrun.New(f.db, runrepo.Reader{}, f.dir, factoryrun.WithRunningVersion("v4"))
 	detail, ship := f.shipRoot(f.advance(f.create()), strings.Repeat("5", 40))
 	if !ship.Ship.Verified {
 		t.Fatalf("ship not verified: %v", ship.Blockers)
@@ -241,24 +241,24 @@ func TestFactoryRunCleanupBuildsFollowVerifiedReceipts(t *testing.T) {
 		}
 		return last
 	}
-	installed := record("v1", "build-merged-1111111", false)
+	record("v1", "build-merged-1111111", false)
 	record("v2", "build-merged-2222222", false)
 	record("v3", "build-merged-3333333", false)
 	record("v3", "build-merged-3333333", false)
-	record("v4", "build-merged-4444444", false)
+	installed := record("v4", "build-merged-4444444", false)
 	record("v5", "build-merged-5555555", true)
 	if err := os.MkdirAll(filepath.Join(artifacts, "build-merged-"+strings.Repeat("6", 40)), 0700); err != nil {
 		t.Fatal(err)
 	}
-	install := domain.RunInstallReceipt{RepoName: domain.RootWorkspaceRepoName, BuildReceiptID: installed.ID, Version: "v1"}
+	install := domain.RunInstallReceipt{RepoName: domain.RootWorkspaceRepoName, BuildReceiptID: installed.ID, Version: "v4"}
 	if _, err := f.svc.Record(f.ctx, detail.Run.ID, factoryrun.RecordInput{ExpectedVersion: detail.Run.Version, Actor: "human", Decision: "installed", Install: &install}); err != nil {
 		t.Fatal(err)
 	}
 	items := f.inventory()
-	wantItem(t, items, "build_dir "+filepath.Join(artifacts, "build-merged-4444444"), "ao-owned+active", "latest_build")
+	wantItem(t, items, "build_dir "+filepath.Join(artifacts, "build-merged-4444444"), "ao-owned+active", "installed_build")
 	wantItem(t, items, "build_dir "+filepath.Join(artifacts, "build-merged-3333333"), "ao-owned+active", "latest_build")
-	wantItem(t, items, "build_dir "+filepath.Join(artifacts, "build-merged-2222222"), "ao-owned+expired", "older_build")
-	wantItem(t, items, "build_dir "+filepath.Join(artifacts, "build-merged-1111111"), "ao-owned+active", "installed_build")
+	wantItem(t, items, "build_dir "+filepath.Join(artifacts, "build-merged-2222222"), "ao-owned+active", "latest_build")
+	wantItem(t, items, "build_dir "+filepath.Join(artifacts, "build-merged-1111111"), "ao-owned+expired", "older_build")
 	builds := 0
 	for _, item := range items {
 		if item.Kind == "build_dir" {
