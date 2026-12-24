@@ -107,3 +107,38 @@ turn. Each later continuation still needs its own human approval. No file,
 history, repository, branch or remote-upload operation is provided. Recognizable
 credentials, paths, URLs and control data are refused; arbitrary prose still
 requires human review for confidentiality. No raw result enters operational logs.
+
+## App API writes for orchestration plans v1
+
+`test/contracts/multica-app-api-writes-v1.json` pins the three Multica App API
+writes that `frontend/src/main/multica-write-client.ts` may send, to the fork
+handlers at Multica commit `9528b563`, with handler file and line citations:
+`POST /api/issues` (a plan parent, or a child with `parent_issue_id`, `stage`,
+assignee, status and project), `POST /api/issues/{id}/comments` (plain, `/note`
+or an `@mention` of a plan assignee, with an optional `Idempotency-Key`) and
+`POST /api/issues/{id}/tasks/{taskId}/cancel`. The suite
+`frontend/src/main/multica-write-client.test.ts` sends each request through the
+client and checks method, path, headers, body, response projection and the action
+log records.
+
+The client uses the server's consented CLI profile token or a pasted token,
+never the page sign-in. The caller must name the actor for the action log and
+pass the agents and squads the user confirmed for the plan; only those can be
+assigned or mentioned, and nothing is learned from server responses. The client
+writes only to issues it created (or that a caller seeds as plan issues),
+refuses hand-written mention links and records every attempt, including
+refusals, without comment or description text. A response that names another
+workspace, parent, assignee, project, issue or run is treated as a bad response
+and its issue is not adopted.
+
+The Multica bridge drift check compares Electron IPC channels only and does not
+cover App API routes. Instead, the suite fails when the Multica pin in
+`backend/go.mod` no longer matches the fixture's `multica_commit`. When the pin
+moves, re-read these handlers at the new commit and update the fixture's
+`multica_commit` and `sources` with it.
+
+`POST /api/issues` has no idempotency key at this pin. If a create times out,
+the client does not know whether the issue exists, and it does not look for one
+before a retry. Recovering such an issue (record the intent before creating it,
+then find it by plan marker or rely on the active-duplicate `409`) belongs to
+the plan store.

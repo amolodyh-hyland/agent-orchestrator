@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "multica_commit": "9528b563109f9c3315fb50d0cd471b0bdae8b70c",
+  "sources": {
+    "routes": "server/cmd/server/router.go:2557,2572,2598",
+    "create_issue_request": "server/internal/handler/issue.go:3437",
+    "create_issue_handler": "server/internal/handler/issue.go:3601",
+    "create_issue_duplicate": "server/internal/handler/issue.go:3955",
+    "create_issue_created": "server/internal/handler/issue.go:4012",
+    "issue_response": "server/internal/handler/issue.go:45",
+    "run_outcome": "server/internal/handler/issue_trigger.go:109",
+    "create_comment_request": "server/internal/handler/comment.go:1592",
+    "create_comment_handler": "server/internal/handler/comment.go:1866",
+    "create_comment_created": "server/internal/handler/comment.go:2253",
+    "comment_response": "server/internal/handler/comment.go:34",
+    "note_comment": "server/internal/handler/comment.go:2272",
+    "comment_idempotency": "server/internal/handler/comment_idempotency.go:31",
+    "mention_syntax": "server/internal/util/mention.go:30",
+    "cancel_task_handler": "server/internal/handler/daemon.go:7399",
+    "error_body": "server/internal/handler/handler.go:675"
+  },
+  "workspace_id": "10000000-0000-4000-8000-000000000001",
+  "parent": {
+    "request": {
+      "method": "POST",
+      "path": "/api/issues",
+      "body": { "title": "Plan: ship the release", "description": "Plan created from AO.", "status": "todo", "priority": "medium" }
+    },
+    "status": 201,
+    "response": {
+      "id": "20000000-0000-4000-8000-000000000002",
+      "workspace_id": "10000000-0000-4000-8000-000000000001",
+      "number": 41,
+      "identifier": "MUL-41",
+      "title": "Plan: ship the release",
+      "description": "Plan created from AO.",
+      "status": "todo",
+      "status_category": "unstarted",
+      "priority": "medium",
+      "assignee_type": null,
+      "assignee_id": null,
+      "creator_type": "member",
+      "creator_id": "90000000-0000-4000-8000-000000000009",
+      "parent_issue_id": null,
+      "project_id": null,
+      "position": 0,
+      "due_date": null,
+      "revision": 1,
+      "created_at": "2026-12-01T12:00:00Z",
+      "updated_at": "2026-12-01T12:00:00Z",
+      "pr_auto_complete_disabled": false
+    }
+  },
+  "child": {
+    "request": {
+      "method": "POST",
+      "path": "/api/issues",
+      "body": {
+        "title": "Write the release notes",
+        "status": "todo",
+        "assignee_type": "agent",
+        "assignee_id": "30000000-0000-4000-8000-000000000003",
+        "parent_issue_id": "20000000-0000-4000-8000-000000000002",
+        "project_id": "40000000-0000-4000-8000-000000000004",
+        "stage": 2
+      }
+    },
+    "status": 201,
+    "response": {
+      "id": "50000000-0000-4000-8000-000000000005",
+      "workspace_id": "10000000-0000-4000-8000-000000000001",
+      "number": 42,
+      "identifier": "MUL-42",
+      "title": "Write the release notes",
+      "description": null,
+      "status": "todo",
+      "status_category": "unstarted",
+      "priority": "none",
+      "assignee_type": "agent",
+      "assignee_id": "30000000-0000-4000-8000-000000000003",
+      "creator_type": "member",
+      "creator_id": "90000000-0000-4000-8000-000000000009",
+      "parent_issue_id": "20000000-0000-4000-8000-000000000002",
+      "project_id": "40000000-0000-4000-8000-000000000004",
+      "stage": 2,
+      "revision": 1,
+      "created_at": "2026-12-01T12:00:01Z",
+      "updated_at": "2026-12-01T12:00:01Z",
+      "run_outcome": {
+        "target_type": "agent",
+        "target_id": "30000000-0000-4000-8000-000000000003",
+        "status": "queued",
+        "reason_code": ""
+      },
+      "pr_auto_complete_disabled": false
+    }
+  },
+  "duplicate": {
+    "status": 409,
+    "response": {
+      "code": "active_duplicate_issue",
+      "error": "an open issue with this title already exists: MUL-41",
+      "issue": { "id": "20000000-0000-4000-8000-000000000002", "identifier": "MUL-41" }
+    }
+  },
+  "comments": {
+    "note": {
+      "request": { "method": "POST", "path": "/api/issues/20000000-0000-4000-8000-000000000002/comments", "body": { "content": "/note Plan started: 1 child." } },
+      "status": 201,
+      "response": {
+        "id": "60000000-0000-4000-8000-000000000006",
+        "issue_id": "20000000-0000-4000-8000-000000000002",
+        "author_type": "member",
+        "author_id": "90000000-0000-4000-8000-000000000009",
+        "content": "/note Plan started: 1 child.",
+        "type": "comment",
+        "parent_id": null,
+        "created_at": "2026-12-01T12:00:02Z",
+        "updated_at": "2026-12-01T12:00:02Z",
+        "revision": 1
+      }
+    },
+    "mention": {
+      "request": {
+        "method": "POST",
+        "path": "/api/issues/50000000-0000-4000-8000-000000000005/comments",
+        "body": { "content": "[@Release writer](mention://agent/30000000-0000-4000-8000-000000000003) Please continue." },
+        "idempotency_key": "plan-7-mention-1"
+      },
+      "status": 201,
+      "response": {
+        "id": "70000000-0000-4000-8000-000000000007",
+        "issue_id": "50000000-0000-4000-8000-000000000005",
+        "author_type": "member",
+        "author_id": "90000000-0000-4000-8000-000000000009",
+        "content": "[@Release writer](mention://agent/30000000-0000-4000-8000-000000000003) Please continue.",
+        "type": "comment",
+        "parent_id": null,
+        "created_at": "2026-12-01T12:00:03Z",
+        "updated_at": "2026-12-01T12:00:03Z",
+        "revision": 1,
+        "trigger_outcomes": [
+          { "target_type": "agent", "target_id": "30000000-0000-4000-8000-000000000003", "status": "queued", "reason_code": "" }
+        ]
+      },
+      "replay": { "status": 200, "headers": { "Idempotent-Replayed": "true" } }
+    }
+  },
+  "cancel": {
+    "request": {
+      "method": "POST",
+      "path": "/api/issues/50000000-0000-4000-8000-000000000005/tasks/80000000-0000-4000-8000-000000000008/cancel"
+    },
+    "status": 200,
+    "response": {
+      "id": "80000000-0000-4000-8000-000000000008",
+      "agent_id": "30000000-0000-4000-8000-000000000003",
+      "runtime_id": "a0000000-0000-4000-8000-00000000000a",
+      "issue_id": "50000000-0000-4000-8000-000000000005",
+      "workspace_id": "10000000-0000-4000-8000-000000000001",
+      "status": "cancelled",
+      "priority": 0,
+      "created_at": "2026-12-01T12:00:01Z"
+    },
+    "not_found": { "status": 404, "response": { "error": "task not found" } }
+  }
+}
