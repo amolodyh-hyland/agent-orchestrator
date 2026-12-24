@@ -59,7 +59,8 @@ Git. There is no additional desktop view in this change.
 ## Record completion and review
 
 `ao run record factory-example-1 --file receipt.json` accepts exactly one
-`completion`, `review` or `ship` receipt (see [Record ship](#record-ship)), plus `expectedVersion`, `actor`, and `decision`.
+`completion`, `review`, `ship`, `build` or `install` receipt (see [Record ship](#record-ship)
+and [Record build and install](#record-build-and-install)), plus `expectedVersion`, `actor`, and `decision`.
 Completion fields name `repoName` (`__root__` for the root), an existing owned
 `reportId` whose state is `done`, `attempt`, the claimed `facts`, input/output
 artifacts, and checks. A report's `done` state is a claim, not verification.
@@ -148,7 +149,10 @@ repository's configured remotes, so both read as `main`. The ship check reads
 the binding, not live ownership, so it still works after archive on merge has
 removed the worker's worktrees. Runs created before this field existed, and runs
 based only on `HEAD` or a commit, have no recorded base branch and hold as
-`ship_base_unrecorded`. GitHub's own record is the
+`ship_base_unrecorded`. If the repository's remotes cannot be read when the run
+is created, a remote-qualified base is left unresolved rather than recorded as a
+branch name; each ship receipt resolves it again, so recording the ship once
+the remotes are readable verifies it. GitHub's own record is the
 proof for both methods: merges use `--match-head-commit`, so GitHub only merges
 when the head matched. The parent count must also match the method: one parent
 for `squash` and two for `merge`.
@@ -178,6 +182,56 @@ never rewritten; a corrected claim is a new receipt. Ship receipts do not change
 the run stage or the handoff gate. Merge verification currently reads GitHub
 only; other providers, an unknown PR or a failed read hold the receipt as
 `ship_pr_unavailable`.
+
+## Record build and install
+
+A `build` receipt records an installable build of a shipped merge. It names
+`repoName`, the `sessionId` of the build session that holds the artifacts, the
+source `mergeSha`, the `version` string, one to 16 `artifacts` (a `path`
+relative to that session's artifact directory and its claimed SHA-256 `digest`),
+`signing` (`adhoc` or `notarized`), and a `readiness` summary: the test
+`command`, `passed` and `failed` counts, and `inheritedFailures` naming each
+failure inherited from the source.
+
+```json
+{"expectedVersion": 12, "actor": "operator", "decision": "build staged",
+ "build": {"repoName": "__root__", "sessionId": "build-session",
+  "mergeSha": "<40-hex>", "version": "0.16.1-noetaxis.f7d3481",
+  "artifacts": [{"path": "build-merged-f7d3481/app.dmg", "digest": "<64-hex>"}],
+  "signing": "adhoc",
+  "readiness": {"command": "npm test", "passed": 348, "failed": 8,
+   "inheritedFailures": ["…"]}}}
+```
+
+The daemon recomputes every artifact digest by streaming the file from the build
+session's artifact directory (regular files up to 16 GiB; installer images are
+larger than the 32 MiB source-artifact limit). The build session must belong to
+the run's project. `mergeSha` must equal the merge of the repository's latest
+ship receipt, and that receipt must be verified. More failures than named
+inherited failures hold the build. Signing is recorded, not judged: ad-hoc builds
+are current practice.
+
+An `install` receipt records the human install (installs stay human). It names
+`repoName`, the `buildReceiptId` of the installed build and the `version` the
+running app reports. The referenced build must be a verified build receipt of the
+same repository; an earlier verified build is accepted, so a rollback reinstall
+can be recorded. The version must equal the build's version and the version the
+daemon itself is running. A daemon without an app version (a development build)
+holds the install as unavailable.
+
+Like ship receipts, build and install receipts are verified by the daemon when
+they are recorded, with no native confirmation: it hashes the files and reads its
+own version, so confirming would add ceremony without adding assurance. The
+service overwrites `verified` and `observed` (the ship receipt and merge it
+matched, each recomputed digest and size, the build and running versions). Any
+mismatch appends the receipt with `verified: false` and `<repo>:build_*` or
+`<repo>:install_*` blockers (`build_source_unverified`, `build_source_mismatch`,
+`build_session_unknown`, `build_artifact_unavailable`,
+`build_artifact_digest_mismatch`, `build_failures_unnamed`,
+`install_build_unverified`, `install_version_mismatch`,
+`install_running_version_unavailable`, `install_running_version_mismatch`).
+Earlier events are never rewritten, and neither receipt changes the run stage or
+the handoff gate. The daemon never builds, installs or launches anything.
 
 ## Advance, recovery and boundaries
 
@@ -214,8 +268,9 @@ Domain shapes live in `backend/internal/domain/factory_run.go`; the service in
 `backend/internal/adapters/runrepo/`; storage/query definitions in the existing
 SQLite layer, with additive migrations `0222_factory_run_evidence.sql`,
 `0223_factory_run_evidence_bounds.sql` and
-`20261222100000000_factory_run_ship_evidence.sql` (adds ship receipts to the
-current-evidence index). Existing migrations remain unchanged. Ship verification
+`20261222100000000_factory_run_ship_evidence.sql` and
+`20261224073100000_factory_run_build_install_evidence.sql` (add ship, build and
+install receipts to the current-evidence index). Existing migrations remain unchanged. Ship verification
 reads pull requests through `ports.SCMMergeCommitReader` and the multi-provider
 SCM read path.
 Controller routes and `ao run` use the existing API/CLI layering. Evidence is

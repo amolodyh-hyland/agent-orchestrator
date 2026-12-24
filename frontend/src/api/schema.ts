@@ -13351,10 +13351,12 @@ export interface components {
         };
         RecordFactoryRunRequest: {
             actor: string;
+            build?: components["schemas"]["RunBuildReceipt"];
             completion?: components["schemas"]["RunCompletion"];
             decision: string;
             /** Format: int64 */
             expectedVersion: number;
+            install?: components["schemas"]["RunInstallReceipt"];
             review?: components["schemas"]["RunReviewReceipt"];
             ship?: components["schemas"]["RunShipReceipt"];
         };
@@ -13829,6 +13831,39 @@ export interface components {
         RunAttentionAck: {
             key: string;
         };
+        RunBuildArtifact: {
+            digest: string;
+            path: string;
+        };
+        RunBuildArtifactObservation: {
+            digest: string;
+            path: string;
+            /** Format: int64 */
+            size: number;
+        };
+        RunBuildObservation: {
+            artifacts: components["schemas"]["RunBuildArtifactObservation"][];
+            shipMergeSha: string;
+            shipReceiptId: string;
+        };
+        RunBuildReadiness: {
+            command: string;
+            failed: number;
+            inheritedFailures: string[];
+            passed: number;
+        };
+        RunBuildReceipt: {
+            artifacts: components["schemas"]["RunBuildArtifact"][];
+            mergeSha: string;
+            observed?: components["schemas"]["RunBuildObservation"];
+            readiness: components["schemas"]["RunBuildReadiness"];
+            repoName: string;
+            sessionId: string;
+            /** @enum {string} */
+            signing: "adhoc" | "notarized";
+            verified: boolean;
+            version: string;
+        };
         RunCheckReceipt: {
             environment: string;
             exitCode: number;
@@ -13860,13 +13895,15 @@ export interface components {
         RunEvidence: {
             actor: string;
             blockers: string[];
+            build?: components["schemas"]["RunBuildReceipt"];
             completion?: components["schemas"]["RunCompletion"];
             confirmationDigest?: string;
             confirmed: boolean;
             decision: string;
             id: string;
+            install?: components["schemas"]["RunInstallReceipt"];
             /** @enum {string} */
-            kind: "created" | "completion" | "review" | "advance" | "hold" | "specialist_result" | "ship";
+            kind: "created" | "completion" | "review" | "advance" | "hold" | "specialist_result" | "ship" | "build" | "install";
             observed: components["schemas"]["RunRepoFacts"][];
             /** Format: date-time */
             recordedAt: string;
@@ -13924,6 +13961,17 @@ export interface components {
             id: string;
             /** @enum {string} */
             severity: "P0" | "P1" | "P2" | "P3" | "P4";
+        };
+        RunInstallObservation: {
+            buildVersion: string;
+            runningVersion: string;
+        };
+        RunInstallReceipt: {
+            buildReceiptId: string;
+            observed?: components["schemas"]["RunInstallObservation"];
+            repoName: string;
+            verified: boolean;
+            version: string;
         };
         RunMonitorConfig: {
             buildSeconds: number;

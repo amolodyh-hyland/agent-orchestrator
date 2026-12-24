@@ -397,6 +397,7 @@ var shippedMigrations = map[int64]string{
 	20261221090000000: "20261221090000000_standalone_default.sql",
 	20261221150535087: "20261221150535087_session_cloud_origin.sql",
 	20261222100000000: "20261222100000000_factory_run_ship_evidence.sql",
+	20261224073100000: "20261224073100000_factory_run_build_install_evidence.sql",
 }
 
 // reservedLegacyMigrations is empty now that M3's final sequential exception

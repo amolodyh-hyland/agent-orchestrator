@@ -38167,6 +38167,8 @@ components:
       properties:
         actor:
           type: string
+        build:
+          $ref: '#/components/schemas/RunBuildReceipt'
         completion:
           $ref: '#/components/schemas/RunCompletion'
         decision:
@@ -38174,6 +38176,8 @@ components:
         expectedVersion:
           format: int64
           type: integer
+        install:
+          $ref: '#/components/schemas/RunInstallReceipt'
         review:
           $ref: '#/components/schemas/RunReviewReceipt'
         ship:
@@ -39355,6 +39359,98 @@ components:
       required:
       - key
       type: object
+    RunBuildArtifact:
+      properties:
+        digest:
+          type: string
+        path:
+          type: string
+      required:
+      - path
+      - digest
+      type: object
+    RunBuildArtifactObservation:
+      properties:
+        digest:
+          type: string
+        path:
+          type: string
+        size:
+          format: int64
+          type: integer
+      required:
+      - path
+      - digest
+      - size
+      type: object
+    RunBuildObservation:
+      properties:
+        artifacts:
+          items:
+            $ref: '#/components/schemas/RunBuildArtifactObservation'
+          type: array
+        shipMergeSha:
+          type: string
+        shipReceiptId:
+          type: string
+      required:
+      - shipReceiptId
+      - shipMergeSha
+      - artifacts
+      type: object
+    RunBuildReadiness:
+      properties:
+        command:
+          type: string
+        failed:
+          type: integer
+        inheritedFailures:
+          items:
+            type: string
+          type: array
+        passed:
+          type: integer
+      required:
+      - command
+      - passed
+      - failed
+      - inheritedFailures
+      type: object
+    RunBuildReceipt:
+      properties:
+        artifacts:
+          items:
+            $ref: '#/components/schemas/RunBuildArtifact'
+          type: array
+        mergeSha:
+          type: string
+        observed:
+          $ref: '#/components/schemas/RunBuildObservation'
+        readiness:
+          $ref: '#/components/schemas/RunBuildReadiness'
+        repoName:
+          type: string
+        sessionId:
+          type: string
+        signing:
+          enum:
+          - adhoc
+          - notarized
+          type: string
+        verified:
+          type: boolean
+        version:
+          type: string
+      required:
+      - repoName
+      - sessionId
+      - mergeSha
+      - version
+      - artifacts
+      - signing
+      - readiness
+      - verified
+      type: object
     RunCheckReceipt:
       properties:
         environment:
@@ -39453,6 +39549,8 @@ components:
           items:
             type: string
           type: array
+        build:
+          $ref: '#/components/schemas/RunBuildReceipt'
         completion:
           $ref: '#/components/schemas/RunCompletion'
         confirmationDigest:
@@ -39463,6 +39561,8 @@ components:
           type: string
         id:
           type: string
+        install:
+          $ref: '#/components/schemas/RunInstallReceipt'
         kind:
           enum:
           - created
@@ -39472,6 +39572,8 @@ components:
           - hold
           - specialist_result
           - ship
+          - build
+          - install
           type: string
         observed:
           items:
@@ -39623,6 +39725,34 @@ components:
       required:
       - id
       - severity
+      type: object
+    RunInstallObservation:
+      properties:
+        buildVersion:
+          type: string
+        runningVersion:
+          type: string
+      required:
+      - buildVersion
+      - runningVersion
+      type: object
+    RunInstallReceipt:
+      properties:
+        buildReceiptId:
+          type: string
+        observed:
+          $ref: '#/components/schemas/RunInstallObservation'
+        repoName:
+          type: string
+        verified:
+          type: boolean
+        version:
+          type: string
+      required:
+      - repoName
+      - buildReceiptId
+      - version
+      - verified
       type: object
     RunMonitorConfig:
       properties:
