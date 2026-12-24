@@ -29,7 +29,7 @@ func (s *Service) verifyShip(ctx context.Context, run domain.FactoryRun, current
 	claim.Observed = nil
 	prefix := claim.RepoName + ":"
 	blockers := []string{}
-	referenced, err := s.reviewEvidence(ctx, run, claim.ReviewReceiptID)
+	referenced, err := s.evidence(ctx, run, claim.ReviewReceiptID, "review")
 	if err != nil {
 		return claim, nil, err
 	}
@@ -55,6 +55,11 @@ func (s *Service) verifyShip(ctx context.Context, run domain.FactoryRun, current
 	}
 	if !ok {
 		return claim, append(blockers, prefix+"ship_pr_unavailable"), nil
+	}
+	// A base left unresolved at run creation (its remotes could not be read) is
+	// resolved again here, so recording the ship later retries it.
+	if binding.BaseBranch == "" && binding.BaseRef != "" {
+		binding.BaseBranch, _ = s.baseBranch(ctx, binding.RepoPath, binding.BaseRef)
 	}
 	observed.BaseBranch = binding.BaseBranch
 	if !observed.Merged {
@@ -103,43 +108,48 @@ type remoteLister interface {
 }
 
 // baseBranch names the branch a base ref points at, resolving remote prefixes against
-// the repository's configured remotes. It is "" when the base is only HEAD or a commit.
-func (s *Service) baseBranch(ctx context.Context, repoPath, ref string) string {
+// the repository's configured remotes. It is "" when the base is only HEAD or a commit,
+// and "" with ok=false when a remote-qualified ref cannot be resolved because the
+// remotes could not be read; recording an unresolved remote ref would hold every ship.
+func (s *Service) baseBranch(ctx context.Context, repoPath, ref string) (string, bool) {
 	if ref == "" || ref == "HEAD" || domain.FullCommit(ref) {
-		return ""
+		return "", true
 	}
 	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
-		return branch
+		return branch, true
+	}
+	if strings.HasPrefix(ref, "refs/") && !strings.HasPrefix(ref, "refs/remotes/") {
+		return "", true
 	}
 	var remotes []string
 	if lister, ok := s.repos.(remoteLister); ok {
-		remotes, _ = lister.Remotes(ctx, repoPath)
+		var err error
+		if remotes, err = lister.Remotes(ctx, repoPath); err != nil {
+			return "", false
+		}
 	}
 	// Remote names may contain "/", so the longest configured remote wins.
 	slices.SortFunc(remotes, func(a, b string) int { return len(b) - len(a) })
 	if rest, ok := strings.CutPrefix(ref, "refs/remotes/"); ok {
 		for _, remote := range remotes {
 			if branch, ok := strings.CutPrefix(rest, remote+"/"); ok && branch != "" {
-				return branch
+				return branch, true
 			}
 		}
 		if _, branch, ok := strings.Cut(rest, "/"); ok {
-			return branch
+			return branch, true
 		}
-		return ""
-	}
-	if strings.HasPrefix(ref, "refs/") {
-		return ""
+		return "", true
 	}
 	for _, remote := range remotes {
 		if branch, ok := strings.CutPrefix(ref, remote+"/"); ok && branch != "" {
-			return branch
+			return branch, true
 		}
 	}
-	return ref
+	return ref, true
 }
 
-func (s *Service) reviewEvidence(ctx context.Context, run domain.FactoryRun, id string) (*domain.RunEvidence, error) {
+func (s *Service) evidence(ctx context.Context, run domain.FactoryRun, id, kind string) (*domain.RunEvidence, error) {
 	for after := int64(-1); after < run.Version; {
 		page, err := s.store.PageRunEvidence(ctx, run.ID, after, 100)
 		if err != nil {
@@ -149,7 +159,7 @@ func (s *Service) reviewEvidence(ctx context.Context, run domain.FactoryRun, id 
 			return nil, nil
 		}
 		for i := range page {
-			if page[i].ID == id && page[i].Kind == "review" {
+			if page[i].ID == id && page[i].Kind == kind {
 				return &page[i], nil
 			}
 		}
