@@ -654,10 +654,11 @@ if (typeof window !== "undefined") {
 			onResult: () => () => undefined,
 		},
 		multicaRolePlans: {
-			list: async () => ({ ok: true, plans: [], roles: [] }),
+			roles: async () => ({ ok: true, roles: [] }),
 			preview: async () => ({ ok: false, code: "role_runs_disabled" }),
 			cancelPreview: async () => undefined,
 			onResult: () => () => undefined,
+			onActionResult: () => () => undefined,
 		},
 		multica: {
 			getState: async () => ({ active: false, status: "unconfigured", url: "" }),
