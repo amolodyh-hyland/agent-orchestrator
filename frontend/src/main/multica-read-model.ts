@@ -1,5 +1,5 @@
-// In-memory read model of one Multica server: issues, agent task runs, agents
-// and runtimes, plus the pure reducers that keep it current from WebSocket
+// In-memory read model of one Multica server: issues, agent task runs, agents,
+// squads and runtimes, plus the pure reducers that keep it current from WebSocket
 // frames and REST snapshots. Nothing here does I/O.
 //
 // Projection happens at the parse boundary. A response or frame carries far
@@ -18,6 +18,7 @@ import {
 	type AwarenessIssue,
 	type AwarenessRun,
 	type AwarenessRuntime,
+	type AwarenessSquad,
 	type MulticaAssigneeType,
 	type MulticaTaskStatus,
 } from "../shared/multica-awareness";
@@ -26,6 +27,7 @@ export type ServerModel = {
 	issues: Map<string, AwarenessIssue>;
 	runs: Map<string, AwarenessRun>;
 	agents: Map<string, AwarenessAgent>;
+	squads: Map<string, AwarenessSquad>;
 	runtimes: Map<string, AwarenessRuntime>;
 	/** Issues that were deleted while watched, newest last: a link to one of them is orphaned. */
 	deleted: Map<string, { workspaceId: string; identifier: string }>;
@@ -34,7 +36,7 @@ export type ServerModel = {
 export const MULTICA_MAX_DELETED_ISSUES = 200;
 
 export function createServerModel(): ServerModel {
-	return { issues: new Map(), runs: new Map(), agents: new Map(), runtimes: new Map(), deleted: new Map() };
+	return { issues: new Map(), runs: new Map(), agents: new Map(), squads: new Map(), runtimes: new Map(), deleted: new Map() };
 }
 
 // Projection
@@ -128,7 +130,17 @@ export function projectAgent(raw: unknown, fallbackWorkspaceId?: string): Awaren
 	const workspaceId = id(raw.workspace_id) ?? fallbackWorkspaceId ?? null;
 	const name = text(raw.name, 100);
 	if (!agentId || !workspaceId || !name) return null;
-	return { id: agentId, workspaceId, name, runtimeId: optionalId(raw.runtime_id) };
+	return { id: agentId, workspaceId, name, runtimeId: optionalId(raw.runtime_id), systemKey: text(raw.system_key, 40) || null };
+}
+
+/** Projects one squad; an archived squad is dropped. */
+export function projectSquad(raw: unknown, fallbackWorkspaceId?: string): AwarenessSquad | null {
+	if (!isRecord(raw) || (raw.archived_at !== undefined && raw.archived_at !== null)) return null;
+	const squadId = id(raw.id);
+	const workspaceId = id(raw.workspace_id) ?? fallbackWorkspaceId ?? null;
+	const name = text(raw.name, 100);
+	if (!squadId || !workspaceId || !name) return null;
+	return { id: squadId, workspaceId, name, leaderId: optionalId(raw.leader_id) };
 }
 
 export function projectRuntime(raw: unknown, fallbackWorkspaceId?: string): AwarenessRuntime | null {
@@ -465,6 +477,14 @@ export function replaceAgents(model: ServerModel, workspaceId: string, agents: A
 	return JSON.stringify(agents) !== before;
 }
 
+/** Replaces the squads of one workspace. */
+export function replaceSquads(model: ServerModel, workspaceId: string, squads: AwarenessSquad[]): boolean {
+	const before = JSON.stringify([...model.squads.values()].filter((squad) => squad.workspaceId === workspaceId));
+	for (const squad of [...model.squads.values()]) if (squad.workspaceId === workspaceId) model.squads.delete(squad.id);
+	for (const squad of squads) model.squads.set(squad.id, squad);
+	return JSON.stringify(squads) !== before;
+}
+
 export function replaceRuntimes(model: ServerModel, workspaceId: string, runtimes: AwarenessRuntime[]): boolean {
 	const before = JSON.stringify([...model.runtimes.values()].filter((runtime) => runtime.workspaceId === workspaceId));
 	for (const runtime of [...model.runtimes.values()]) if (runtime.workspaceId === workspaceId) model.runtimes.delete(runtime.id);
@@ -477,6 +497,7 @@ export function clearWorkspace(model: ServerModel, workspaceId: string): void {
 	for (const [key, issue] of [...model.issues]) if (issue.workspaceId === workspaceId) model.issues.delete(key);
 	for (const [key, run] of [...model.runs]) if (run.workspaceId === workspaceId) model.runs.delete(key);
 	for (const [key, agent] of [...model.agents]) if (agent.workspaceId === workspaceId) model.agents.delete(key);
+	for (const [key, squad] of [...model.squads]) if (squad.workspaceId === workspaceId) model.squads.delete(key);
 	for (const [key, runtime] of [...model.runtimes]) if (runtime.workspaceId === workspaceId) model.runtimes.delete(key);
 	for (const [key, entry] of [...model.deleted]) if (entry.workspaceId === workspaceId) model.deleted.delete(key);
 }

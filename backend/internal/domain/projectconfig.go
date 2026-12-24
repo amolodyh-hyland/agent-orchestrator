@@ -144,6 +144,10 @@ type ProjectConfig struct {
 	// Digest and Retention tune what a V2 orchestrator's wake outcomes reach the user and how long reports are kept.
 	Digest    DigestConfig    `json:"digest,omitzero"`
 	Retention RetentionConfig `json:"retention,omitzero"`
+
+	// MulticaRoles maps role names to the Multica agent, squad or Chief of
+	// Staff that takes work for them. Edited by the desktop app.
+	MulticaRoles []MulticaRole `json:"multicaRoles,omitempty"`
 }
 
 // SilentWorkersMode is what Orchestrator V2 does when a worker's turn ends mid-task without a report.
@@ -413,6 +417,9 @@ func (c ProjectConfig) Validate() error {
 		return errors.Errorf("silentWorkers: must be %q, %q or %q, not %q", SilentWorkersLog, SilentWorkersWake, SilentWorkersOff, m)
 	}
 	if err := c.validateWakeOutcomes(); err != nil {
+		return err
+	}
+	if err := ValidateMulticaRoles(c.MulticaRoles); err != nil {
 		return err
 	}
 	return ValidateRoutines(c.Routines)

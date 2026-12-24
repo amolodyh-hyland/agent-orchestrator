@@ -46,6 +46,7 @@ describe("allow-list", () => {
 			"/api/workspaces",
 			"/api/agent-task-snapshot",
 			"/api/agents",
+			"/api/squads",
 			"/api/runtimes",
 			"/api/issues",
 			"/api/issues/MUL-12",
@@ -55,7 +56,7 @@ describe("allow-list", () => {
 		]) {
 			expect(isAllowedReadPath(path), path).toBe(true);
 		}
-		expect(ALLOWED_READ_PATHS).toHaveLength(8);
+		expect(ALLOWED_READ_PATHS).toHaveLength(9);
 	});
 
 	it("refuses every write, daemon, token and management route and path tricks", () => {

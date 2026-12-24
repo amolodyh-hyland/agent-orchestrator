@@ -169,6 +169,17 @@ type projectConfig struct {
 	Routines      []routineConfig       `json:"routines,omitempty"`
 	Digest        *digestConfig         `json:"digest,omitempty"`
 	Retention     *retentionConfig      `json:"retention,omitempty"`
+	MulticaRoles  []multicaRoleConfig   `json:"multicaRoles,omitempty"`
+}
+
+// multicaRoleConfig mirrors domain.MulticaRole.
+type multicaRoleConfig struct {
+	Role        string `json:"role"`
+	Kind        string `json:"kind,omitempty"`
+	ServerKey   string `json:"serverKey,omitempty"`
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	TargetID    string `json:"targetId,omitempty"`
+	Name        string `json:"name,omitempty"`
 }
 
 // digestConfig mirrors domain.DigestConfig.

@@ -439,6 +439,25 @@ describe("multica awareness service", () => {
 			});
 		}
 
+		it("goes live without squads on a server that does not list them, and lists them once they load", async () => {
+			a.server.setSquads("ws-1", [{ id: "sq-1", workspace_id: "ws-1", name: "Core", leader_id: "agent-1", archived_at: null }]);
+			a.server.failNext("/api/squads", { status: 404 });
+			await connect();
+			await until(() => h.serverState().status === "live");
+			await watch("ws-1");
+			await until(() => live());
+			expect(h.state().squads).toEqual([]);
+			a.server.broadcast("ws-1", { type: "squad:updated", payload: {} });
+			await vi.waitFor(
+				async () => {
+					await h.scheduler.advance(1500);
+					expect(h.state().squads).toHaveLength(1);
+				},
+				{ timeout: 5000, interval: 20 },
+			);
+			expect(h.state().squads[0]).toMatchObject({ serverKey: keyA(), id: "sq-1", name: "Core" });
+		});
+
 		it("does not go live when reading a linked issue fails (other than not found)", async () => {
 			// MUL-3 is unassigned, so only the linked-issue read can find it.
 			h.links.push({ sessionId: "s-3", projectId: "p", workspaceSlug: "acme", issueIdentifier: "MUL-3", createdAt: "2026-10-10T10:00:00Z", serverKey: keyA() });

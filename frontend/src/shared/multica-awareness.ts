@@ -93,7 +93,8 @@ export type AwarenessRun = {
 	runtimeId: string | null;
 };
 
-export type AwarenessAgent = { id: string; workspaceId: string; name: string; runtimeId: string | null };
+export type AwarenessAgent = { id: string; workspaceId: string; name: string; runtimeId: string | null; systemKey: string | null };
+export type AwarenessSquad = { id: string; workspaceId: string; name: string; leaderId: string | null };
 export type AwarenessRuntime = { id: string; workspaceId: string; provider: string; daemonId: string | null; status: string };
 
 export type MulticaCredentialSource = "profile" | "pasted" | "page";
@@ -144,6 +145,7 @@ export type AwarenessState = {
 	issues: Array<AwarenessIssue & { serverKey: string }>;
 	runs: Array<AwarenessRun & { serverKey: string }>;
 	agents: Array<AwarenessAgent & { serverKey: string }>;
+	squads: Array<AwarenessSquad & { serverKey: string }>;
 	runtimes: Array<AwarenessRuntime & { serverKey: string }>;
 	/** Issues that were deleted while watched: a link to one of them is orphaned. */
 	deleted: Array<{ serverKey: string; workspaceId: string; issueId: string; identifier: string }>;
@@ -160,6 +162,7 @@ export const EMPTY_AWARENESS_STATE: AwarenessState = {
 	issues: [],
 	runs: [],
 	agents: [],
+	squads: [],
 	runtimes: [],
 	deleted: [],
 	links: [],

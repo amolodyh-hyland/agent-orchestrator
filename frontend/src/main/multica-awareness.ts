@@ -275,7 +275,7 @@ export function createMulticaAwareness(options: MulticaAwarenessOptions): Multic
 	};
 
 	function buildState(): AwarenessState {
-		const state: AwarenessState = { ...EMPTY_AWARENESS_STATE, issues: [], runs: [], agents: [], runtimes: [], deleted: [], servers: [], links: [...linkCache] };
+		const state: AwarenessState = { ...EMPTY_AWARENESS_STATE, issues: [], runs: [], agents: [], squads: [], runtimes: [], deleted: [], servers: [], links: [...linkCache] };
 		state.killSwitch = killSwitch;
 		state.masterEnabled = config.masterEnabled;
 		state.maxSockets = config.maxSockets;
@@ -318,6 +318,7 @@ export function createMulticaAwareness(options: MulticaAwarenessOptions): Multic
 			for (const issue of view.model.issues.values()) state.issues.push({ ...issue, serverKey: server.serverKey });
 			for (const run of view.model.runs.values()) state.runs.push({ ...run, serverKey: server.serverKey });
 			for (const agent of view.model.agents.values()) state.agents.push({ ...agent, serverKey: server.serverKey });
+			for (const squad of view.model.squads.values()) state.squads.push({ ...squad, serverKey: server.serverKey });
 			for (const runtime of view.model.runtimes.values()) state.runtimes.push({ ...runtime, serverKey: server.serverKey });
 			for (const [issueId, deleted] of view.model.deleted) state.deleted.push({ ...deleted, issueId, serverKey: server.serverKey });
 		}

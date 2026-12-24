@@ -493,6 +493,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainAttributionConfig":           "AttributionConfig",
 	"DomainAgentConfig":                 "AgentConfig",
 	"DomainRoleOverride":                "RoleOverride",
+	"DomainMulticaRole":                 "MulticaRole",
 	// httpd/controllers (wire envelopes)
 	"ControllersListProjectsResponse":                     "ListProjectsResponse",
 	"ControllersProjectResponse":                          "ProjectResponse",

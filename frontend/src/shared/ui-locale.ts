@@ -25,6 +25,8 @@ export interface UiSettings {
 	/** Whether attention-worthy notifications (needs input, ready to merge) also play a sound. */
 	soundNotificationsEnabled: boolean;
 	factoryControlsEnabled: boolean;
+	/** Shows the per-project Multica role map and, later, role runs. Off by default. */
+	multicaRoleRunsEnabled: boolean;
 	/** Which notifications are ignored, when notifications are on. */
 	notificationFilters: NotificationFilters;
 	/** Shell used for newly opened standalone terminal panes. */
@@ -49,6 +51,7 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
 	notificationsEnabled: true,
 	soundNotificationsEnabled: true,
 	factoryControlsEnabled: false,
+	multicaRoleRunsEnabled: false,
 	notificationFilters: { mutedKinds: [], mutedSources: [] },
 	terminalShell: DEFAULT_TERMINAL_SHELL,
 };
@@ -102,6 +105,9 @@ export function coerceUiSettings(raw: unknown): UiSettings {
 		factoryControlsEnabled: typeof record.factoryControlsEnabled === "boolean"
 			? record.factoryControlsEnabled
 			: DEFAULT_UI_SETTINGS.factoryControlsEnabled,
+		multicaRoleRunsEnabled: typeof record.multicaRoleRunsEnabled === "boolean"
+			? record.multicaRoleRunsEnabled
+			: DEFAULT_UI_SETTINGS.multicaRoleRunsEnabled,
 		notificationFilters: coerceNotificationFilters(record.notificationFilters),
 		terminalShell: coerceTerminalShell(record.terminalShell),
 	};

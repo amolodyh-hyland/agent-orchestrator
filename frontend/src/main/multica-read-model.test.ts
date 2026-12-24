@@ -16,6 +16,7 @@ import {
 	projectIssue,
 	projectRun,
 	projectRuntime,
+	projectSquad,
 	isOfInterest,
 	reconcileRuns,
 	upsertIssue,
@@ -142,7 +143,11 @@ describe("projection", () => {
 			workspaceId: WS,
 			name: "Builder",
 			runtimeId: "rt",
+			systemKey: null,
 		});
+		expect(projectAgent({ id: "m", workspace_id: WS, name: "Mika", runtime_id: null, system_key: "mika" })?.systemKey).toBe("mika");
+		expect(projectSquad({ id: "s", workspace_id: WS, name: "Core", description: "PRIVATE", leader_id: "a", archived_at: null })).toEqual({ id: "s", workspaceId: WS, name: "Core", leaderId: "a" });
+		expect(projectSquad({ id: "s", workspace_id: WS, name: "Old", leader_id: "a", archived_at: "2026-10-10T11:00:00Z" })).toBeNull();
 		expect(projectRuntime({ id: "rt", workspace_id: WS, provider: "claude", daemon_id: "d1", status: "online", device_info: "PRIVATE", metadata: { a: 1 } })).toEqual({
 			id: "rt",
 			workspaceId: WS,
@@ -406,9 +411,9 @@ describe("reconcile", () => {
 
 	it("replaces the agents of one workspace only", () => {
 		const m = createServerModel();
-		m.agents.set("a1", { id: "a1", workspaceId: WS, name: "A", runtimeId: null });
-		m.agents.set("b1", { id: "b1", workspaceId: "ws-2", name: "B", runtimeId: null });
-		expect(replaceAgents(m, WS, [{ id: "a2", workspaceId: WS, name: "A2", runtimeId: null }])).toBe(true);
+		m.agents.set("a1", { id: "a1", workspaceId: WS, name: "A", runtimeId: null, systemKey: null });
+		m.agents.set("b1", { id: "b1", workspaceId: "ws-2", name: "B", runtimeId: null, systemKey: null });
+		expect(replaceAgents(m, WS, [{ id: "a2", workspaceId: WS, name: "A2", runtimeId: null, systemKey: null }])).toBe(true);
 		expect([...m.agents.keys()].sort()).toEqual(["a2", "b1"]);
 	});
 });

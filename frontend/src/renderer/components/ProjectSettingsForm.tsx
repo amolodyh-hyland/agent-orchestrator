@@ -1,5 +1,6 @@
 import { LibrarySettings } from "./LibrarySettings";
 import { ProjectContextSettings } from "./ProjectContextSettings";
+import { ProjectMulticaRoles } from "./ProjectMulticaRoles";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -19,6 +20,7 @@ import { isLaunchableAgent } from "../lib/agent-select-options";
 import { WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
 import { captureRendererEvent } from "../lib/telemetry";
 import { importableProject } from "../lib/session-import";
+import { useMulticaRoleRunsStore } from "../stores/multica-role-runs-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { useUiStore } from "../stores/ui-store";
 import { newestActiveOrchestrator } from "../types/workspace";
@@ -155,6 +157,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const developerMode = useUiStore((state) => state.developerMode);
 	const otherIntake = useOtherIntakeHosts(developerMode && intakeVisible ? workspace : undefined, { hostId, projectId });
 	const openProjectImport = useSessionImportStore((state) => state.openProjectImport);
+	const multicaRoleRunsEnabled = useMulticaRoleRunsStore((state) => state.enabled);
 	const intake: TrackerIntakeConfig = config.trackerIntake ?? {};
 	const initialValues: ProjectSettingsDraft = {
 		todoPlacement: config.todoPlacement === "top-right" ? "top-right" : "default",
@@ -314,9 +317,16 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			const renamed = await client.PATCH("/api/v1/projects/{id}/identity", { params: { path: { id: projectId } }, body: { name: displayName } });
 			if (renamed.error) throw apiErrorException(renamed.error);
 		}
+		// The role map saves on its own, so keep its stored value instead of this form's snapshot,
+		// and let a write that lands in between fail as a conflict rather than be overwritten.
+		const latest = await client.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
+		if (latest.error) throw apiErrorException(latest.error);
+		if (latest.data?.status !== "ok") throw new Error(t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
+		const current = latest.data.project as Project;
+		next.multicaRoles = current.config?.multicaRoles;
 		const { data, error } = await client.PUT("/api/v1/projects/{id}", {
 			params: { path: { id: projectId } },
-			body: { displayName: asOrchestrator ? project.name : displayName, config: next },
+			body: { displayName: asOrchestrator ? project.name : displayName, config: next, expectedRevision: current.revision },
 		});
 		if (error) throw apiErrorException(error);
 		const stored = data?.project?.config?.orchestrator;
@@ -367,7 +377,8 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 				<Button type="button" variant="quiet" size="sm" onClick={() => openProjectImport(projectId)}>{t("sessionImport.menuItem")}</Button>
 			</SettingsRow>
 		</SettingsSection> : undefined}
-			<ProjectContextSettings key={project.id} project={project} hostId={hostId} disabled={!hostConnected} onSaveState={setContextSaveState} submitRef={contextSubmitRef} onSaved={() => { void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) }); void onSaved(); }} /><LibrarySettings key={`${hostId ?? "local"}:${project.id}`} projectId={project.id} hostId={hostId} disabled={!hostConnected} /></>}
+			<ProjectContextSettings key={project.id} project={project} hostId={hostId} disabled={!hostConnected} onSaveState={setContextSaveState} submitRef={contextSubmitRef} onSaved={() => { void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) }); void onSaved(); }} /><LibrarySettings key={`${hostId ?? "local"}:${project.id}`} projectId={project.id} hostId={hostId} disabled={!hostConnected} />
+			{multicaRoleRunsEnabled && !hostId ? <ProjectMulticaRoles key={project.id} project={project} disabled={!hostConnected} onSaved={() => { void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) }); void onSaved(); }} /> : null}</>}
 		renderAgent={(props) => <LocalAgentPicker {...props} projectId={projectId} hostId={hostId} agentsQuery={agentsQuery} />} />
 	</>;
 }

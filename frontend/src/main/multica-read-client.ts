@@ -46,6 +46,7 @@ export const ALLOWED_READ_PATHS: readonly RegExp[] = [
 	/^\/api\/workspaces$/,
 	/^\/api\/agent-task-snapshot$/,
 	/^\/api\/agents$/,
+	/^\/api\/squads$/,
 	/^\/api\/runtimes$/,
 	/^\/api\/issues$/,
 	new RegExp(`^/api/issues/${MULTICA_ISSUE_REF_SOURCE}$`),
@@ -276,6 +277,7 @@ export type MulticaReadClient = {
 	workspaces: () => Promise<ReadResult>;
 	taskSnapshot: (workspace: WorkspaceRef) => Promise<ReadResult>;
 	agents: (workspace: WorkspaceRef) => Promise<ReadResult>;
+	squads: (workspace: WorkspaceRef) => Promise<ReadResult>;
 	runtimes: (workspace: WorkspaceRef) => Promise<ReadResult>;
 	listIssues: (workspace: WorkspaceRef, query?: ListIssuesQuery) => Promise<ReadResult>;
 	getIssue: (workspace: WorkspaceRef, issue: string) => Promise<ReadResult>;
@@ -290,6 +292,7 @@ export const READ_CLIENT_METHODS = [
 	"workspaces",
 	"taskSnapshot",
 	"agents",
+	"squads",
 	"runtimes",
 	"listIssues",
 	"getIssue",
@@ -365,6 +368,7 @@ export function createMulticaReadClient(options: { transport: ReadTransport; bud
 		workspaces: () => get({ path: "/api/workspaces", query: "", workspace: null }),
 		taskSnapshot: (workspace) => get({ path: "/api/agent-task-snapshot", query: "", workspace }),
 		agents: (workspace) => get({ path: "/api/agents", query: "", workspace }),
+		squads: (workspace) => get({ path: "/api/squads", query: "", workspace }),
 		runtimes: (workspace) => get({ path: "/api/runtimes", query: "", workspace }),
 		listIssues: (workspace, query = {}) =>
 			get({

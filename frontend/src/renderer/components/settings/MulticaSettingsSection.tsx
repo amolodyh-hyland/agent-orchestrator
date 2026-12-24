@@ -9,6 +9,7 @@ import {
 } from "../../../shared/multica";
 import { aoBridge } from "../../lib/bridge";
 import type { MessageKey } from "../../i18n/messages";
+import { useMulticaRoleRunsStore } from "../../stores/multica-role-runs-store";
 import { useMulticaSyncStore } from "../../stores/multica-sync-store";
 import { Button } from "../ui/button";
 import { MulticaLocalServerControls } from "./MulticaLocalServerControls";
@@ -44,6 +45,10 @@ export function MulticaSettingsSection() {
 	const syncSnapshot = useMulticaSyncStore((state) => state.snapshot);
 	const loadSync = useMulticaSyncStore((state) => state.load);
 	const setSyncSettings = useMulticaSyncStore((state) => state.setSettings);
+	const roleRunsEnabled = useMulticaRoleRunsStore((state) => state.enabled);
+	const roleRunsSaving = useMulticaRoleRunsStore((state) => state.saving);
+	const roleRunsSaveError = useMulticaRoleRunsStore((state) => state.saveError);
+	const setRoleRunsEnabled = useMulticaRoleRunsStore((state) => state.setEnabled);
 
 	useEffect(() => {
 		let live = true;
@@ -202,6 +207,17 @@ export function MulticaSettingsSection() {
 			{saved.mode === "local" ? <MulticaLocalServerControls /> : null}
 			<SettingsRow label={t("multica.delegation.settings.enabled")} description={t("multica.delegation.settings.help")}>
 				<Switch aria-label={t("multica.delegation.settings.enabled")} checked={delegationEnabled} data-delegation-enabled={String(!delegationEnabled)} />
+			</SettingsRow>
+			<SettingsRow
+				label={t("multica.roleRuns.settings.enabled")}
+				description={roleRunsSaveError ? <span role="alert" className="text-error">{t("multica.roleRuns.settings.saveFailed")}</span> : t("multica.roleRuns.settings.help")}
+			>
+				<Switch
+					aria-label={t("multica.roleRuns.settings.enabled")}
+					checked={roleRunsEnabled}
+					disabled={roleRunsSaving}
+					onCheckedChange={(enabled) => void setRoleRunsEnabled(enabled)}
+				/>
 			</SettingsRow>
 			<SettingsRow label={t("multica.sync.settings.enabled")} description={t("multica.sync.settings.enabled.help")}>
 				<Switch
