@@ -1717,6 +1717,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Settings:           settingsSvc,
 		Multica:            multicaService,
 		MulticaDelegations: store,
+		MulticaRolePlans:   store,
 		DelegationAuth:     delegationAuthority,
 		ClaudeInChrome:     chromeStatus,
 		CDC:                store,

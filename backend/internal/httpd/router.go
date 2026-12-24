@@ -108,6 +108,7 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	mountFactoryRunConfirmation(r, deps.FactoryRuns, deps.DelegationAuth)
 	mountOuterNative(r, deps.Outer, deps.DelegationAuth)
 	mountMulticaDelegationJournal(r, deps.MulticaDelegations, deps.DelegationAuth, deps.MulticaDelegationPolicy)
+	mountMulticaRolePlanJournal(r, deps.MulticaRolePlans, deps.DelegationAuth)
 	mountTelemetry(r, cfg, deps.Telemetry, deps.SessionStateCounts)
 	mountSessionStates(r, deps.SessionStateCounts, deps.SessionStatesQuit)
 	mountUsageFlush(r, deps.UsageFlush)

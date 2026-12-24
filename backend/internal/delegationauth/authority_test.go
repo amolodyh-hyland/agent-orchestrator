@@ -89,3 +89,32 @@ func TestDesktopHandoffIsPrivateAndLegacyLaunchesHaveNoAuthority(t *testing.T) {
 		t.Fatal("missing authority accepted")
 	}
 }
+
+// The desktop computes the same proof for the shared fixture (multica-role-plan.test.ts).
+const rolePlanFixtureProof = "7fe55f4f032c7fe6a688b74a049b77877a43f02686628a0e2079dd6126b4a24a"
+
+func TestRolePlanConfirmationProofMatchesDesktop(t *testing.T) {
+	authority, err := New(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile("../domain/testdata/multica-role-plan.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record domain.MulticaRolePlanRecord
+	if err := json.Unmarshal(raw, &record); err != nil {
+		t.Fatal(err)
+	}
+	if !authority.ConfirmRolePlan(record, rolePlanFixtureProof) {
+		t.Fatal("desktop proof refused")
+	}
+	changed := record
+	changed.ConfirmedBy = "another-human"
+	if authority.ConfirmRolePlan(changed, rolePlanFixtureProof) {
+		t.Fatal("changed confirmer accepted")
+	}
+	if authority.AuthorizeRolePlan([]byte("{}"), signTest(bytes.Repeat([]byte{7}, 32), "journal-v1:{}")) {
+		t.Fatal("delegation journal MAC accepted for role plans")
+	}
+}
