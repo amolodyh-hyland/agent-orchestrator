@@ -19,8 +19,26 @@ export type RolePlanStepResult = {
 /** What was read from Multica for an ended step: its final comment, if any, and its pull requests. */
 export type RolePlanResultRead = { comment: { id: string; content: string } | null; pullRequests: RolePlanPullRequest[] };
 
-/** Link schemes a step result may not carry: script, inline data, local file and Multica mention links. Matches the daemon's rule. */
-export const ROLE_PLAN_UNSAFE_LINK = /\b(?:javascript|vbscript|mention):|\b(?:data|file):\S/i;
+/**
+ * Credential-like values in a step result, matched by shape: a secret keyword assigned a long value, a known
+ * token prefix with a long body, a bearer header, a private key block, an AWS key id or a JWT. Prose such as
+ * "auth flow" or "format_date" is not matched. Matches the daemon's rule; the #62 rule is stricter.
+ */
+export const ROLE_PLAN_CREDENTIAL = new RegExp(
+	[
+		String.raw`\b(?:[a-z0-9]+[_.-])*(?:password|passwd|pwd|passphrase|secrets?|tokens?|keys?|auth|authorization|credentials?|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|connection[_ -]?string)["']?\s*[:=]\s*["']?[a-z0-9+/_.-]{8,}`,
+		String.raw`\b(?:mul_|mat_|mcn_|mpi_|mpc_|gh[pousr]_|github_pat_|npm_|sk-)[a-z0-9_-]{16,}`,
+		String.raw`\bxox[baprs]-[a-z0-9-]{10,}`,
+		String.raw`\bbearer\s+[a-z0-9+/_.=-]{16,}`,
+		"-----BEGIN",
+		String.raw`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`,
+		String.raw`\beyJ[a-z0-9_-]{10,}\.[a-z0-9_-]+\.[a-z0-9_-]+`,
+	].join("|"),
+	"i",
+);
+
+/** Link schemes a step result may not carry: script, inline data, local file and Multica mentions that act. Matches the daemon's rule. */
+export const ROLE_PLAN_UNSAFE_LINK = /\b(?:javascript|vbscript):|\b(?:data|file):\S|\bmention:\/\/(?:agent|squad|member|all)\//i;
 
 /**
  * Whether a step result is text the handoff block may quote: not blank, well-formed UTF-8, no control
@@ -65,7 +83,7 @@ export function rolePlanStepResult(plan: RolePlanRecord, stepId: string, read: R
 	if (!read.comment) return { ...base, status: "absent", reason: "" };
 	const withheld = (reason: Exclude<RolePlanResultReason, "">): RolePlanStepResult => ({ ...base, status: "withheld", reason, commentId: read.comment!.id });
 	const content = read.comment.content;
-	if (CREDENTIAL_LIKE.test(content)) return withheld("credential_like");
+	if (ROLE_PLAN_CREDENTIAL.test(content)) return withheld("credential_like");
 	if (Buffer.byteLength(content) > MAX_RESULT_BYTES) return withheld("too_large");
 	if (!rolePlanResultText(content)) return withheld("unsupported_text");
 	return { ...base, status: "imported", reason: "", commentId: read.comment.id, text: content, digest: resultHash(content), byteCount: Buffer.byteLength(content) };

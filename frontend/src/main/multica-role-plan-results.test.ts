@@ -22,7 +22,7 @@ describe("role plan step results", () => {
 		});
 		expect(rolePlanStepResult(plan(), "design", read("token ghp_abcdefghijklmnopqrstuvwxyz0123456789"), AT)).toMatchObject({ status: "withheld", reason: "credential_like", text: "", digest: "" });
 		expect(rolePlanStepResult(plan(), "design", read("a".repeat(32 * 1024 + 1)), AT)).toMatchObject({ status: "withheld", reason: "too_large", text: "" });
-		for (const text of ["[open](JavaScript:alert(1))", "see data:text/html,hi", "see file:///etc/hosts", "[@lead](mention://agent/1)", "done\x1b[2J", " \n\t"]) {
+		for (const text of ["[open](JavaScript:alert(1))", "see data:text/html,hi", "see file:///etc/hosts", "[@lead](Mention://agent/1)", "ping mention://all/workspace", "done\x1b[2J", " \n\t"]) {
 			expect(rolePlanStepResult(plan(), "design", read(text), AT)).toMatchObject({ status: "withheld", reason: "unsupported_text", text: "" });
 		}
 		expect(rolePlanStepResult(plan(), "design", read(null), AT)).toMatchObject({ status: "absent", commentId: "", text: "" });
@@ -36,8 +36,33 @@ describe("role plan step results", () => {
 			"Fixed the bug in the date picker (12/24).",
 			"Opened PR https://github.com/acme/app/pull/12 and see http://localhost:3000/export.",
 			"Data: migrated. The metadata: unchanged.",
+			"Fixed the auth flow in src/app/login.ts.",
+			"The cache keys are rebuilt on save.",
+			"Added token refresh handling and tests.",
+			"Renamed format_date to formatDate.",
+			"Handled the disk-full case and the task-runner retry.",
+			"See [MUL-12](mention://issue/d0000000-0000-4000-8000-000000000001) for context.",
+			"Set the token: short and the key = id.",
 		]) {
 			expect(rolePlanStepResult(plan(), "design", read(text), AT)).toMatchObject({ status: "imported", text });
+		}
+	});
+
+	it("withholds realistic secrets as credential-like", () => {
+		for (const text of [
+			"token: abcdef123456",
+			'api_key="Zx81kq0LmN3p"',
+			"Use sk-abcdefghijklmnopqrst to call it.",
+			"ghp_abcdefghijklmnopqrstuvwxyz0123456789 works",
+			"github_pat_11ABCDEFG0123456789_abcdefghij",
+			"xoxb-1234567890-abcdef",
+			"Authorization: Bearer abcdefghijklmnop1234",
+			"-----BEGIN OPENSSH PRIVATE KEY-----",
+			"AKIAABCDEFGHIJKLMNOP",
+			"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln",
+			"mul_abcdefghijklmnop1234",
+		]) {
+			expect(rolePlanStepResult(plan(), "design", read(text), AT)).toMatchObject({ status: "withheld", reason: "credential_like", text: "" });
 		}
 	});
 

@@ -39,7 +39,8 @@ func TestMulticaRolePlanResultValidate(t *testing.T) {
 		"script link":    func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture("[open](JavaScript:alert(1))") },
 		"data link":      func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture("see data:text/html,hi") },
 		"file link":      func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture("see file:///etc/hosts") },
-		"mention link":   func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture("[@lead](mention://agent/1)") },
+		"mention link":   func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture("[@lead](Mention://agent/1)") },
+		"mention all":    func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture("ping mention://all/workspace") },
 		"control":        func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture("done\x1b[2J") },
 		"blank":          func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture(" \n\t") },
 		"digest":         func(r *MulticaRolePlanResult) { r.Digest = strings.Repeat("0", 64) },
@@ -61,12 +62,36 @@ func TestMulticaRolePlanResultValidate(t *testing.T) {
 		"Fixed the bug in the date picker (12/24).",
 		"Opened PR https://github.com/acme/app/pull/12 and see http://localhost:3000/export.",
 		"Data: migrated. The metadata: unchanged.",
+		"Fixed the auth flow in src/app/login.ts.",
+		"The cache keys are rebuilt on save.",
+		"Added token refresh handling and tests.",
+		"Renamed format_date to formatDate.",
+		"Handled the disk-full case and the task-runner retry.",
+		"See [MUL-12](mention://issue/d0000000-0000-4000-8000-000000000001) for context.",
+		"Set the token: short and the key = id.",
 	} {
 		if err := rolePlanResultFixture(text).Validate(); err != nil {
 			t.Errorf("%q = %v", text, err)
 		}
 		if SpecialistTextSafe(text) && strings.ContainsAny(text, "/\\") {
 			t.Errorf("specialist rule accepts %q", text)
+		}
+	}
+	for _, text := range []string{
+		"token: abcdef123456",
+		"api_key=\"Zx81kq0LmN3p\"",
+		"Use sk-abcdefghijklmnopqrst to call it.",
+		"ghp_abcdefghijklmnopqrstuvwxyz0123456789 works",
+		"github_pat_11ABCDEFG0123456789_abcdefghij",
+		"xoxb-1234567890-abcdef",
+		"Authorization: Bearer abcdefghijklmnop1234",
+		"-----BEGIN OPENSSH PRIVATE KEY-----",
+		"AKIAABCDEFGHIJKLMNOP",
+		"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln",
+		"mul_abcdefghijklmnop1234",
+	} {
+		if err := rolePlanResultFixture(text).Validate(); err == nil {
+			t.Errorf("secret %q accepted", text)
 		}
 	}
 	for name, mutate := range cases {

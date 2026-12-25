@@ -648,9 +648,14 @@ the next pass tries again.
 - The text is limited to 32 KiB of UTF-8 text with no control characters
   other than line breaks and tabs. Unlike an imported specialist result (#62),
   paths, `/`, `\` and http(s) links are allowed, because the text is only
-  quoted inside the untrusted block. `javascript:`, `vbscript:`, `data:`,
-  `file:` and `mention:` links are not. Credential-like text, oversized text and
-  text that breaks these rules is withheld, with the reason `credential_like`, `too_large` or
+  quoted inside the untrusted block. `javascript:`, `vbscript:`, `data:` and
+  `file:` links are not, nor are `mention://` links to an agent, squad, member
+  or `all`; issue references such as `mention://issue/<id>` are allowed.
+  Credential-like text is matched by shape rather than by keyword: a secret
+  keyword assigned a long value (`token: …`, `api_key=…`), a known token
+  prefix with a long body, a bearer header, a private key block, an AWS key id
+  or a JWT. Prose such as "auth flow" or "cache keys" is kept. Credential-like
+  text, oversized text and text that breaks these rules is withheld, with the reason `credential_like`, `too_large` or
   `unsupported_text`; it is never trimmed into shape. A step with no final
   comment is recorded as `absent`. Every result is flagged `untrusted`, and an
   imported result carries the SHA-256 digest and byte count of its text.

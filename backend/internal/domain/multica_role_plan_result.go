@@ -57,10 +57,22 @@ func rolePlanPullRequestURL(value string) bool {
 	return err == nil && parsed.Scheme == "https" && parsed.Host != "" && parsed.User == nil && parsed.Fragment == "" && parsed.RawQuery == "" && parsed.Opaque == ""
 }
 
-// rolePlanResultUnsafe matches credential-like values and the link schemes a
-// step result may not carry: script, inline data, local file and Multica
-// mention links. Paths and http(s) links stay as inert text.
-var rolePlanResultUnsafe = regexp.MustCompile(`(?i)(\b(?:javascript|vbscript|mention):|\b(?:data|file):\S|` + credentialLikeText + `)`)
+// rolePlanResultUnsafe matches the credential-like values and link schemes a
+// step result may not carry. Credentials are matched by shape: a secret
+// keyword assigned a long value, a known token prefix with a long body, a
+// bearer header, a private key block, an AWS key id or a JWT. Links to scripts,
+// inline data, local files and Multica mentions that act (agent, squad, member,
+// all) are refused. Paths, http(s) links and prose such as "auth flow" stay.
+// The desktop app's ROLE_PLAN_CREDENTIAL and ROLE_PLAN_UNSAFE_LINK match the same.
+var rolePlanResultUnsafe = regexp.MustCompile(`(?i)(` +
+	`\b(?:[a-z0-9]+[_.-])*(?:password|passwd|pwd|passphrase|secrets?|tokens?|keys?|auth|authorization|credentials?|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|connection[_ -]?string)["']?\s*[:=]\s*["']?[a-z0-9+/_.-]{8,}` +
+	`|\b(?:mul_|mat_|mcn_|mpi_|mpc_|gh[pousr]_|github_pat_|npm_|sk-)[a-z0-9_-]{16,}` +
+	`|\bxox[baprs]-[a-z0-9-]{10,}` +
+	`|\bbearer\s+[a-z0-9+/_.=-]{16,}` +
+	`|-----BEGIN` +
+	`|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b` +
+	`|\beyJ[a-z0-9_-]{10,}\.[a-z0-9_-]+\.[a-z0-9_-]+` +
+	`|\b(?:javascript|vbscript):|\b(?:data|file):\S|\bmention://(?:agent|squad|member|all)/)`)
 
 // RolePlanResultTextSafe reports whether an untrusted step result is bounded
 // text: at most 32768 UTF-8 bytes, not blank, no control characters other than
@@ -119,7 +131,10 @@ func (r MulticaRolePlanResult) Validate() error {
 			return ErrDelegationInvalid
 		}
 	}
-	data, err := json.Marshal(r)
+	// The text was checked above with the role-plan rule; every other field gets the delegation secret scan.
+	scanned := r
+	scanned.Text = ""
+	data, err := json.Marshal(scanned)
 	if err != nil || delegationHasSecret(data) {
 		return ErrDelegationInvalid
 	}
