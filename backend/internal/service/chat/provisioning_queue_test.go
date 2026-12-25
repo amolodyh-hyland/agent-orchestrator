@@ -188,7 +188,9 @@ func TestProvisioningSendPiggybacksReportsOnlyOnRecordedTurn(t *testing.T) {
 	svc.SetReportCoordinator(reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
 		Store: st, Now: func() time.Time { return now }, NewToken: func() string { return "report-claim" },
 	}))
-	message := ports.ChatUserMessage{Text: "start", Origin: domain.MessageOriginHuman, ClientMessageID: "client-1"}
+	// Trusted human input to an orchestrator never carries reports, so a daemon
+	// message carries them here.
+	message := ports.ChatUserMessage{Text: "start", Origin: domain.MessageOriginDaemon, ClientMessageID: "client-1"}
 	turn, err := svc.Send(ctx, orchestrator.ID, message)
 	if err != nil || turn.State != domain.TurnStateQueued {
 		t.Fatalf("queued send = %+v, err = %v", turn, err)
