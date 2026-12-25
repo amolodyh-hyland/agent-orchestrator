@@ -68,7 +68,7 @@ describe("MulticaAwarenessSettings", () => {
 		expect(screen.getByText(/needs your consent/)).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Review and allow…" }));
 		const dialog = await screen.findByRole("dialog");
-		expect(within(dialog).getByText(/never write to Multica from here/)).toBeInTheDocument();
+		expect(within(dialog).getByText(/only reads issues, assignees and agent runs, unless you turn on Multica role runs and confirm a plan: then it creates issues and comments and starts or cancels runs on your behalf, only within that plan\./)).toBeInTheDocument();
 		expect(commands).toEqual([]);
 		await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		expect(commands).toEqual([]);

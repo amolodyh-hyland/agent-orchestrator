@@ -11,6 +11,7 @@ import { aoBridge } from "../../lib/bridge";
 import type { MessageKey } from "../../i18n/messages";
 import { useMulticaRoleRunsStore } from "../../stores/multica-role-runs-store";
 import { useMulticaSyncStore } from "../../stores/multica-sync-store";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
 import { MulticaLocalServerControls } from "./MulticaLocalServerControls";
 import { Switch } from "../ui/switch";
@@ -48,7 +49,9 @@ export function MulticaSettingsSection() {
 	const roleRunsEnabled = useMulticaRoleRunsStore((state) => state.enabled);
 	const roleRunsSaving = useMulticaRoleRunsStore((state) => state.saving);
 	const roleRunsSaveError = useMulticaRoleRunsStore((state) => state.saveError);
+	const roleRunsWritesAcknowledged = useMulticaRoleRunsStore((state) => state.writesAcknowledged);
 	const setRoleRunsEnabled = useMulticaRoleRunsStore((state) => state.setEnabled);
+	const [roleRunsDisclosureOpen, setRoleRunsDisclosureOpen] = useState(false);
 
 	useEffect(() => {
 		let live = true;
@@ -216,9 +219,23 @@ export function MulticaSettingsSection() {
 					aria-label={t("multica.roleRuns.settings.enabled")}
 					checked={roleRunsEnabled}
 					disabled={roleRunsSaving}
-					onCheckedChange={(enabled) => void setRoleRunsEnabled(enabled)}
+					onCheckedChange={(enabled) => {
+						if (enabled && !roleRunsWritesAcknowledged) setRoleRunsDisclosureOpen(true);
+						else void setRoleRunsEnabled(enabled);
+					}}
 				/>
 			</SettingsRow>
+			<ConfirmDialog
+				open={roleRunsDisclosureOpen}
+				title={t("multica.roleRuns.settings.writesTitle")}
+				description={t("multica.roleRuns.settings.writesBody")}
+				confirmLabel={t("multica.roleRuns.settings.writesConfirm")}
+				onOpenChange={setRoleRunsDisclosureOpen}
+				onConfirm={() => {
+					setRoleRunsDisclosureOpen(false);
+					void setRoleRunsEnabled(true, true);
+				}}
+			/>
 			<SettingsRow label={t("multica.sync.settings.enabled")} description={t("multica.sync.settings.enabled.help")}>
 				<Switch
 					aria-label={t("multica.sync.settings.enabled")}

@@ -523,6 +523,18 @@ domain, store, journal route and authority Go tests and in
 `multica-role-plan.test.ts`, `multica-role-plan-journal.test.ts` and
 `multica-role-plan-runner.test.ts`.
 
+### Write disclosure for role runs
+
+Role plans write to Multica with the token the user consented to for awareness
+reads. The consent dialog says so: AO only reads, unless the user turns on
+"Multica role runs" and confirms a plan, and then it creates issues and
+comments and starts or cancels runs only within that plan. The role runs
+setting repeats this in its help text. Turning it on the first time shows a
+"Let AO write to Multica?" confirmation. Accepting it saves
+`multicaRoleRunsWritesAcknowledged` with the setting. `coerceUiSettings` keeps
+`multicaRoleRunsEnabled` off while that flag is missing, so a user who turned
+role runs on before the disclosure existed sees it before role runs work again.
+
 ### Plan confirmation and plan actions (TK-MA80, U4a)
 
 The renderer only drafts. `MulticaRolePlanDialog` appears in the session topbar
