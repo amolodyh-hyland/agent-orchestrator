@@ -49,8 +49,11 @@ type APIDeps struct {
 
 	MulticaDelegations MulticaDelegationJournal
 	MulticaRolePlans   MulticaRolePlanJournal
-	DelegationAuth     *delegationauth.Authority
-	UsageFlush         func(context.Context)
+	// MulticaProposals lets agents propose role plans and read their
+	// status; nil answers 501.
+	MulticaProposals controllers.MulticaRolePlanStore
+	DelegationAuth   *delegationauth.Authority
+	UsageFlush       func(context.Context)
 	// SessionStateCounts is the live-session display-status breakdown added to
 	// the daily heartbeats. Nil omits it.
 	SessionStateCounts func(context.Context) map[string]any
@@ -269,6 +272,7 @@ type API struct {
 	settings      *controllers.SettingsController
 	dev           *controllers.DevController
 	multica       *controllers.MulticaController
+	rolePlans     *controllers.MulticaRolePlansController
 	devices       *controllers.DevicesController
 	browser       *controllers.BrowserController
 	panes         *controllers.PanesController
@@ -359,6 +363,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		access:        &controllers.AccessController{Registry: deps.Access},
 		dev:           &controllers.DevController{Import: deps.DevImport},
 		multica:       &controllers.MulticaController{Svc: deps.Multica},
+		rolePlans:     &controllers.MulticaRolePlansController{Store: deps.MulticaProposals, Sessions: deps.Sessions},
 		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome},
 		devices:       &controllers.DevicesController{Svc: deps.Devices, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		panes:         &controllers.PanesController{Svc: deps.Panes, Terminals: deps.PaneTerminals, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
@@ -617,6 +622,7 @@ func (a *API) Register(root chi.Router) {
 			a.settings.Register(r)
 			a.dev.Register(r)
 			a.multica.Register(r)
+			a.rolePlans.Register(r)
 			a.browser.Register(r)
 			a.devices.Register(r)
 			a.panes.Register(r)

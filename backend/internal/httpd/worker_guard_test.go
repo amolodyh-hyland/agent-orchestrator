@@ -110,6 +110,7 @@ func TestWorkerGuardRefusesOrchestratorOnlyCommandsFromV2Workers(t *testing.T) {
 		"/api/v1/sessions/ao-1/follow-ups/fu-1/cancel",
 		"/api/v1/projects/p1/routines/r1/pause",
 		"/api/v1/projects/p1/orchestrator/ensure-chat",
+		"/api/v1/sessions/ao-2/multica-role-plans/proposal",
 	} {
 		rec := guardedCall(t, h, http.MethodPost, path, "ao-2", `{"kind":"worker"}`)
 		if rec.Code != http.StatusForbidden {
@@ -133,6 +134,8 @@ func TestWorkerGuardLetsEverythingElseThrough(t *testing.T) {
 		{"worker reports", domain.OrchestratorModeV2, true, http.MethodPost, "/api/v1/reports", "ao-2", `{"state":"blocked"}`},
 		{"worker lists sessions", domain.OrchestratorModeV2, true, http.MethodGet, "/api/v1/sessions", "ao-2", ""},
 		{"orchestrator spawns", domain.OrchestratorModeV2, true, http.MethodPost, "/api/v1/sessions", "ao-1", `{"kind":"worker"}`},
+		{"orchestrator proposes a role plan", domain.OrchestratorModeV2, true, http.MethodPost, "/api/v1/sessions/ao-1/multica-role-plans/proposal", "ao-1", `{}`},
+		{"standalone session proposes a role plan", domain.OrchestratorModeV2, false, http.MethodPost, "/api/v1/sessions/ao-2/multica-role-plans/proposal", "ao-2", `{}`},
 		{"user spawns", domain.OrchestratorModeV2, true, http.MethodPost, "/api/v1/sessions", "", `{"kind":"worker"}`},
 		{"standalone worker spawns", domain.OrchestratorModeV2, false, http.MethodPost, "/api/v1/sessions", "ao-2", `{"kind":"worker"}`},
 		{"V1 worker spawns", domain.OrchestratorModeV1, true, http.MethodPost, "/api/v1/sessions", "ao-2", `{"kind":"worker"}`},

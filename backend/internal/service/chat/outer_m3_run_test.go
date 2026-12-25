@@ -324,3 +324,47 @@ func TestOuterM3RunRecordsDaemonVerifiedShipAndBuildReceiptsOnly(t *testing.T) {
 		t.Fatal("receipt adapter launched work")
 	}
 }
+
+// installSwapRuns swaps an approved receipt for an install receipt after outer
+// preparation admitted it, so only the ledger's own outer write check remains.
+type installSwapRuns struct {
+	*factoryrun.Service
+	install *domain.RunInstallReceipt
+	swapped int
+}
+
+func (r *installSwapRuns) Record(ctx context.Context, id string, in factoryrun.RecordInput) (domain.RunDetail, error) {
+	r.swapped++
+	in.Ship, in.Install = nil, r.install
+	return r.Service.Record(ctx, id, in)
+}
+
+func TestOuterM3RunLedgerHoldsInstallReceiptPastPreparation(t *testing.T) {
+	f, svc, _, spec := m3RunFixture(t)
+	approveM3(t, f, spec)
+	repo := domain.RootWorkspaceRepoName
+	runs := &installSwapRuns{Service: svc, install: &domain.RunInstallReceipt{RepoName: repo, BuildReceiptID: "build-1", Version: "0.16.1-noetaxis.f7d3481"}}
+	f.outer.SetRuns(runs)
+	in := factoryrun.RecordInput{ExpectedVersion: 0, Actor: "outer-orchestrator", Decision: "shipped", Ship: &domain.RunShipReceipt{RepoName: repo, PRURL: "https://github.com/acme/app/pull/7", ReviewReceiptID: "review-1", ApprovedHeadSHA: strings.Repeat("b", 40), MergeSHA: strings.Repeat("c", 40), MergeMethod: "squash"}}
+	s := spec
+	s.Operation = "run.evidence"
+	s.Run = &domain.OuterRunSpec{ID: spec.Run.ID, ExpectedVersion: 0}
+	s.Run.Payload, _ = json.Marshal(in)
+	p := f.propose(s)
+	r, _ := f.outer.ApprovePlan(domain.WithOuterNativeAction(context.Background(), domain.OuterNativeAction{Operation: "outer.plan.approve", RequestID: p.Plan.ID}), p.Plan.ID, p.Digest)
+	if runs.swapped != 1 {
+		t.Fatal("approved receipt never reached the ledger", runs.swapped)
+	}
+	if len(r.Actions) == 1 && r.Actions[0].State == "completed" {
+		t.Fatal("install receipt action completed", r.Actions)
+	}
+	detail, err := svc.Get(context.Background(), spec.Run.ID)
+	if err != nil || detail.Run.Version != 0 {
+		t.Fatal("ledger recorded an outer install receipt", detail.Run, err)
+	}
+	for _, e := range detail.Evidence {
+		if e.Install != nil {
+			t.Fatal("outer install evidence written", e)
+		}
+	}
+}

@@ -757,6 +757,39 @@ var catalog = []catalogTool{
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/pr/claim",
 			body: func(string, map[string]any) map[string]any { return map[string]any{"allowTakeover": false} },
 			pick: func(m map[string]any) any { return keep(m, "ok", "sessionId", "branchChanged", "takenOverFrom") }})),
+	// Proposing is all an agent can do: the plan stays pending until the human
+	// previews it in the app and confirms it in the native dialog.
+	ownSession(routed("multica_role_plan_propose", "Propose a Multica role plan",
+		"Proposes a role plan for this session's project: staged steps, each a role from the project role map with a title and brief. "+
+			"It never confirms or runs the plan. The user opens Multica role plan in this session, reviews and edits it, "+
+			"previews it and confirms it in Orchestrator; until then nothing is created in Multica. "+
+			"A new proposal replaces this session's pending one. Read the outcome with multica_role_plan_status.", true,
+		map[string]any{
+			"title":       stringProp("The plan's title; it becomes the parent issue title."),
+			"description": stringProp("What the plan is for."),
+			"steps": map[string]any{"type": "array", "minItems": 1, "maxItems": 12,
+				"description": "Steps in order. Stages start at 1 and rise by at most 1; steps in one stage run in parallel.",
+				"items": map[string]any{"type": "object", "required": []string{"id", "stage", "role", "title", "brief"}, "properties": map[string]any{
+					"id":    stringProp("Unique step id: lowercase letters, digits and hyphens."),
+					"stage": map[string]any{"type": "integer", "minimum": 1, "maximum": 12},
+					"role":  stringProp("A role from the project role map."),
+					"title": stringProp("The step's issue title; unique in the plan."),
+					"brief": stringProp("What the step's agent should do."),
+				}}},
+			"limits": map[string]any{"type": "object", "description": "Optional; the dialog's defaults otherwise.", "properties": map[string]any{
+				"maxSteps": intProp("At most this many steps.", 1, 12), "maxConcurrentRuns": intProp("Runs at once.", 1, 6),
+				"freeRetries": intProp("Free retries per step.", 0, 3), "breakerFailures": intProp("Failures that pause the plan.", 1, 10),
+				"breakerWindowMinutes": intProp("Window for those failures, in minutes.", 1, 1440),
+			}},
+		}, []string{"title", "steps"},
+		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/multica-role-plans/proposal",
+			pick: func(m map[string]any) any {
+				proposal, _ := m["proposal"].(map[string]any)
+				return map[string]any{"state": "pending", "proposal": proposal}
+			}})),
+	routed("multica_role_plan_status", "Read Multica role plans", "Reads a session's pending role plan proposal and its confirmed plans: state, stages and each step's progress.", false,
+		map[string]any{"sessionId": sessionProp}, nil,
+		routeTool{method: http.MethodGet, path: "sessions/{sessionId}/multica-role-plans"}),
 	routed("review_trigger", "Start a code review", "Starts Orchestrator's code reviewer on a worker session's pull request.", true,
 		map[string]any{
 			"sessionId": sessionProp,

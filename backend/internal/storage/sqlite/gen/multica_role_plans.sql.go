@@ -9,6 +9,20 @@ import (
 	"context"
 )
 
+const deleteMulticaRolePlanProposal = `-- name: DeleteMulticaRolePlanProposal :exec
+DELETE FROM multica_role_plan_proposals WHERE project_id = ? AND session_id = ?
+`
+
+type DeleteMulticaRolePlanProposalParams struct {
+	ProjectID string
+	SessionID string
+}
+
+func (q *Queries) DeleteMulticaRolePlanProposal(ctx context.Context, arg DeleteMulticaRolePlanProposalParams) error {
+	_, err := q.db.ExecContext(ctx, deleteMulticaRolePlanProposal, arg.ProjectID, arg.SessionID)
+	return err
+}
+
 const findMulticaRolePlanConfirmation = `-- name: FindMulticaRolePlanConfirmation :one
 SELECT document FROM multica_role_plans WHERE confirmation_id = ?
 `
@@ -26,6 +40,22 @@ SELECT document FROM multica_role_plans WHERE plan_id = ?
 
 func (q *Queries) GetMulticaRolePlan(ctx context.Context, planID string) (string, error) {
 	row := q.db.QueryRowContext(ctx, getMulticaRolePlan, planID)
+	var document string
+	err := row.Scan(&document)
+	return document, err
+}
+
+const getMulticaRolePlanProposal = `-- name: GetMulticaRolePlanProposal :one
+SELECT document FROM multica_role_plan_proposals WHERE project_id = ? AND session_id = ?
+`
+
+type GetMulticaRolePlanProposalParams struct {
+	ProjectID string
+	SessionID string
+}
+
+func (q *Queries) GetMulticaRolePlanProposal(ctx context.Context, arg GetMulticaRolePlanProposalParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, getMulticaRolePlanProposal, arg.ProjectID, arg.SessionID)
 	var document string
 	err := row.Scan(&document)
 	return document, err
@@ -216,4 +246,20 @@ func (q *Queries) UpdateMulticaRolePlan(ctx context.Context, arg UpdateMulticaRo
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const upsertMulticaRolePlanProposal = `-- name: UpsertMulticaRolePlanProposal :exec
+INSERT INTO multica_role_plan_proposals(project_id, session_id, document) VALUES (?, ?, ?)
+ON CONFLICT(project_id, session_id) DO UPDATE SET document = excluded.document
+`
+
+type UpsertMulticaRolePlanProposalParams struct {
+	ProjectID string
+	SessionID string
+	Document  string
+}
+
+func (q *Queries) UpsertMulticaRolePlanProposal(ctx context.Context, arg UpsertMulticaRolePlanProposalParams) error {
+	_, err := q.db.ExecContext(ctx, upsertMulticaRolePlanProposal, arg.ProjectID, arg.SessionID, arg.Document)
+	return err
 }

@@ -6,6 +6,7 @@ import {
 	type RolePlanPreviewResult, type RolePlanRoleOption, type RolePlanStepChange, type RolePlanStepDraft,
 } from "../../shared/multica-role-plan-confirmation";
 import type { MessageKey } from "../i18n/messages";
+import { apiClient } from "../lib/api-client";
 import { useRolePlanChangeStore } from "../stores/multica-role-plan-change-store";
 import { useMulticaRoleRunsStore } from "../stores/multica-role-runs-store";
 import { Badge } from "./ui/badge";
@@ -105,10 +106,12 @@ export function MulticaRolePlanDialog({ projectId, sessionId, bridge = window.ao
 	const [preview, setPreview] = useState<RolePlanPreview | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [message, setMessage] = useState("");
+	const [proposed, setProposed] = useState(false);
 	const active = useRef<RolePlanPreview | null>(null);
 	const editingRef = useRef(false);
 	editingRef.current = editing !== null;
 	const generation = useRef(0);
+	const draftTouched = useRef(false);
 	function invalidate() {
 		generation.current++;
 		if (active.current) void bridge?.cancelPreview(active.current.id);
@@ -117,7 +120,7 @@ export function MulticaRolePlanDialog({ projectId, sessionId, bridge = window.ao
 	}
 	function resetDraft() {
 		invalidate();
-		setTitle(""); setDescription(""); setSteps([]); setLimits({ ...ROLE_PLAN_DEFAULT_LIMITS }); setEditing(null); setBusy(false);
+		setTitle(""); setDescription(""); setSteps([]); setLimits({ ...ROLE_PLAN_DEFAULT_LIMITS }); setEditing(null); setBusy(false); setProposed(false); draftTouched.current = false;
 	}
 	useEffect(() => () => { generation.current++; if (active.current) void bridge?.cancelPreview(active.current.id); active.current = null; }, [bridge]);
 	useEffect(() => bridge?.onResult(({ key, result }: { key: string; result: RolePlanConfirmResult }) => {
@@ -134,6 +137,7 @@ export function MulticaRolePlanDialog({ projectId, sessionId, bridge = window.ao
 		if (!changeTarget || !bridge || changeTarget.projectId !== projectId || changeTarget.sessionId !== sessionId) return;
 		clearChange();
 		resetDraft(); setMessage(""); setOpen(true);
+		draftTouched.current = true;
 		const version = generation.current;
 		setBusy(true);
 		bridge.changeDraft(projectId, sessionId, changeTarget.planId).then((result) => {
@@ -161,7 +165,20 @@ export function MulticaRolePlanDialog({ projectId, sessionId, bridge = window.ao
 		}, () => { if (!cancelled) setRolesError("journal_unavailable"); });
 		return () => { cancelled = true; };
 	}, [open, bridge, projectId]);
-	function edit(next: () => void) { invalidate(); setMessage(""); next(); }
+	// An agent's pending proposal only prefills an empty draft; the human still previews and confirms it here.
+	useEffect(() => {
+		if (!open || !bridge) return;
+		const controller = new AbortController();
+		apiClient.GET("/api/v1/sessions/{sessionId}/multica-role-plans", { params: { path: { sessionId } }, signal: controller.signal }).then(({ data }) => {
+			const proposal = data?.proposal;
+			if (controller.signal.aborted || !proposal || draftTouched.current || editingRef.current) return;
+			setTitle(proposal.title); setDescription(proposal.description ?? ""); setLimits({ ...proposal.limits });
+			setSteps(proposal.steps.map((step) => ({ id: step.id, stage: step.stage, role: step.role, title: step.title, brief: step.brief })));
+			setProposed(true);
+		}, () => undefined);
+		return () => controller.abort();
+	}, [open, bridge, sessionId]);
+	function edit(next: () => void) { draftTouched.current = true; invalidate(); setMessage(""); next(); }
 	function updateStep(id: string, patch: Partial<RolePlanStepDraft>) {
 		edit(() => setSteps((rows) => rows.map((row) => (row.id === id ? { ...row, ...patch } : row))));
 	}
@@ -207,6 +224,7 @@ export function MulticaRolePlanDialog({ projectId, sessionId, bridge = window.ao
 					<DialogDescription>{t("multica.rolePlans.description")}</DialogDescription>
 				</DialogHeader>
 				<div className="grid gap-4">
+					{proposed ? <p role="status" className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">{t("multica.rolePlans.proposed")}</p> : null}
 					{rolesError ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{failure(rolesError)}</p> : null}
 					<section className="grid gap-3" aria-label={editing ? t("multica.rolePlans.changeSection", { title: editing.title }) : t("multica.rolePlans.newPlan")}>
 						{editing ? <p className="text-sm">{t("multica.rolePlans.changeSection", { title: editing.title })}</p> : <>

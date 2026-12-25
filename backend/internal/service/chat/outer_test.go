@@ -242,6 +242,7 @@ func TestOuterPromptSuggestionsDoNotStartBackgroundTurns(t *testing.T) {
 }
 
 func TestOuterScheduledReportsStayInertWhileBoundSendsDrainExactlyOnce(t *testing.T) {
+	useOrchestratorHarness(t)
 	h, service := outerHarness(t)
 	ctx := context.Background()
 	seedChatReport(t, h, "outer-incoming-report")
