@@ -651,6 +651,7 @@ type MulticaRolePlanProposal struct {
 	SessionID string
 	Document  string
 }
+
 type MulticaRolePlanResult struct {
 	PlanID     string
 	StepID     string
