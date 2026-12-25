@@ -1370,6 +1370,26 @@ func TestSessionMoveAsksForTheCallersOwnSession(t *testing.T) {
 	}
 }
 
+func TestRolePlanProposeOnlyLeavesAPendingPlanForTheCallersOwnSession(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation":                 fixed(200, bypassConversation),
+		"POST /api/v1/sessions/ao-1/multica-role-plans/proposal": fixed(201, `{"proposal":{"projectId":"proj","sessionId":"ao-1","title":"Ship it","steps":[{"id":"build","stage":1,"role":"Builder","title":"Build","brief":"Build it"}],"limits":{"maxSteps":6,"maxConcurrentRuns":3,"freeRetries":1,"breakerFailures":3,"breakerWindowMinutes":15},"proposedAt":"2026-12-25T00:00:00Z"}}`),
+		"GET /api/v1/sessions/ao-2/multica-role-plans":           fixed(200, `{"proposal":null,"plans":[]}`),
+	})
+	steps := []map[string]any{{"id": "build", "stage": 1, "role": "Builder", "title": "Build", "brief": "Build it"}}
+	text, isError := callTool(t, "multica_role_plan_propose", map[string]any{"title": "Ship it", "steps": steps, "sessionId": "ao-7", "confirmed": true})
+	if isError || !strings.Contains(text, `"state":"pending"`) {
+		t.Fatalf("isError = %v, text = %s", isError, text)
+	}
+	body := daemon.last(t, "POST", "/api/v1/sessions/ao-1/multica-role-plans/proposal").body
+	if !strings.Contains(body, `"title":"Ship it"`) || strings.Contains(body, "ao-7") || strings.Contains(body, "confirmed") {
+		t.Errorf("proposal body = %s", body)
+	}
+	if text, isError := callTool(t, "multica_role_plan_status", map[string]any{"sessionId": "ao-2"}); isError || !strings.Contains(text, `"plans":[]`) {
+		t.Fatalf("status isError = %v, text = %s", isError, text)
+	}
+}
+
 func TestOutsideASessionTheSessionOnlyToolsAreNotListed(t *testing.T) {
 	for name, tc := range map[string]struct {
 		session, token string
@@ -1377,7 +1397,7 @@ func TestOutsideASessionTheSessionOnlyToolsAreNotListed(t *testing.T) {
 		hidden, listed []string
 	}{
 		"agent token": {token: "aoa_test",
-			hidden: []string{"html_preview", "html_render", "media_post", "session_rename", "session_move", "pr_claim", "report", "connector_list", "connector_propose"},
+			hidden: []string{"html_preview", "html_render", "media_post", "session_rename", "session_move", "pr_claim", "report", "connector_list", "connector_propose", "multica_role_plan_propose"},
 			listed: []string{"session_list", "session_spawn", "session_send", "call"}},
 		"terminal tab of a chat": {session: "aa-47", shell: true,
 			hidden: []string{"session_rename", "session_move", "pr_claim", "report", "connector_propose"},

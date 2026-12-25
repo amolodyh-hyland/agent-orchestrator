@@ -442,6 +442,7 @@ var outerMutationManifest = map[string]string{
 	"PUT /api/v1/sessions/{sessionId}/interface-transition/{transitionId}/notice-acknowledgement":      "session.scoped",
 	"POST /api/v1/sessions/{sessionId}/kill":                                                           "session.scoped",
 	"PATCH /api/v1/sessions/{sessionId}/merge-policy":                                                  "session.scoped",
+	"POST /api/v1/sessions/{sessionId}/multica-role-plans/proposal":                                    "session.scoped",
 	"POST /api/v1/sessions/{sessionId}/pin":                                                            "session.scoped",
 	"DELETE /api/v1/sessions/{sessionId}/pin":                                                          "session.scoped",
 	"POST /api/v1/sessions/{sessionId}/pr/claim":                                                       "session.scoped",

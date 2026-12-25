@@ -101,3 +101,53 @@ func TestMulticaRolePlanReserveSaveAndRestart(t *testing.T) {
 		}
 	}
 }
+
+func rolePlanProposal(record domain.MulticaRolePlanRecord) domain.MulticaRolePlanProposal {
+	return domain.MulticaRolePlanProposal{
+		ProjectID: record.ProjectID, SessionID: record.SessionID, Title: "Ship the feature", Description: "Why",
+		Steps: []domain.MulticaRolePlanProposalStep{
+			{ID: "build", Stage: 1, Role: "Builder", Title: "Build it", Brief: "Build the feature."},
+			{ID: "review", Stage: 2, Role: "Reviewer", Title: "Review it", Brief: "Review the feature."},
+		},
+		Limits: domain.DefaultMulticaRolePlanLimits, ProposedAt: "2026-12-26T09:00:00Z",
+	}
+}
+
+func TestMulticaRolePlanProposalStaysPendingUntilAPlanIsConfirmed(t *testing.T) {
+	ctx := context.Background()
+	s, err := sqlite.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := rolePlanRecord(t)
+	if _, found, err := s.GetMulticaRolePlanProposal(ctx, record.ProjectID, record.SessionID); found || err != nil {
+		t.Fatalf("no proposal = %v, %v", found, err)
+	}
+	invalid := rolePlanProposal(record)
+	invalid.Steps[1].Stage = 3
+	if err := s.ProposeMulticaRolePlan(ctx, invalid); !errors.Is(err, domain.ErrInvalidMulticaRolePlanProposal) {
+		t.Fatalf("skipped stage = %v", err)
+	}
+	proposal := rolePlanProposal(record)
+	if err := s.ProposeMulticaRolePlan(ctx, proposal); err != nil {
+		t.Fatal(err)
+	}
+	replacement := rolePlanProposal(record)
+	replacement.Title = "A better plan"
+	if err := s.ProposeMulticaRolePlan(ctx, replacement); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := s.GetMulticaRolePlanProposal(ctx, record.ProjectID, record.SessionID)
+	if err != nil || !found || got.Title != "A better plan" {
+		t.Fatalf("pending proposal = %+v, %v, %v", got, found, err)
+	}
+	if plans, err := s.ListSessionMulticaRolePlans(ctx, record.ProjectID, record.SessionID); err != nil || len(plans) != 0 {
+		t.Fatalf("a proposal confirmed a plan: %+v, %v", plans, err)
+	}
+	if _, err := s.ReserveMulticaRolePlan(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := s.GetMulticaRolePlanProposal(ctx, record.ProjectID, record.SessionID); found || err != nil {
+		t.Fatalf("confirmation left the proposal pending: %v, %v", found, err)
+	}
+}
