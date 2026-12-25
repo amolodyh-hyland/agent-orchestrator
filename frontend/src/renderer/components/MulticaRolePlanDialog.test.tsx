@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RolePlanBridge, RolePlanDraftInput } from "../../shared/multica-role-plan-confirmation";
+import type { RolePlanBridge, RolePlanChangeInput, RolePlanDraftInput } from "../../shared/multica-role-plan-confirmation";
+import { useRolePlanChangeStore } from "../stores/multica-role-plan-change-store";
 import { useMulticaRoleRunsStore } from "../stores/multica-role-runs-store";
-import { MulticaRolePlanDialog } from "./MulticaRolePlanDialog";
+import { MulticaRolePlanChangeButton, MulticaRolePlanDialog } from "./MulticaRolePlanDialog";
 
 const api = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("../lib/api-client", () => ({ apiClient: { GET: api.get } }));
@@ -13,9 +14,22 @@ function fixture() {
 	const bridge: RolePlanBridge = {
 		roles: vi.fn(async () => ({ ok: true as const, roles: [{ role: "Designer", targetLabel: "Design agent" }, { role: "Builder", targetLabel: "Build squad" }] })),
 		preview: vi.fn(async (draft: RolePlanDraftInput) => ({ ok: true as const, preview: {
-			id: "preview", hash: "preview-hash", expiresAt: Date.now() + 120_000,
-			title: draft.title, serverKey: "local", serverOrigin: "http://127.0.0.1:8080", workspaceId: "ws", limits: LIMITS,
-			steps: draft.steps.map((s) => ({ ...s, targetType: "agent" as const, targetLabel: "Design agent" })),
+			id: "preview", hash: "preview-hash", expiresAt: Date.now() + 120_000, kind: "create" as const, planId: "",
+			title: draft.title, serverKey: "local", serverOrigin: "http://127.0.0.1:8080", workspaceId: "ws", limits: LIMITS, limitsChanged: false,
+			steps: draft.steps.map((s) => ({ ...s, targetType: "agent" as const, targetLabel: "Design agent", change: "added" as const, replaces: "" })),
+		} })),
+		changeDraft: vi.fn(async (_projectId: string, _sessionId: string, planId: string) => ({ ok: true as const, draft: {
+			planId, basedOn: "hash-1", title: "Ship export", limits: LIMITS, roles: [{ role: "Designer", targetLabel: "Design agent" }],
+			steps: [
+				{ id: "design", stage: 1, role: "Designer", title: "Design it", brief: "Sketch.", state: "failed", identifier: "MUL-2", targetLabel: "Design agent", locked: true, replaceable: true },
+				{ id: "build", stage: 2, role: "Designer", title: "Build it", brief: "Build.", state: "pending", identifier: "", targetLabel: "Design agent", locked: false, replaceable: false },
+			],
+		} })),
+		previewChange: vi.fn(async (change: RolePlanChangeInput) => ({ ok: true as const, preview: {
+			id: "change", hash: "change-hash", expiresAt: Date.now() + 120_000, kind: "amend" as const, planId: change.planId,
+			title: "Ship export", serverKey: "local", serverOrigin: "http://127.0.0.1:8080", workspaceId: "ws", limits: LIMITS, limitsChanged: false,
+			steps: change.steps.map((s) => ({ ...s, targetType: "agent" as const, targetLabel: "Design agent", change: s.id === "design" ? "unchanged" as const : s.id === "build" ? "changed" as const : "added" as const,
+				replaces: Object.entries(change.replaces).find(([, to]) => to === s.id)?.[0] ?? "" })),
 		} })),
 		cancelPreview: vi.fn(async () => undefined),
 		onResult: vi.fn((next) => { listener = next; return () => undefined; }),
@@ -29,7 +43,7 @@ describe("role plan dialog", () => {
 		useMulticaRoleRunsStore.setState({ enabled: true, loaded: true });
 		api.get.mockReset().mockResolvedValue({ data: { proposal: null, plans: [] } });
 	});
-	afterEach(() => useMulticaRoleRunsStore.setState({ enabled: false, loaded: false }));
+	afterEach(() => { useMulticaRoleRunsStore.setState({ enabled: false, loaded: false }); useRolePlanChangeStore.setState({ target: null }); });
 
 	it("stays hidden while role runs are off", () => {
 		useMulticaRoleRunsStore.setState({ enabled: false });
@@ -85,6 +99,21 @@ describe("role plan dialog", () => {
 		});
 	});
 
+	it("never prefills a proposal over a plan opened in change mode", async () => {
+		const f = fixture();
+		api.get.mockResolvedValue({ data: { plans: [], proposal: {
+			projectId: "project", sessionId: "session", title: "Agent plan", proposedAt: "2026-12-25T00:00:00Z", limits: LIMITS,
+			steps: [{ id: "build", stage: 1, role: "Builder", title: "Agent step", brief: "Do the work." }],
+		} } });
+		render(<MulticaRolePlanDialog projectId="project" sessionId="session" bridge={f.bridge} />);
+		act(() => useRolePlanChangeStore.getState().openChange({ projectId: "project", sessionId: "session", planId: "plan-1" }));
+		await screen.findByRole("group", { name: "Step 1" });
+		await waitFor(() => expect(api.get).toHaveBeenCalled());
+		await act(async () => { await Promise.resolve(); });
+		expect(screen.queryByText(/An agent proposed this plan/)).not.toBeInTheDocument();
+		expect(screen.queryByDisplayValue("Agent step")).not.toBeInTheDocument();
+	});
+
 	it("cancels the preview when the draft changes", async () => {
 		const f = fixture();
 		render(<MulticaRolePlanDialog projectId="project" sessionId="session" bridge={f.bridge} />);
@@ -111,5 +140,70 @@ describe("role plan dialog", () => {
 		act(() => f.result({ key: "preview", result: { ok: false, code: "target_changed" } }));
 		expect(screen.getByRole("status")).toHaveTextContent("The plan or a role's target changed. Preview again.");
 		expect(screen.queryByRole("button", { name: /^(Stop|Resume|Mark resolved)$/ })).not.toBeInTheDocument();
+	});
+
+	it("opens a plan of its own session in change mode, replaces a failed step and confirms the diff by the trusted click", async () => {
+		const f = fixture();
+		render(<>
+			<MulticaRolePlanDialog projectId="project" sessionId="session" bridge={f.bridge} />
+			<MulticaRolePlanChangeButton projectId="project" sessionId="other" planId="plan-9" bridge={f.bridge} />
+		</>);
+		fireEvent.click(screen.getByRole("button", { name: "Change plan" }));
+		expect(f.bridge.changeDraft).not.toHaveBeenCalled();
+		act(() => useRolePlanChangeStore.getState().openChange({ projectId: "project", sessionId: "session", planId: "plan-1" }));
+		const failed = await screen.findByRole("group", { name: "Step 1" });
+		expect(f.bridge.changeDraft).toHaveBeenCalledWith("project", "session", "plan-1");
+		expect(within(failed).getByText("Failed")).toBeInTheDocument();
+		expect(within(failed).getByText("MUL-2")).toBeInTheDocument();
+		expect(within(failed).queryByLabelText("Brief")).not.toBeInTheDocument();
+		expect(screen.queryByLabelText("Plan title")).not.toBeInTheDocument();
+		fireEvent.click(within(failed).getByRole("button", { name: "Replace with a new step" }));
+		expect(within(failed).queryByRole("button", { name: "Replace with a new step" })).not.toBeInTheDocument();
+		expect(within(screen.getByRole("group", { name: "Step 2" })).getByLabelText("Step title")).toHaveValue("Design it (second attempt)");
+		fireEvent.change(within(screen.getByRole("group", { name: "Step 3" })).getByLabelText("Brief"), { target: { value: "Build the new design." } });
+		fireEvent.click(screen.getByRole("button", { name: "Preview plan" }));
+		const confirm = await screen.findByRole("button", { name: "Confirm change" });
+		expect(f.bridge.preview).not.toHaveBeenCalled();
+		expect(f.bridge.previewChange).toHaveBeenCalledWith({
+			planId: "plan-1", basedOn: "hash-1", limits: LIMITS, replaces: { design: "step-3" },
+			steps: [
+				{ id: "design", stage: 1, role: "Designer", title: "Design it", brief: "Sketch." },
+				{ id: "step-3", stage: 1, role: "Designer", title: "Design it (second attempt)", brief: "Sketch." },
+				{ id: "build", stage: 2, role: "Designer", title: "Build it", brief: "Build the new design." },
+			],
+		});
+		const preview = screen.getByRole("region", { name: "Plan preview" });
+		expect(within(preview).getByText("Replaces design")).toBeInTheDocument();
+		expect(within(preview).getByText("Added")).toBeInTheDocument();
+		expect(within(preview).getByText("Changed")).toBeInTheDocument();
+		expect(confirm).toHaveAttribute("data-role-plan-preview-id", "change");
+		expect(confirm).toHaveAttribute("data-role-plan-preview-hash", "change-hash");
+		act(() => f.result({ key: "change", result: { ok: true, planId: "plan-1" } }));
+		expect(screen.getByRole("status")).toHaveTextContent("Plan changed.");
+		expect(screen.getByLabelText("Plan title")).toBeInTheDocument();
+	});
+
+	it("drops a replacement when it is removed and leaves change mode on discard", async () => {
+		const f = fixture();
+		render(<MulticaRolePlanDialog projectId="project" sessionId="session" bridge={f.bridge} />);
+		act(() => useRolePlanChangeStore.getState().openChange({ projectId: "project", sessionId: "session", planId: "plan-1" }));
+		const failed = await screen.findByRole("group", { name: "Step 1" });
+		fireEvent.click(within(failed).getByRole("button", { name: "Replace with a new step" }));
+		fireEvent.click(within(screen.getByRole("group", { name: "Step 2" })).getByRole("button", { name: "Remove step" }));
+		expect(within(failed).getByRole("button", { name: "Replace with a new step" })).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Preview plan" }));
+		await screen.findByRole("button", { name: "Confirm change" });
+		expect(f.bridge.previewChange).toHaveBeenCalledWith(expect.objectContaining({ replaces: {} }));
+		fireEvent.click(screen.getByRole("button", { name: "Discard change" }));
+		expect(f.bridge.cancelPreview).toHaveBeenCalledWith("change");
+		expect(screen.getByLabelText("Plan title")).toBeInTheDocument();
+	});
+
+	it("names a plan that can no longer be changed", async () => {
+		const f = fixture();
+		vi.mocked(f.bridge.changeDraft).mockResolvedValueOnce({ ok: false, code: "plan_not_amendable" });
+		render(<MulticaRolePlanDialog projectId="project" sessionId="session" bridge={f.bridge} />);
+		act(() => useRolePlanChangeStore.getState().openChange({ projectId: "project", sessionId: "session", planId: "plan-1" }));
+		expect(await screen.findByText("This plan can no longer be changed.")).toHaveAttribute("role", "status");
 	});
 });

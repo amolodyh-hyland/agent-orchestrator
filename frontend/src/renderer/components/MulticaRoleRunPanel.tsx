@@ -14,6 +14,7 @@ import { useMulticaAwarenessStore } from "../stores/multica-awareness-store";
 import { useMulticaRoleRunsStore } from "../stores/multica-role-runs-store";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
+import { MulticaRolePlanChangeButton } from "./MulticaRolePlanDialog";
 
 const planStates: Record<RolePlanViewState, { key: MessageKey; tone: MulticaStatusTone }> = {
 	running: { key: "multica.roleRunPanel.plan.running", tone: "working" },
@@ -200,7 +201,7 @@ function RoleRunPlans({ projectId, sessionId, bridge }: { projectId: string; ses
 			) : null}
 			{plans === null && !failed ? <p className="text-xs text-muted-foreground">{t("multica.roleRunPanel.loading")}</p> : null}
 			{plans && plans.length === 0 ? <p className="text-xs text-muted-foreground">{t("multica.roleRunPanel.empty")}</p> : null}
-			{plans?.map((plan) => <RoleRunPlan key={plan.planId} plan={plan} awareness={awareness} now={now} actionFailure={actionFailure?.planId === plan.planId ? actionFailure.code : ""} />)}
+			{plans?.map((plan) => <RoleRunPlan key={plan.planId} projectId={projectId} sessionId={sessionId} plan={plan} awareness={awareness} now={now} actionFailure={actionFailure?.planId === plan.planId ? actionFailure.code : ""} />)}
 		</div>
 	);
 }
@@ -225,7 +226,7 @@ function OpenIssueLink({ plan, awareness, identifier, onFailed }: { plan: RolePl
 	);
 }
 
-function RoleRunPlan({ plan, awareness, now, actionFailure }: { plan: RolePlanView; awareness: AwarenessState; now: number; actionFailure: string }) {
+function RoleRunPlan({ projectId, sessionId, plan, awareness, now, actionFailure }: { projectId: string; sessionId: string; plan: RolePlanView; awareness: AwarenessState; now: number; actionFailure: string }) {
 	const { t, i18n } = useTranslation();
 	const [openFailed, setOpenFailed] = useState(false);
 	const stages = useMemo(() => rolePlanStages(plan), [plan]);
@@ -275,6 +276,7 @@ function RoleRunPlan({ plan, awareness, now, actionFailure }: { plan: RolePlanVi
 			))}
 			{canStop ? (
 				<div className="flex flex-wrap justify-end gap-2 pt-1">
+					<MulticaRolePlanChangeButton projectId={projectId} sessionId={sessionId} planId={plan.planId} />
 					{plan.state === "paused" ? (
 						<Button size="sm" variant="outline" data-role-plan-action="resume" data-role-plan-id={plan.planId} data-role-plan-version={plan.version}>
 							{t("multica.roleRunPanel.resume")}
