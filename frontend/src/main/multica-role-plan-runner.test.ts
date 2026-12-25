@@ -516,7 +516,7 @@ describe("role plan runner", () => {
 		h.createResults.push({ ok: false, kind: "forbidden" });
 		expect(await h.runner.advance(plan.planId)).toMatchObject({ state: "paused", pauseReason: "parent_failed" });
 		const creates = h.creates.length;
-		await expect(h.runner.human.resumeFromUserAction(plan.planId, RESUME)).rejects.toThrow("parent_failed");
+		await expect(h.runner.human.resumeFromUserAction(plan.planId, AMEND)).rejects.toThrow("parent_failed");
 		expect(await h.journal.journal.get(plan.planId)).toMatchObject({ state: "paused", pauseReason: "parent_failed" });
 		expect(h.creates.length).toBe(creates);
 	});
