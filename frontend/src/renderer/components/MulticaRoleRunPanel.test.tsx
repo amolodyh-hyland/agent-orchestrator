@@ -142,7 +142,7 @@ describe("MulticaRoleRunPanel", () => {
 		act(() => emit({ planId: "plan-running", action: "stop", result: { ok: false, code: "cancelled" } }));
 		expect(within(running).queryByRole("alert")).toBeNull();
 		act(() => emit({ planId: "plan-running", action: "stop", result: { ok: false, code: "plan_changed" } }));
-		expect(within(running).getByRole("alert")).toHaveTextContent("The plan changed since this draft.");
+		expect(within(running).getByRole("alert")).toHaveTextContent("The plan changed. Check it and try again.");
 		expect(within(paused).queryByRole("alert")).toBeNull();
 		act(() => emit({ planId: "plan-running", action: "stop", result: { ok: true } }));
 		expect(within(running).queryByRole("alert")).toBeNull();

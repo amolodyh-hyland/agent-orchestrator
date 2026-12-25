@@ -42,10 +42,10 @@ const pauseReasons: Record<string, MessageKey> = {
 
 type ActionFailureCode = (typeof ROLE_PLAN_ACTION_FAILURE_CODES)[number];
 const actionFailures: Record<Exclude<ActionFailureCode, "cancelled">, MessageKey> = {
-	confirmation_required: "multica.rolePlans.failure.confirmationRequired",
+	confirmation_required: "multica.roleRunPanel.failure.confirmationRequired",
 	role_runs_disabled: "multica.rolePlans.failure.roleRunsDisabled",
-	target_changed: "multica.rolePlans.failure.targetChanged",
-	plan_changed: "multica.rolePlans.failure.planChanged",
+	target_changed: "multica.roleRunPanel.failure.targetChanged",
+	plan_changed: "multica.roleRunPanel.failure.planChanged",
 	plan_not_paused: "multica.rolePlans.failure.planNotPaused",
 	parent_failed: "multica.rolePlans.failure.parentFailed",
 	step_failed: "multica.rolePlans.failure.stepFailed",
