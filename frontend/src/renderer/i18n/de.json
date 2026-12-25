@@ -7321,6 +7321,8 @@
 	"multica.roleRunPanel.stop": "Plan stoppen",
 	"multica.roleRunPanel.resume": "Plan fortsetzen",
 	"multica.roleRunPanel.resolve": "Als gelöst markieren",
+	"multica.roleRunPanel.retry": "Erneut versuchen",
+	"multica.roleRunPanel.roleRunsOff": "Multica-Rollenläufe sind aus, daher laufen Pläne nicht weiter. Du kannst einen Plan trotzdem stoppen und seine Schritte auflösen.",
 	"multica.roleRunPanel.failure.confirmationRequired": "Die Aktion wurde nicht bestätigt. Versuche es erneut.",
 	"multica.roleRunPanel.failure.targetChanged": "Das Ziel einer Rolle hat sich geändert. Prüfe den Plan und versuche es erneut.",
 	"multica.roleRunPanel.failure.planChanged": "Der Plan hat sich geändert. Prüfe ihn und versuche es erneut.",

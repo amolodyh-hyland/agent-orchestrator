@@ -7531,6 +7531,8 @@
 	"multica.roleRunPanel.stop": "Parar plano",
 	"multica.roleRunPanel.resume": "Retomar plano",
 	"multica.roleRunPanel.resolve": "Marcar como resolvido",
+	"multica.roleRunPanel.retry": "Tentar novamente",
+	"multica.roleRunPanel.roleRunsOff": "As execuções por função do Multica estão desativadas, então os planos não avançam. Você ainda pode parar um plano e resolver as etapas dele.",
 	"multica.roleRunPanel.failure.confirmationRequired": "A ação não foi confirmada. Tente novamente.",
 	"multica.roleRunPanel.failure.targetChanged": "O destino de uma função mudou. Confira o plano e tente novamente.",
 	"multica.roleRunPanel.failure.planChanged": "O plano mudou. Confira-o e tente novamente.",

@@ -35,6 +35,8 @@
 	"multica.roleRunPanel.stop": "Остановить план",
 	"multica.roleRunPanel.resume": "Возобновить план",
 	"multica.roleRunPanel.resolve": "Отметить как решённое",
+	"multica.roleRunPanel.retry": "Повторить",
+	"multica.roleRunPanel.roleRunsOff": "Ролевые запуски Multica выключены, поэтому планы не продвигаются. Остановить план и разрешить его шаги по-прежнему можно.",
 	"multica.roleRunPanel.failure.confirmationRequired": "Действие не подтверждено. Попробуйте ещё раз.",
 	"multica.roleRunPanel.failure.targetChanged": "Исполнитель роли изменился. Проверьте план и попробуйте ещё раз.",
 	"multica.roleRunPanel.failure.planChanged": "План изменился. Проверьте его и попробуйте ещё раз.",
