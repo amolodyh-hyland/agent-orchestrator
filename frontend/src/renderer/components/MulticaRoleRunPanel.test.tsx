@@ -1,7 +1,8 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_AWARENESS_STATE } from "../../shared/multica-awareness";
+import type { RolePlanActionResult } from "../../shared/multica-role-plan-confirmation";
 import type { RolePlanChangedEvent, RolePlanView, RolePlanViewBridge, RolePlanViewState } from "../../shared/multica-role-plan-view";
 import { awarenessRun, awarenessState } from "../test/multica-awareness-fixtures";
 import { useMulticaAwarenessStore } from "../stores/multica-awareness-store";
@@ -130,5 +131,20 @@ describe("MulticaRoleRunPanel", () => {
 		source.emit({ projectId: "project-1", sessionId: "other" });
 		source.emit({ projectId: "project-1", sessionId: "session-1" });
 		await waitFor(() => expect(source.value.status).toHaveBeenCalledTimes(2));
+	});
+
+	it("shows a failed action on its plan, but not a dismissed confirmation", async () => {
+		let emit: (value: RolePlanActionResult) => void = () => undefined;
+		const source = { ...bridge([plan("running"), plan("paused")]).value, onActionResult: vi.fn((listener: (value: RolePlanActionResult) => void) => { emit = listener; return () => undefined; }) };
+		const panel = await openPanel(source);
+		const running = await within(panel).findByRole("region", { name: "Ship the running board" });
+		const paused = within(panel).getByRole("region", { name: "Ship the paused board" });
+		act(() => emit({ planId: "plan-running", action: "stop", result: { ok: false, code: "cancelled" } }));
+		expect(within(running).queryByRole("alert")).toBeNull();
+		act(() => emit({ planId: "plan-running", action: "stop", result: { ok: false, code: "plan_changed" } }));
+		expect(within(running).getByRole("alert")).toHaveTextContent("The plan changed since this draft.");
+		expect(within(paused).queryByRole("alert")).toBeNull();
+		act(() => emit({ planId: "plan-running", action: "stop", result: { ok: true } }));
+		expect(within(running).queryByRole("alert")).toBeNull();
 	});
 });

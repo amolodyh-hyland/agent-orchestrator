@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { multicaRunCardView, type AwarenessState, type MulticaRunCardState } from "../../shared/multica-awareness";
 import type { MulticaStatusTone } from "../../shared/multica-session-status";
+import { ROLE_PLAN_ACTION_FAILURE_CODES, type RolePlanBridge } from "../../shared/multica-role-plan-confirmation";
 import { rolePlanStages, type RolePlanStepView, type RolePlanView, type RolePlanViewBridge, type RolePlanViewState, type RolePlanViewStepState } from "../../shared/multica-role-plan-view";
 import type { MessageKey } from "../i18n/messages";
 import { formatSince, toneDotClass } from "../lib/multica-awareness-format";
@@ -38,6 +39,24 @@ const pauseReasons: Record<string, MessageKey> = {
 	target_changed: "multica.roleRunPanel.pause.target_changed",
 	parent_failed: "multica.roleRunPanel.pause.parent_failed",
 };
+
+type ActionFailureCode = (typeof ROLE_PLAN_ACTION_FAILURE_CODES)[number];
+const actionFailures: Record<Exclude<ActionFailureCode, "cancelled">, MessageKey> = {
+	confirmation_required: "multica.rolePlans.failure.confirmationRequired",
+	role_runs_disabled: "multica.rolePlans.failure.roleRunsDisabled",
+	target_changed: "multica.rolePlans.failure.targetChanged",
+	plan_changed: "multica.rolePlans.failure.planChanged",
+	plan_not_paused: "multica.rolePlans.failure.planNotPaused",
+	parent_failed: "multica.rolePlans.failure.parentFailed",
+	step_failed: "multica.rolePlans.failure.stepFailed",
+	step_not_unresolved: "multica.rolePlans.failure.stepNotUnresolved",
+	plan_not_found: "multica.rolePlans.failure.planNotFound",
+	journal_unavailable: "multica.rolePlans.failure.journalUnavailable",
+	journal_conflict: "multica.rolePlans.failure.journalConflict",
+};
+const actionFailureKey = (code: string): MessageKey => actionFailures[code as keyof typeof actionFailures] ?? "multica.rolePlans.failure.generic";
+
+type PanelBridge = RolePlanViewBridge & Partial<Pick<RolePlanBridge, "onActionResult">>;
 
 const runStates: Record<MulticaRunCardState, MessageKey> = {
 	queued: "multica.awareness.run.queued",
@@ -91,7 +110,7 @@ function StateDot({ tone, label }: { tone: MulticaStatusTone; label: string }) {
  * issues and run state. Read-only; stop, resume and resolve are trusted clicks
  * that main confirms natively. Hidden while "Multica role runs" is off.
  */
-export function MulticaRoleRunPanel({ projectId, sessionId, bridge = window.ao?.multicaRolePlans }: { projectId: string; sessionId: string; bridge?: RolePlanViewBridge }) {
+export function MulticaRoleRunPanel({ projectId, sessionId, bridge = window.ao?.multicaRolePlans }: { projectId: string; sessionId: string; bridge?: PanelBridge }) {
 	const { t } = useTranslation();
 	const enabled = useMulticaRoleRunsStore((store) => store.enabled);
 	const loadEnabled = useMulticaRoleRunsStore((store) => store.load);
@@ -120,12 +139,13 @@ export function MulticaRoleRunPanel({ projectId, sessionId, bridge = window.ao?.
 	);
 }
 
-function RoleRunPlans({ projectId, sessionId, bridge }: { projectId: string; sessionId: string; bridge: RolePlanViewBridge }) {
+function RoleRunPlans({ projectId, sessionId, bridge }: { projectId: string; sessionId: string; bridge: PanelBridge }) {
 	const { t } = useTranslation();
 	const awareness = useMulticaAwarenessStore((store) => store.state);
 	const loadAwareness = useMulticaAwarenessStore((store) => store.load);
 	const [plans, setPlans] = useState<RolePlanView[] | null>(null);
 	const [failed, setFailed] = useState(false);
+	const [actionFailure, setActionFailure] = useState<{ planId: string; code: string } | null>(null);
 	const now = useNow(true);
 
 	useEffect(() => {
@@ -152,9 +172,15 @@ function RoleRunPlans({ projectId, sessionId, bridge }: { projectId: string; ses
 		const unsubscribe = bridge.onChanged((event) => {
 			if (event.projectId === projectId && event.sessionId === sessionId) void refresh();
 		});
+		const unsubscribeAction = bridge.onActionResult?.(({ planId, result }) => {
+			if (result.ok) setActionFailure((current) => (current?.planId === planId ? null : current));
+			else if (result.code !== "cancelled") setActionFailure({ planId, code: result.code });
+			void refresh();
+		});
 		return () => {
 			cancelled = true;
 			unsubscribe();
+			unsubscribeAction?.();
 		};
 	}, [bridge, projectId, sessionId]);
 
@@ -174,7 +200,7 @@ function RoleRunPlans({ projectId, sessionId, bridge }: { projectId: string; ses
 			) : null}
 			{plans === null && !failed ? <p className="text-xs text-muted-foreground">{t("multica.roleRunPanel.loading")}</p> : null}
 			{plans && plans.length === 0 ? <p className="text-xs text-muted-foreground">{t("multica.roleRunPanel.empty")}</p> : null}
-			{plans?.map((plan) => <RoleRunPlan key={plan.planId} plan={plan} awareness={awareness} now={now} />)}
+			{plans?.map((plan) => <RoleRunPlan key={plan.planId} plan={plan} awareness={awareness} now={now} actionFailure={actionFailure?.planId === plan.planId ? actionFailure.code : ""} />)}
 		</div>
 	);
 }
@@ -199,7 +225,7 @@ function OpenIssueLink({ plan, awareness, identifier, onFailed }: { plan: RolePl
 	);
 }
 
-function RoleRunPlan({ plan, awareness, now }: { plan: RolePlanView; awareness: AwarenessState; now: number }) {
+function RoleRunPlan({ plan, awareness, now, actionFailure }: { plan: RolePlanView; awareness: AwarenessState; now: number; actionFailure: string }) {
 	const { t, i18n } = useTranslation();
 	const [openFailed, setOpenFailed] = useState(false);
 	const stages = useMemo(() => rolePlanStages(plan), [plan]);
@@ -225,6 +251,11 @@ function RoleRunPlan({ plan, awareness, now }: { plan: RolePlanView; awareness: 
 			{plan.state === "stopping" ? (
 				<p role="status" className="rounded-md bg-warning/10 px-3 py-1.5 text-xs text-warning">
 					{t("multica.roleRunPanel.stoppingHint")}
+				</p>
+			) : null}
+			{actionFailure ? (
+				<p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+					{t(actionFailureKey(actionFailure))}
 				</p>
 			) : null}
 			{openFailed ? (
