@@ -12,6 +12,11 @@ export interface RolePlanJournal {
 	amend(record: RolePlanRecord, confirmationProof: string): Promise<RolePlanRecord>;
 }
 
+/** A session's newest plans, finished ones included, for its role-run panel. */
+export interface RolePlanSessionReader {
+	listSession(projectId: string, sessionId: string): Promise<RolePlanRecord[]>;
+}
+
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 
 async function responseText(response: Response): Promise<string> {
@@ -36,7 +41,7 @@ function plan(value: unknown): RolePlanRecord {
 }
 
 /** The desktop side of the daemon's role plan journal; requests and responses are authenticated like the delegation journal. */
-export function createDaemonRolePlanJournal(origin: () => string | null, authority: MainProcessDelegationAuthority, fetcher: typeof fetch = fetch): RolePlanJournal {
+export function createDaemonRolePlanJournal(origin: () => string | null, authority: MainProcessDelegationAuthority, fetcher: typeof fetch = fetch): RolePlanJournal & RolePlanSessionReader {
 	async function request(operation: string, body: object): Promise<unknown> {
 		const base = origin();
 		if (!base) throw new Error("journal_unavailable");
@@ -73,6 +78,13 @@ export function createDaemonRolePlanJournal(origin: () => string | null, authori
 			const result = await request("listActive", {});
 			if (!Array.isArray(result)) throw new Error("journal_unavailable");
 			return result.map(plan);
+		},
+		listSession: async (projectId, sessionId) => {
+			const result = await request("listSession", { projectId, sessionId });
+			if (!Array.isArray(result)) throw new Error("journal_unavailable");
+			const records = result.map(plan);
+			if (records.some((record) => record.projectId !== projectId || record.sessionId !== sessionId)) throw new Error("journal_unavailable");
+			return records;
 		},
 		reserve: (record, proof) => write("reserve", record, proof),
 		save: (record) => write("save", record),

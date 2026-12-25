@@ -18,6 +18,8 @@ import { registerFactoryRunConfirmation } from "./main/factory-run-confirmation"
 import { approveLocalServerLogs, approveLocalServerMutation } from "./main/multica-local-server-approval";
 import { createMainProcessDelegationAuthority } from "./main/multica-delegation-authority";
 import { registerDesktopDelegation } from "./main/multica-delegation-desktop";
+import { createDaemonRolePlanJournal } from "./main/multica-role-plan-journal";
+import { registerRolePlanViewIpc } from "./main/multica-role-plan-view-ipc";
 import { registerDesktopRolePlans } from "./main/multica-role-plan-desktop";
 import { registerProjectContextIpc } from "./main/project-context-ipc";
 import { SideLaunchRecovery } from "./main/side-launch-recovery";
@@ -623,6 +625,7 @@ let multicaStatusSyncIpc: { dispose: () => void } | null = null;
 let factoryRunConfirmation: ReturnType<typeof registerFactoryRunConfirmation> | null = null;
 let outerNative: ReturnType<typeof registerOuterNative> | null = null;
 let multicaDelegation: ReturnType<typeof registerDesktopDelegation> | null = null;
+let multicaRolePlanView: ReturnType<typeof registerRolePlanViewIpc> | null = null;
 let multicaRolePlans: ReturnType<typeof registerDesktopRolePlans> | null = null;
 let multicaLocalServer: MulticaLocalServer | null = null;
 let multicaLocalServerIpc: { dispose: () => void } | null = null;
@@ -1959,6 +1962,10 @@ async function createWindowInternal(): Promise<void> {
 			return result.response === 1;
 		},
 	});
+	multicaRolePlanView = registerRolePlanViewIpc({
+		ipcMain, shellWebContents,
+		journal: createDaemonRolePlanJournal(() => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null, delegationConfirmation.authority, globalThis.fetch),
+	});
 	const ROLE_PLAN_DIALOGS = {
 		create: { title: "Confirm Multica role plan", message: "Start this exact plan in Multica?", button: "Confirm plan" },
 		amend: { title: "Confirm Multica plan change", message: "Apply these exact changes to the plan?", button: "Confirm changes" },
@@ -1974,6 +1981,7 @@ async function createWindowInternal(): Promise<void> {
 		daemonFetch: globalThis.fetch,
 		fetch: (url, init) => net.fetch(url instanceof URL ? url.href : url, init),
 		enabled: () => multicaRoleRunsEnabled,
+		onChanged: (projectId, sessionId) => multicaRolePlanView?.changed(projectId, sessionId),
 		confirm: async (kind, detail) => {
 			if (!mainWindow || mainWindow.isDestroyed()) return false;
 			const text = ROLE_PLAN_DIALOGS[kind];
@@ -2309,6 +2317,8 @@ async function createWindowInternal(): Promise<void> {
 		outerNative?.dispose();
 		multicaDelegation?.dispose();
 		multicaDelegation = null;
+		multicaRolePlanView?.dispose();
+		multicaRolePlanView = null;
 		multicaRolePlans?.dispose();
 		multicaRolePlans = null;
 		multicaLocalServerIpc?.dispose();

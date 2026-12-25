@@ -90,6 +90,13 @@ func TestMulticaRolePlanJournalBoundary(t *testing.T) {
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Result) != 1 || list.Result[0].PlanID != record.PlanID {
 		t.Fatalf("listActive = %d %s", w.Code, w.Body)
 	}
+	w = send("role-plan-v1:", map[string]any{"operation": "listSession", "projectId": record.ProjectID, "sessionId": record.SessionID})
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Result) != 1 || list.Result[0].PlanID != record.PlanID {
+		t.Fatalf("listSession = %d %s", w.Code, w.Body)
+	}
+	if w := send("role-plan-v1:", map[string]any{"operation": "listSession", "projectId": record.ProjectID}); w.Code != http.StatusBadRequest {
+		t.Fatalf("listSession without session = %d", w.Code)
+	}
 	if w := send("role-plan-v1:", map[string]any{"operation": "save", "record": record}); w.Code != http.StatusOK {
 		t.Fatalf("save = %d", w.Code)
 	}

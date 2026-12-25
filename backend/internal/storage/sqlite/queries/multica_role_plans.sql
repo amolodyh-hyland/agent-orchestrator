@@ -7,6 +7,9 @@ SELECT document FROM multica_role_plans WHERE confirmation_id = ?;
 -- name: ListActiveMulticaRolePlans :many
 SELECT document FROM multica_role_plans WHERE active = 1 ORDER BY plan_id;
 
+-- name: ListSessionMulticaRolePlans :many
+SELECT document FROM multica_role_plans WHERE project_id = ? AND session_id = ? ORDER BY rowid DESC LIMIT 20;
+
 -- name: InsertMulticaRolePlan :exec
 INSERT INTO multica_role_plans(plan_id, project_id, session_id, confirmation_id, active, version, document) VALUES (?, ?, ?, ?, 1, 0, ?);
 

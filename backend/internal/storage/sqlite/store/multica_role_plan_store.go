@@ -36,7 +36,16 @@ func (s *Store) GetMulticaRolePlan(ctx context.Context, planID string) (domain.M
 // ListActiveMulticaRolePlans returns the plans the runner still has to carry
 // out, so it can resume them after a restart.
 func (s *Store) ListActiveMulticaRolePlans(ctx context.Context) ([]domain.MulticaRolePlanRecord, error) {
-	documents, err := s.qr.ListActiveMulticaRolePlans(ctx)
+	return decodeRolePlans(s.qr.ListActiveMulticaRolePlans(ctx))
+}
+
+// ListSessionMulticaRolePlans returns a session's newest plans, finished ones
+// included, for the session's role-run panel.
+func (s *Store) ListSessionMulticaRolePlans(ctx context.Context, projectID, sessionID string) ([]domain.MulticaRolePlanRecord, error) {
+	return decodeRolePlans(s.qr.ListSessionMulticaRolePlans(ctx, gen.ListSessionMulticaRolePlansParams{ProjectID: projectID, SessionID: sessionID}))
+}
+
+func decodeRolePlans(documents []string, err error) ([]domain.MulticaRolePlanRecord, error) {
 	if err != nil {
 		return nil, err
 	}
