@@ -96,7 +96,10 @@ export function createMulticaRolePlanReads(options: RolePlanReadsOptions): Multi
 			if (!open) return null;
 			const read = await open.client.children(workspace(binding), parentIssueId);
 			if (!read.ok) return null;
-			const raw = listItems(read.data, "issues");
+			// Multica answers `{ issues: [...] }`; any other shape is an error, never an empty list.
+			const data = read.data as { issues?: unknown } | null;
+			if (typeof data !== "object" || data === null || Array.isArray(data) || !Array.isArray(data.issues)) return null;
+			const raw: unknown[] = data.issues;
 			const children = raw.map((item) => projectObservedIssue(item, binding.workspaceId));
 			// A child that cannot be read in full makes the list inconclusive, never shorter.
 			if (children.some((child) => child === null)) return null;

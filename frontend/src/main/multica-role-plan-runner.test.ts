@@ -459,6 +459,17 @@ describe("role plan runner", () => {
 		await expect(h.runner.human.resumeFromUserAction(plan.planId, RESUME)).rejects.toThrow("step_failed");
 	});
 
+	it("does not resume a plan whose parent could not be created", async () => {
+		const h = harness();
+		const plan = await confirm(h);
+		h.createResults.push({ ok: false, kind: "forbidden" });
+		expect(await h.runner.advance(plan.planId)).toMatchObject({ state: "paused", pauseReason: "parent_failed" });
+		const creates = h.creates.length;
+		await expect(h.runner.human.resumeFromUserAction(plan.planId, RESUME)).rejects.toThrow("parent_failed");
+		expect(await h.journal.journal.get(plan.planId)).toMatchObject({ state: "paused", pauseReason: "parent_failed" });
+		expect(h.creates.length).toBe(creates);
+	});
+
 	it("lets the user resolve a step Stop could not, and only such a step", async () => {
 		const h = harness();
 		const plan = await confirm(h, { maxConcurrentRuns: 1 });

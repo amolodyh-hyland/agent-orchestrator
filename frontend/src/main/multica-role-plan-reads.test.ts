@@ -68,6 +68,13 @@ describe("role plan reads", () => {
 		const partial = harness({ [`/api/issues/${ISSUE}/children`]: { status: 200, body: { issues: [issue(CHILD, parent), { id: "x" }] } } });
 		expect(await partial.reads.listChildren(binding, ISSUE)).toBeNull();
 		expect(await harness({ [`/api/issues/${ISSUE}/children`]: { status: 503, body: {} } }).reads.listChildren(binding, ISSUE)).toBeNull();
+		expect(await harness({ [`/api/issues/${ISSUE}/children`]: { status: 200, body: { issues: [] } } }).reads.listChildren(binding, ISSUE)).toEqual([]);
+	});
+
+	it("treats an unexpected children response shape as an error, never as an empty list", async () => {
+		for (const body of [{}, { children: [] }, { issues: null }, { issues: {} }, [], null, "issues"]) {
+			expect(await harness({ [`/api/issues/${ISSUE}/children`]: { status: 200, body } }).reads.listChildren(binding, ISSUE)).toBeNull();
+		}
 	});
 
 	it("reads the acting member once per credential", async () => {
