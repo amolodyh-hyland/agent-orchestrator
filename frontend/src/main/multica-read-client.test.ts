@@ -53,6 +53,7 @@ describe("allow-list", () => {
 			"/api/issues/3f1c2b7a-0000-4000-8000-000000000001",
 			"/api/issues/MUL-12/task-runs",
 			"/api/issues/MUL-12/active-task",
+			"/api/issues/MUL-12/children",
 		]) {
 			expect(isAllowedReadPath(path), path).toBe(true);
 		}
