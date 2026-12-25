@@ -739,6 +739,17 @@ describe("role plan runner", () => {
 			expect(results.stored.get(`${plan.planId}/design`)).toMatchObject({ status: "imported", text: "Final output." });
 		});
 
+		it("imports the Chief of Staff's final comment on a hand-over's parent before the plan completes", async () => {
+			const { h, results } = withResults();
+			const plan = await h.runner.advance((await confirmHandover(h)).planId);
+			results.reads.set(plan.parent.issueId, { comment: { id: "c0000000-0000-4000-8000-000000000001", content: "Shipped; see docs/export.md." }, pullRequests: [] });
+			h.setIssue(plan.parent.issueId, { status: "done", statusCategory: "done" });
+			const next = await h.runner.advance(plan.planId);
+			expect(next.state).toBe("completed");
+			expect(results.read).toHaveBeenCalledWith(plan.intent.binding, plan.parent.issueId, { targetType: "agent", targetId: CHIEF, since: plan.steps[0].firstAttemptAt });
+			expect(results.stored.get(`${plan.planId}/handover`)).toMatchObject({ status: "imported", issueId: plan.parent.issueId, text: "Shipped; see docs/export.md." });
+		});
+
 		it("keeps the first imported result when a step is imported again after a crash", async () => {
 			const { h, results } = withResults();
 			const plan = await confirm(h).then((p) => h.runner.advance(p.planId));
