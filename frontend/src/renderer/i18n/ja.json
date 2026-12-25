@@ -7334,6 +7334,8 @@
 	"multica.roleRunPanel.failure.planNotSteerable": "実行中または一時停止中の引き継ぎのみ指示できます。",
 	"multica.roleRunPanel.failure.invalidSteer": "8 KB 以内でコメントを入力してください。",
 	"multica.roleRunPanel.failure.steerFailed": "コメントを投稿できませんでした。",
+	"multica.roleRunPanel.retry": "再試行",
+	"multica.roleRunPanel.roleRunsOff": "Multica のロール実行がオフのため、プランは進みません。プランの停止とステップの解決は引き続き行えます。",
 	"multica.roleRunPanel.failure.confirmationRequired": "操作が確認されませんでした。もう一度お試しください。",
 	"multica.roleRunPanel.failure.targetChanged": "ロールの割り当て先が変更されました。プランを確認してもう一度お試しください。",
 	"multica.roleRunPanel.failure.planChanged": "プランが変更されました。確認してもう一度お試しください。",

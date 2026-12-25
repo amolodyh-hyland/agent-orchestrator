@@ -48,6 +48,8 @@
 	"multica.roleRunPanel.failure.invalidSteer": "Напишите комментарий не длиннее 8 КБ.",
 	"multica.roleRunPanel.failure.steerFailed": "Не удалось опубликовать комментарий.",
 	"multica.sync.reason.observer": "Ссылка наблюдателя: задача принадлежит Chief of Staff, поэтому AO никогда не меняет её статус.",
+	"multica.roleRunPanel.retry": "Повторить",
+	"multica.roleRunPanel.roleRunsOff": "Ролевые запуски Multica выключены, поэтому планы не продвигаются. Остановить план и разрешить его шаги по-прежнему можно.",
 	"multica.roleRunPanel.failure.confirmationRequired": "Действие не подтверждено. Попробуйте ещё раз.",
 	"multica.roleRunPanel.failure.targetChanged": "Исполнитель роли изменился. Проверьте план и попробуйте ещё раз.",
 	"multica.roleRunPanel.failure.planChanged": "План изменился. Проверьте его и попробуйте ещё раз.",

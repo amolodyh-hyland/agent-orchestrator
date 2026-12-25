@@ -52,10 +52,27 @@ describe("MulticaRoleRunPanel", () => {
 		useMulticaAwarenessStore.setState({ state: EMPTY_AWARENESS_STATE });
 	});
 
-	it("is hidden while Multica role runs is off", () => {
+	it("is hidden while Multica role runs is off and every plan has finished", async () => {
 		useMulticaRoleRunsStore.setState({ enabled: false, loaded: true });
-		const { container } = render(<MulticaRoleRunPanel projectId="project-1" sessionId="session-1" bridge={bridge([]).value} />);
+		const source = bridge([plan("stopped"), plan("completed")]);
+		const { container } = render(<MulticaRoleRunPanel projectId="project-1" sessionId="session-1" bridge={source.value} />);
+		await waitFor(() => expect(source.value.status).toHaveBeenCalledWith("project-1", "session-1"));
 		expect(container).toBeEmptyDOMElement();
+	});
+
+	it("still offers stop and resolve, but not resume, while Multica role runs is off", async () => {
+		useMulticaRoleRunsStore.setState({ enabled: false, loaded: true });
+		const stopping = plan("stopping");
+		stopping.steps[1] = { ...stopping.steps[1], state: "running", failureCode: "stop_unresolved" };
+		render(<MulticaRoleRunPanel projectId="project-1" sessionId="session-1" bridge={bridge([plan("paused"), stopping]).value} />);
+		await userEvent.click(await screen.findByRole("button", { name: "Role runs" }));
+		const panel = await screen.findByTestId("multica-role-run-panel");
+		expect(within(panel).getByTestId("multica-role-run-off")).toBeInTheDocument();
+		const paused = await within(panel).findByRole("region", { name: "Ship the paused board" });
+		expect([...paused.querySelectorAll("[data-role-plan-action]")].map((button) => button.getAttribute("data-role-plan-action"))).toEqual(["stop"]);
+		expect(within(panel).queryByRole("button", { name: "Change plan" })).not.toBeInTheDocument();
+		const resolve = within(within(panel).getByRole("region", { name: "Ship the stopping board" })).getByRole("button", { name: "Mark resolved" });
+		expect(resolve).toHaveAttribute("data-role-plan-step-id", "research");
 	});
 
 	it("shows stages then steps with state, target, family run state, issue link and failure", async () => {
@@ -141,6 +158,9 @@ describe("MulticaRoleRunPanel", () => {
 		act(() => emit({ planId: "plan-running", action: "steer", result: { ok: true } }));
 		expect(within(section).getByLabelText("Comment for Mika")).toHaveValue("");
 		expect(within(section).getByRole("button", { name: "Review comment" })).toBeDisabled();
+		act(() => useMulticaRoleRunsStore.setState({ enabled: false, loaded: true }));
+		expect(await screen.findByTestId("multica-role-run-off")).toBeInTheDocument();
+		expect(screen.queryByTestId("multica-role-run-steer")).toBeNull();
 	});
 
 	it("shows an empty state", async () => {
@@ -157,6 +177,16 @@ describe("MulticaRoleRunPanel", () => {
 	it("shows an error when loading fails", async () => {
 		const panel = await openPanel({ status: vi.fn(async () => ({ ok: false as const, code: "journal_unavailable" })), onChanged: () => () => undefined });
 		expect(await within(panel).findByRole("alert")).toHaveTextContent("Couldn't load the role runs for this session.");
+	});
+
+	it("retries a failed load", async () => {
+		const status = vi.fn(async () => ({ ok: false as const, code: "journal_unavailable" }));
+		const panel = await openPanel({ status, onChanged: () => () => undefined });
+		const alert = await within(panel).findByRole("alert");
+		status.mockResolvedValueOnce({ ok: true, plans: [plan("running")] } as never);
+		await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+		expect(await within(panel).findByRole("region", { name: "Ship the running board" })).toBeInTheDocument();
+		expect(within(panel).queryByRole("alert")).toBeNull();
 	});
 
 	it("reloads when this session's plans change and ignores other sessions", async () => {

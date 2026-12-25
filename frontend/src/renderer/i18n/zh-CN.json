@@ -7316,6 +7316,8 @@
 	"multica.roleRunPanel.failure.planNotSteerable": "只能指导运行中或已暂停的移交。",
 	"multica.roleRunPanel.failure.invalidSteer": "评论不能超过 8 KB。",
 	"multica.roleRunPanel.failure.steerFailed": "无法发布评论。",
+	"multica.roleRunPanel.retry": "重试",
+	"multica.roleRunPanel.roleRunsOff": "Multica 角色运行已关闭，因此计划不会推进。你仍可以停止计划并解决其步骤。",
 	"multica.roleRunPanel.failure.confirmationRequired": "操作未确认。请重试。",
 	"multica.roleRunPanel.failure.targetChanged": "某个角色的目标已更改。请检查计划后重试。",
 	"multica.roleRunPanel.failure.planChanged": "计划已更改。请检查后重试。",

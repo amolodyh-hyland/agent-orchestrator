@@ -7334,6 +7334,8 @@
 	"multica.roleRunPanel.failure.planNotSteerable": "Nur eine laufende oder pausierte Übergabe kann gesteuert werden.",
 	"multica.roleRunPanel.failure.invalidSteer": "Schreibe einen Kommentar mit höchstens 8 KB.",
 	"multica.roleRunPanel.failure.steerFailed": "Der Kommentar konnte nicht gepostet werden.",
+	"multica.roleRunPanel.retry": "Erneut versuchen",
+	"multica.roleRunPanel.roleRunsOff": "Multica-Rollenläufe sind aus, daher laufen Pläne nicht weiter. Du kannst einen Plan trotzdem stoppen und seine Schritte auflösen.",
 	"multica.roleRunPanel.failure.confirmationRequired": "Die Aktion wurde nicht bestätigt. Versuche es erneut.",
 	"multica.roleRunPanel.failure.targetChanged": "Das Ziel einer Rolle hat sich geändert. Prüfe den Plan und versuche es erneut.",
 	"multica.roleRunPanel.failure.planChanged": "Der Plan hat sich geändert. Prüfe ihn und versuche es erneut.",

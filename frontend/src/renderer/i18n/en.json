@@ -7405,6 +7405,8 @@
 	"multica.roleRunPanel.failure.planNotSteerable": "Only a running or paused hand-over can be steered.",
 	"multica.roleRunPanel.failure.invalidSteer": "Write a comment of at most 8 KB.",
 	"multica.roleRunPanel.failure.steerFailed": "The comment could not be posted.",
+	"multica.roleRunPanel.retry": "Retry",
+	"multica.roleRunPanel.roleRunsOff": "Multica role runs are off, so plans don't advance. You can still stop a plan and resolve its steps.",
 	"multica.roleRunPanel.failure.confirmationRequired": "The action was not confirmed. Try again.",
 	"multica.roleRunPanel.failure.targetChanged": "A role's target changed. Check the plan and try again.",
 	"multica.roleRunPanel.failure.planChanged": "The plan changed. Check it and try again.",

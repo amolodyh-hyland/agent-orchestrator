@@ -114,7 +114,8 @@ function StateDot({ tone, label }: { tone: MulticaStatusTone; label: string }) {
 /**
  * Role runs of this session: each plan's stages and steps with their Multica
  * issues and run state. Read-only; stop, resume and resolve are trusted clicks
- * that main confirms natively. Hidden while "Multica role runs" is off.
+ * that main confirms natively. While "Multica role runs" is off it shows only
+ * when a plan is unfinished, so it can still be stopped and resolved.
  */
 export function MulticaRoleRunPanel({ projectId, sessionId, bridge = window.ao?.multicaRolePlans }: { projectId: string; sessionId: string; bridge?: PanelBridge }) {
 	const { t } = useTranslation();
@@ -122,11 +123,13 @@ export function MulticaRoleRunPanel({ projectId, sessionId, bridge = window.ao?.
 	const loadEnabled = useMulticaRoleRunsStore((store) => store.load);
 	const [open, setOpen] = useState(false);
 
+	const unfinished = useUnfinishedPlans(projectId, sessionId, enabled ? undefined : bridge);
+
 	useEffect(() => {
 		void loadEnabled();
 	}, [loadEnabled]);
 
-	if (!enabled || !bridge) return null;
+	if (!bridge || (!enabled && !unfinished)) return null;
 	return (
 		<>
 			<Button variant="ghost" size="sm" type="button" onClick={() => setOpen(true)}>
@@ -138,20 +141,45 @@ export function MulticaRoleRunPanel({ projectId, sessionId, bridge = window.ao?.
 						<DialogTitle>{t("multica.roleRunPanel.title")}</DialogTitle>
 						<DialogDescription>{t("multica.roleRunPanel.description")}</DialogDescription>
 					</DialogHeader>
-					{open ? <RoleRunPlans projectId={projectId} sessionId={sessionId} bridge={bridge} /> : null}
+					{open ? <RoleRunPlans projectId={projectId} sessionId={sessionId} bridge={bridge} enabled={enabled} /> : null}
 				</DialogContent>
 			</Dialog>
 		</>
 	);
 }
 
-function RoleRunPlans({ projectId, sessionId, bridge }: { projectId: string; sessionId: string; bridge: PanelBridge }) {
+const unfinishedStates: ReadonlySet<RolePlanView["state"]> = new Set(["running", "paused", "stopping"]);
+
+/** Whether the session has a plan that still needs stopping or resolving; only watched while `bridge` is given. */
+function useUnfinishedPlans(projectId: string, sessionId: string, bridge: RolePlanViewBridge | undefined): boolean {
+	const [unfinished, setUnfinished] = useState(false);
+	useEffect(() => {
+		if (!bridge) return;
+		let cancelled = false;
+		async function refresh() {
+			const result = await bridge!.status(projectId, sessionId).catch(() => null);
+			if (!cancelled && result?.ok) setUnfinished(result.plans.some((plan) => unfinishedStates.has(plan.state)));
+		}
+		void refresh();
+		const unsubscribe = bridge.onChanged((event) => {
+			if (event.projectId === projectId && event.sessionId === sessionId) void refresh();
+		});
+		return () => {
+			cancelled = true;
+			unsubscribe();
+		};
+	}, [bridge, projectId, sessionId]);
+	return unfinished;
+}
+
+function RoleRunPlans({ projectId, sessionId, bridge, enabled }: { projectId: string; sessionId: string; bridge: PanelBridge; enabled: boolean }) {
 	const { t } = useTranslation();
 	const awareness = useMulticaAwarenessStore((store) => store.state);
 	const loadAwareness = useMulticaAwarenessStore((store) => store.load);
 	const [plans, setPlans] = useState<RolePlanView[] | null>(null);
 	const [failed, setFailed] = useState(false);
 	const [actionFailure, setActionFailure] = useState<{ planId: string; code: string } | null>(null);
+	const [attempt, setAttempt] = useState(0);
 	const now = useNow(true);
 
 	useEffect(() => {
@@ -188,15 +216,23 @@ function RoleRunPlans({ projectId, sessionId, bridge }: { projectId: string; ses
 			unsubscribe();
 			unsubscribeAction?.();
 		};
-	}, [bridge, projectId, sessionId]);
+	}, [bridge, projectId, sessionId, attempt]);
 
 	const live = isAwarenessActive(awareness) && !isAwarenessStale(awareness);
 
 	return (
 		<div className="grid gap-3" data-testid="multica-role-run-panel">
 			{failed ? (
-				<p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
-					{t("multica.roleRunPanel.loadFailed")}
+				<div role="alert" className="flex items-center gap-2 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+					<span className="min-w-0 flex-1">{t("multica.roleRunPanel.loadFailed")}</span>
+					<Button type="button" size="sm" variant="quiet" onClick={() => { setFailed(false); setAttempt((n) => n + 1); }}>
+						{t("multica.roleRunPanel.retry")}
+					</Button>
+				</div>
+			) : null}
+			{!enabled ? (
+				<p role="status" className="rounded-md bg-warning/10 px-3 py-1.5 text-xs text-warning" data-testid="multica-role-run-off">
+					{t("multica.roleRunPanel.roleRunsOff")}
 				</p>
 			) : null}
 			{plans && plans.length > 0 && !live ? (
@@ -206,7 +242,7 @@ function RoleRunPlans({ projectId, sessionId, bridge }: { projectId: string; ses
 			) : null}
 			{plans === null && !failed ? <p className="text-xs text-muted-foreground">{t("multica.roleRunPanel.loading")}</p> : null}
 			{plans && plans.length === 0 ? <p className="text-xs text-muted-foreground">{t("multica.roleRunPanel.empty")}</p> : null}
-			{plans?.map((plan) => <RoleRunPlan key={plan.planId} projectId={projectId} sessionId={sessionId} plan={plan} awareness={awareness} now={now} bridge={bridge} actionFailure={actionFailure?.planId === plan.planId ? actionFailure.code : ""} />)}
+			{plans?.map((plan) => <RoleRunPlan key={plan.planId} projectId={projectId} sessionId={sessionId} plan={plan} awareness={awareness} now={now} enabled={enabled} bridge={bridge} actionFailure={actionFailure?.planId === plan.planId ? actionFailure.code : ""} />)}
 		</div>
 	);
 }
@@ -231,7 +267,7 @@ function OpenIssueLink({ plan, awareness, identifier, onFailed }: { plan: RolePl
 	);
 }
 
-function RoleRunPlan({ projectId, sessionId, plan, awareness, now, bridge, actionFailure }: { projectId: string; sessionId: string; plan: RolePlanView; awareness: AwarenessState; now: number; bridge: PanelBridge; actionFailure: string }) {
+function RoleRunPlan({ projectId, sessionId, plan, awareness, now, enabled, bridge, actionFailure }: { projectId: string; sessionId: string; plan: RolePlanView; awareness: AwarenessState; now: number; enabled: boolean; bridge: PanelBridge; actionFailure: string }) {
 	const { t, i18n } = useTranslation();
 	const [openFailed, setOpenFailed] = useState(false);
 	const stages = useMemo(() => rolePlanStages(plan), [plan]);
@@ -280,11 +316,11 @@ function RoleRunPlan({ projectId, sessionId, plan, awareness, now, bridge, actio
 					</ul>
 				</div>
 			))}
-			{plan.handover && canStop && plan.steps[0]?.state === "running" && bridge.steerPreview ? <SteerHandover plan={plan} bridge={bridge} /> : null}
+			{enabled && plan.handover && canStop && plan.steps[0]?.state === "running" && bridge.steerPreview ? <SteerHandover plan={plan} bridge={bridge} /> : null}
 			{canStop ? (
 				<div className="flex flex-wrap justify-end gap-2 pt-1">
-					{plan.handover ? null : <MulticaRolePlanChangeButton projectId={projectId} sessionId={sessionId} planId={plan.planId} />}
-					{plan.state === "paused" ? (
+					{enabled && !plan.handover ? <MulticaRolePlanChangeButton projectId={projectId} sessionId={sessionId} planId={plan.planId} /> : null}
+					{plan.state === "paused" && enabled ? (
 						<Button size="sm" variant="outline" data-role-plan-action="resume" data-role-plan-id={plan.planId} data-role-plan-version={plan.version}>
 							{t("multica.roleRunPanel.resume")}
 						</Button>
