@@ -7,6 +7,7 @@ import type { RolePlanChangedEvent, RolePlanView, RolePlanViewBridge, RolePlanVi
 import { awarenessRun, awarenessState } from "../test/multica-awareness-fixtures";
 import { useMulticaAwarenessStore } from "../stores/multica-awareness-store";
 import { useMulticaRoleRunsStore } from "../stores/multica-role-runs-store";
+import { useRolePlanChangeStore } from "../stores/multica-role-plan-change-store";
 import { MulticaRoleRunPanel } from "./MulticaRoleRunPanel";
 
 function plan(state: RolePlanViewState, overrides: Partial<RolePlanView> = {}): RolePlanView {
@@ -93,6 +94,15 @@ describe("MulticaRoleRunPanel", () => {
 			expect(button).toHaveAttribute("data-role-plan-id", `plan-${state}`);
 			expect(button).toHaveAttribute("data-role-plan-version", "4");
 		}
+		const change = within(section).queryByRole("button", { name: "Change plan" });
+		if (state === "running" || state === "paused") {
+			expect(change).not.toBeNull();
+			await userEvent.click(change!);
+			expect(useRolePlanChangeStore.getState().target).toEqual({ projectId: "project-1", sessionId: "session-1", planId: `plan-${state}` });
+			act(() => useRolePlanChangeStore.getState().clear());
+		} else {
+			expect(change).toBeNull();
+		}
 		if (state === "paused") expect(section).toHaveTextContent("Paused after repeated failed runs.");
 		if (state === "stopping") expect(section).toHaveTextContent("Running steps are being cancelled in Multica.");
 	});
@@ -119,6 +129,7 @@ describe("MulticaRoleRunPanel", () => {
 		const panel = await openPanel(source);
 		const section = await within(panel).findByRole("region", { name: "Ship the running board" });
 		expect(section).toHaveTextContent("Handed to the Chief of Staff");
+		expect(within(section).queryByRole("button", { name: "Change plan" })).toBeNull();
 		expect(within(within(panel).getByRole("region", { name: "Finished" })).queryByTestId("multica-role-run-steer")).toBeNull();
 		await userEvent.type(within(section).getByLabelText("Comment for Mika"), "Ship CSV first.");
 		await userEvent.click(within(section).getByRole("button", { name: "Review comment" }));

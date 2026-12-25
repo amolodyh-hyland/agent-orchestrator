@@ -3,11 +3,14 @@ import { aoBridge } from "../lib/bridge";
 
 type MulticaRoleRunsState = {
 	enabled: boolean;
+	/** Whether the person accepted that role runs let AO write to Multica. */
+	writesAcknowledged: boolean;
 	loaded: boolean;
 	saving: boolean;
 	saveError: boolean;
 	load: () => Promise<void>;
-	setEnabled: (enabled: boolean) => Promise<void>;
+	/** Turning on needs `writesAcknowledged`, or `acknowledgeWrites` from the disclosure. */
+	setEnabled: (enabled: boolean, acknowledgeWrites?: boolean) => Promise<void>;
 };
 
 const DEFAULT_ENABLED = false;
@@ -17,6 +20,7 @@ let pendingLoad: Promise<void> | undefined;
 
 export const useMulticaRoleRunsStore = create<MulticaRoleRunsState>((set, get) => ({
 	enabled: DEFAULT_ENABLED,
+	writesAcknowledged: false,
 	loaded: false,
 	saving: false,
 	saveError: false,
@@ -26,13 +30,15 @@ export const useMulticaRoleRunsStore = create<MulticaRoleRunsState>((set, get) =
 		const revisionAtStart = settingRevision;
 		pendingLoad = (async () => {
 			let enabled = DEFAULT_ENABLED;
+			let writesAcknowledged = false;
 			try {
 				const settings = await aoBridge.uiSettings.get();
 				enabled = settings.multicaRoleRunsEnabled === true;
+				writesAcknowledged = settings.multicaRoleRunsWritesAcknowledged === true;
 			} catch {
 				enabled = DEFAULT_ENABLED;
 			}
-			if (revisionAtStart === settingRevision) set({ enabled, loaded: true });
+			if (revisionAtStart === settingRevision) set({ enabled, writesAcknowledged, loaded: true });
 		})();
 		try {
 			await pendingLoad;
@@ -40,12 +46,21 @@ export const useMulticaRoleRunsStore = create<MulticaRoleRunsState>((set, get) =
 			pendingLoad = undefined;
 		}
 	},
-	setEnabled: async (enabled) => {
+	setEnabled: async (enabled, acknowledgeWrites = false) => {
 		const revision = ++settingRevision;
 		set({ saving: true, saveError: false });
 		try {
-			await aoBridge.uiSettings.set({ multicaRoleRunsEnabled: enabled });
-			if (revision === settingRevision) set({ enabled, loaded: true, saving: false });
+			const saved = await aoBridge.uiSettings.set(
+				acknowledgeWrites ? { multicaRoleRunsEnabled: enabled, multicaRoleRunsWritesAcknowledged: true } : { multicaRoleRunsEnabled: enabled },
+			);
+			if (revision === settingRevision) {
+				set({
+					enabled: saved.multicaRoleRunsEnabled,
+					writesAcknowledged: saved.multicaRoleRunsWritesAcknowledged,
+					loaded: true,
+					saving: false,
+				});
+			}
 		} catch {
 			if (revision === settingRevision) set({ saving: false, saveError: true });
 		}

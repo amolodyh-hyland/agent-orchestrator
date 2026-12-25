@@ -77,6 +77,7 @@ func assertReportState(t *testing.T, st *sqlite.Store, id string, want domain.Re
 }
 
 func TestReportChatBusyQueueExpiryRestartAndNativeAcceptance(t *testing.T) {
+	useOrchestratorHarness(t)
 	for _, piggyback := range []bool{false, true} {
 		name := "scheduled"
 		if piggyback {
@@ -100,11 +101,12 @@ func TestReportChatBusyQueueExpiryRestartAndNativeAcceptance(t *testing.T) {
 			coordinator := reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{Store: h.st, Delivery: delivery, Now: h.now, RetryDelay: time.Second})
 			h.svc.SetReportCoordinator(coordinator)
 			if piggyback {
-				queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "human", ClientMessageID: "human-1", Origin: domain.MessageOriginHuman})
+				// Trusted human input to an orchestrator never carries reports.
+				queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "human", ClientMessageID: "human-1", Origin: domain.MessageOriginDaemon})
 				if err != nil || queued.State != domain.TurnStateQueued {
 					t.Fatalf("piggyback=%+v err=%v", queued, err)
 				}
-				if duplicate, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "human", ClientMessageID: "human-1", Origin: domain.MessageOriginHuman}); err != nil || duplicate.ID != "" {
+				if duplicate, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "human", ClientMessageID: "human-1", Origin: domain.MessageOriginDaemon}); err != nil || duplicate.ID != "" {
 					t.Fatalf("duplicate=%+v err=%v", duplicate, err)
 				}
 			} else if _, err := coordinator.RunDue(ctx); err != nil {
@@ -247,6 +249,7 @@ func TestReportChatBusyQueueExpiryRestartAndNativeAcceptance(t *testing.T) {
 }
 
 func TestReportChatUnknownCancellationAndUnsupportedEvidenceNeverResend(t *testing.T) {
+	useOrchestratorHarness(t)
 	for _, mode := range []string{"cancelled", "unknown", "unsupported"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
@@ -324,6 +327,7 @@ func TestReportChatUnknownCancellationAndUnsupportedEvidenceNeverResend(t *testi
 }
 
 func TestReportChatNativeStartMustMatchExactTurnAndRoot(t *testing.T) {
+	useOrchestratorHarness(t)
 	ctx := context.Background()
 	h := newHarness(t)
 	seedChatReport(t, h, "report")
@@ -373,6 +377,7 @@ func TestReportChatNativeStartMustMatchExactTurnAndRoot(t *testing.T) {
 }
 
 func TestReportChatHeldBatchDoesNotBlockOtherProject(t *testing.T) {
+	useOrchestratorHarness(t)
 	ctx := context.Background()
 	h := newHarness(t)
 	if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "busy"}); err != nil {
@@ -416,6 +421,7 @@ func (c *reportDeferredConversation) StartDeferredTurn(string) error { c.starts.
 func (*reportDeferredConversation) DiscardDeferredTurn(string)       {}
 
 func TestReportChatDeferredPreparationAndSyntheticStartAreNotAcceptance(t *testing.T) {
+	useOrchestratorHarness(t)
 	ctx := context.Background()
 	provider := &reportDeferredConversation{fakeConversation: newFakeConversation()}
 	h := newHarnessWithConversation(t, provider)
@@ -455,6 +461,7 @@ func TestReportChatDeferredPreparationAndSyntheticStartAreNotAcceptance(t *testi
 }
 
 func TestReportChatBindingFencesClaimsAndQueuedEdits(t *testing.T) {
+	useOrchestratorHarness(t)
 	ctx := context.Background()
 	h := newHarness(t)
 	seedChatReport(t, h, "report")
@@ -501,6 +508,7 @@ func (c *reportSubmittedConversation) SendTurn(ctx context.Context, msg ports.Ch
 }
 
 func TestReportChatProviderSubmissionIsNotNativeAcceptance(t *testing.T) {
+	useOrchestratorHarness(t)
 	ctx := context.Background()
 	provider := &reportSubmittedConversation{newFakeConversation()}
 	h := newHarnessWithConversation(t, provider)
@@ -562,6 +570,7 @@ func (s *failingReportAcceptanceStore) RecordReportChatAcceptance(ctx context.Co
 }
 
 func TestReportChatAcceptanceCommitsWithNativeEvent(t *testing.T) {
+	useOrchestratorHarness(t)
 	ctx := context.Background()
 	var wrapped *failingReportAcceptanceStore
 	h := newHarnessWithConversationAndStore(t, nil, func(st *sqlite.Store) chatsvc.Store {
@@ -615,12 +624,14 @@ func TestReportChatAcceptanceCommitsWithNativeEvent(t *testing.T) {
 }
 
 func TestReportPiggybackPromotionIsFencedBeforeProvider(t *testing.T) {
+	useOrchestratorHarness(t)
 	ctx := context.Background()
 	h, provider := steerHarness(t)
 	seedChatReport(t, h, "report")
 	coordinator := reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{Store: h.st, Now: h.now, RetryDelay: time.Second})
 	h.svc.SetReportCoordinator(coordinator)
-	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "human piggyback", ClientMessageID: "piggyback", Origin: domain.MessageOriginHuman})
+	// Trusted human input to an orchestrator never carries reports.
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "human piggyback", ClientMessageID: "piggyback", Origin: domain.MessageOriginDaemon})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -638,6 +649,7 @@ func TestReportPiggybackPromotionIsFencedBeforeProvider(t *testing.T) {
 }
 
 func TestReportHeldDeliveryExplicitResolutionNeverResends(t *testing.T) {
+	useOrchestratorHarness(t)
 	ctx := context.Background()
 	h := newHarness(t)
 	seedChatReport(t, h, "report")
@@ -705,6 +717,7 @@ func TestReportHeldDeliveryExplicitResolutionNeverResends(t *testing.T) {
 }
 
 func TestReportExistingClientMessageAcquiresReceiptOnDuplicate(t *testing.T) {
+	useOrchestratorHarness(t)
 	ctx := context.Background()
 	h := newHarness(t)
 	seedChatReport(t, h, "report")

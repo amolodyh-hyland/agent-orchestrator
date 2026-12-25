@@ -32,6 +32,8 @@ type MulticaRolePlanRecord struct {
 	Failures       []string                   `json:"failures"`
 	Edits          []MulticaRolePlanEdit      `json:"edits"`
 	Stop           *MulticaDelegationApproval `json:"stop"`
+	// Amendments are the diff confirmations after the first one, oldest first.
+	Amendments []MulticaRolePlanAmendment `json:"amendments"`
 }
 
 // MulticaRolePlanIntent is exactly what the user confirmed.
@@ -96,6 +98,9 @@ type MulticaRolePlanStep struct {
 	LastRunID           string `json:"lastRunId"`
 	FailureCode         string `json:"failureCode"`
 	FirstAttemptAt      string `json:"firstAttemptAt"`
+	// ReplacedBy names the step a diff confirmation put in place of this
+	// failed or cancelled one; the ended step stays in the record.
+	ReplacedBy string `json:"replacedBy"`
 }
 
 // MulticaRolePlanEdit records a teammate's change to a plan issue. The runner
@@ -105,6 +110,15 @@ type MulticaRolePlanEdit struct {
 	Field  string `json:"field"`
 	Value  string `json:"value"`
 	At     string `json:"at"`
+}
+
+// MulticaRolePlanAmendment is one user-confirmed change of a running plan:
+// who confirmed it, when, and the intent hash it replaced.
+type MulticaRolePlanAmendment struct {
+	ConfirmationID string `json:"confirmationId"`
+	ConfirmedBy    string `json:"confirmedBy"`
+	ConfirmedAt    string `json:"confirmedAt"`
+	PreviousHash   string `json:"previousHash"`
 }
 
 // MulticaRolePlanRetryRequested marks a step whose free retry was journaled
@@ -119,12 +133,14 @@ const (
 	maxMulticaRolePlanLabelRunes     = 100
 	maxMulticaRolePlanFailures       = 100
 	maxMulticaRolePlanEdits          = 50
+	maxMulticaRolePlanAmendments     = 20
 	maxMulticaRolePlanDocumentBytes  = 200000
 )
 
 var (
 	rolePlanUUID   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	rolePlanStepID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	rolePlanHash   = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // MulticaRolePlanIntentHash is SHA-256 over the confirmed fields in a fixed
@@ -310,7 +326,18 @@ func (r MulticaRolePlanRecord) Validate() error {
 				openBefore[later] = true
 			}
 		}
-		if s.State != "succeeded" {
+		if s.ReplacedBy != "" {
+			replacement := -1
+			for m := range r.Steps {
+				if r.Steps[m].ID == s.ReplacedBy {
+					replacement = m
+				}
+			}
+			if (s.State != "failed" && s.State != "cancelled") || replacement <= n || r.Intent.Steps[replacement].Stage < intent.Stage {
+				return ErrDelegationInvalid
+			}
+		}
+		if s.State != "succeeded" && s.ReplacedBy == "" {
 			allSucceeded = false
 		}
 	}
@@ -349,8 +376,15 @@ func (r MulticaRolePlanRecord) Validate() error {
 	default:
 		return ErrDelegationInvalid
 	}
-	if len(r.Failures) > maxMulticaRolePlanFailures || len(r.Edits) > maxMulticaRolePlanEdits {
+	if len(r.Failures) > maxMulticaRolePlanFailures || len(r.Edits) > maxMulticaRolePlanEdits || len(r.Amendments) > maxMulticaRolePlanAmendments {
 		return ErrDelegationInvalid
+	}
+	confirmations := map[string]bool{r.ConfirmationID: true}
+	for _, a := range r.Amendments {
+		if a.ConfirmationID == "" || len(a.ConfirmationID) > 200 || confirmations[a.ConfirmationID] || a.ConfirmedBy == "" || len(a.ConfirmedBy) > 256 || !rolePlanTime(a.ConfirmedAt) || !rolePlanHash.MatchString(a.PreviousHash) {
+			return ErrDelegationInvalid
+		}
+		confirmations[a.ConfirmationID] = true
 	}
 	for _, at := range r.Failures {
 		if !rolePlanTime(at) {
@@ -385,12 +419,25 @@ func (r MulticaRolePlanRecord) RolePlanActive() bool {
 func (r MulticaRolePlanRecord) SameIntent(other MulticaRolePlanRecord) bool {
 	return r.PlanID == other.PlanID && r.ProjectID == other.ProjectID && r.SessionID == other.SessionID &&
 		r.ConfirmationID == other.ConfirmationID && r.ConfirmedBy == other.ConfirmedBy && r.ConfirmedAt == other.ConfirmedAt &&
-		r.IntentHash == other.IntentHash && reflect.DeepEqual(r.Intent, other.Intent)
+		r.IntentHash == other.IntentHash && reflect.DeepEqual(r.Intent, other.Intent) && sameAmendments(r.Amendments, other.Amendments)
+}
+
+func sameAmendments(a, b []MulticaRolePlanAmendment) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for n := range a {
+		if a[n] != b[n] {
+			return false
+		}
+	}
+	return true
 }
 
 // FollowsRolePlan reports whether next is an allowed successor of r: created
 // issues, ended steps, the stop approval and recorded failures and edits are
-// kept, and attempt counters never go back.
+// kept, attempt counters never go back, and only a proven amendment may
+// replace a step.
 func (r MulticaRolePlanRecord) FollowsRolePlan(next MulticaRolePlanRecord) bool {
 	if !r.SameIntent(next) || !r.RolePlanActive() || len(r.Steps) != len(next.Steps) {
 		return false
@@ -403,7 +450,7 @@ func (r MulticaRolePlanRecord) FollowsRolePlan(next MulticaRolePlanRecord) bool 
 	}
 	for n, before := range r.Steps {
 		after := next.Steps[n]
-		if rolePlanStepTerminal(before.State) && after != before {
+		if (rolePlanStepTerminal(before.State) && after != before) || after.ReplacedBy != before.ReplacedBy {
 			return false
 		}
 		if after.Attempts < before.Attempts || after.Retries < before.Retries || (before.FirstAttemptAt != "" && after.FirstAttemptAt != before.FirstAttemptAt) || (before.IssueID != "" && (after.IssueID != before.IssueID || after.Identifier != before.Identifier)) {
@@ -419,6 +466,72 @@ func (r MulticaRolePlanRecord) FollowsRolePlan(next MulticaRolePlanRecord) bool 
 	return len(next.Edits) >= len(r.Edits) && reflect.DeepEqual(next.Edits[:len(r.Edits)], r.Edits)
 }
 
+// AmendsRolePlan reports whether next is r changed by one diff confirmation.
+// The binding, project, parent issue and everything already started or ended
+// stay as they are: only pending steps may change or go, new steps start
+// pending, limits stay in bounds, and a failed or cancelled step may be
+// replaced by a new one. A paused plan may resume with the change, except one
+// whose parent could not be created: a change cannot fix the parent, so that
+// plan can only be stopped. A hand-over is never changed: the Chief of Staff
+// owns its plan.
+func (r MulticaRolePlanRecord) AmendsRolePlan(next MulticaRolePlanRecord) bool {
+	if (r.State != "running" && r.State != "paused") || r.PauseReason == "parent_failed" || (len(r.Intent.Steps) > 0 && r.Intent.Steps[0].Kind == "handover") || (next.State != r.State && next.State != "running") || r.Stop != nil || next.Stop != nil {
+		return false
+	}
+	if r.PlanID != next.PlanID || r.ProjectID != next.ProjectID || r.SessionID != next.SessionID || r.ConfirmationID != next.ConfirmationID ||
+		r.ConfirmedBy != next.ConfirmedBy || r.ConfirmedAt != next.ConfirmedAt || r.IntentHash == next.IntentHash {
+		return false
+	}
+	before, after := r.Intent, next.Intent
+	if before.Binding != after.Binding || before.MulticaProjectID != after.MulticaProjectID || before.Title != after.Title || before.Description != after.Description {
+		return false
+	}
+	if next.Parent != r.Parent || !reflect.DeepEqual(next.Failures, r.Failures) || !reflect.DeepEqual(next.Edits, r.Edits) {
+		return false
+	}
+	if len(next.Amendments) != len(r.Amendments)+1 || !sameAmendments(next.Amendments[:len(r.Amendments)], r.Amendments) || next.Amendments[len(r.Amendments)].PreviousHash != r.IntentHash {
+		return false
+	}
+	type entry struct {
+		intent MulticaRolePlanStepIntent
+		step   MulticaRolePlanStep
+	}
+	old := map[string]entry{}
+	for n, s := range r.Steps {
+		old[s.ID] = entry{r.Intent.Steps[n], s}
+	}
+	kept := map[string]bool{}
+	for n, s := range next.Steps {
+		prior, existed := old[s.ID]
+		kept[s.ID] = true
+		switch {
+		case !existed || prior.step.State == "pending":
+			if s != (MulticaRolePlanStep{ID: s.ID, State: "pending"}) {
+				return false
+			}
+		case prior.step.ReplacedBy == "" && s.ReplacedBy != "":
+			unchanged := s
+			unchanged.ReplacedBy = ""
+			if unchanged != prior.step || after.Steps[n] != prior.intent {
+				return false
+			}
+			if _, reused := old[s.ReplacedBy]; reused {
+				return false
+			}
+		default:
+			if s != prior.step || after.Steps[n] != prior.intent {
+				return false
+			}
+		}
+	}
+	for id, prior := range old {
+		if !kept[id] && prior.step.State != "pending" {
+			return false
+		}
+	}
+	return true
+}
+
 // Normalize validates the record and replaces absent lists with empty ones.
 func (r MulticaRolePlanRecord) Normalize() (MulticaRolePlanRecord, error) {
 	if r.Steps == nil {
@@ -429,6 +542,9 @@ func (r MulticaRolePlanRecord) Normalize() (MulticaRolePlanRecord, error) {
 	}
 	if r.Edits == nil {
 		r.Edits = []MulticaRolePlanEdit{}
+	}
+	if r.Amendments == nil {
+		r.Amendments = []MulticaRolePlanAmendment{}
 	}
 	return r, r.Validate()
 }

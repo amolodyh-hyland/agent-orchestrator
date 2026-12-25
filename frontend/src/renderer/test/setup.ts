@@ -658,6 +658,8 @@ if (typeof window !== "undefined") {
 			onChanged: () => () => undefined,
 			roles: async () => ({ ok: true, roles: [] }),
 			preview: async () => ({ ok: false, code: "role_runs_disabled" }),
+			changeDraft: async () => ({ ok: false, code: "role_runs_disabled" }),
+			previewChange: async () => ({ ok: false, code: "role_runs_disabled" }),
 			cancelPreview: async () => undefined,
 			steerPreview: async () => ({ ok: false, code: "role_runs_disabled" }),
 			onResult: () => () => undefined,

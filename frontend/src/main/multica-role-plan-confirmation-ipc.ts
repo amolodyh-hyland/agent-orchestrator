@@ -1,6 +1,6 @@
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from "electron";
 import {
-	ROLE_PLAN_ACTION_CLICK, ROLE_PLAN_ACTION_RESULT, ROLE_PLAN_CANCEL_PREVIEW, ROLE_PLAN_CONFIRM_CLICK, ROLE_PLAN_PREVIEW, ROLE_PLAN_RESULT, ROLE_PLAN_ROLES, ROLE_PLAN_STEER_PREVIEW, type RolePlanAction,
+	ROLE_PLAN_ACTION_CLICK, ROLE_PLAN_ACTION_RESULT, ROLE_PLAN_CANCEL_PREVIEW, ROLE_PLAN_CHANGE_DRAFT, ROLE_PLAN_CONFIRM_CLICK, ROLE_PLAN_PREVIEW, ROLE_PLAN_PREVIEW_CHANGE, ROLE_PLAN_RESULT, ROLE_PLAN_ROLES, ROLE_PLAN_STEER_PREVIEW, type RolePlanAction,
 } from "../shared/multica-role-plan-confirmation";
 import type { createRolePlanConfirmationFlow } from "./multica-role-plan-confirmation";
 
@@ -38,6 +38,9 @@ export function registerRolePlanConfirmationIpc(options: {
 	ipcMain.handle(ROLE_PLAN_ROLES, (event, projectId: unknown) => (trusted(event) && id(projectId) ? flow.roles(projectId) : { ok: false, code: "invalid_request" }));
 	ipcMain.handle(ROLE_PLAN_PREVIEW, (event, request: unknown) => (trusted(event) ? flow.preview(request) : { ok: false, code: "confirmation_required" }));
 	ipcMain.handle(ROLE_PLAN_STEER_PREVIEW, (event, planId: unknown, text: unknown) => (trusted(event) && id(planId, 64) ? flow.steerPreview(planId, text) : { ok: false, code: "invalid_steer" }));
+	ipcMain.handle(ROLE_PLAN_CHANGE_DRAFT, (event, projectId: unknown, sessionId: unknown, planId: unknown) =>
+		(trusted(event) && id(projectId) && id(sessionId) && id(planId, 64) ? flow.changeDraft(projectId, sessionId, planId) : { ok: false, code: "invalid_request" }));
+	ipcMain.handle(ROLE_PLAN_PREVIEW_CHANGE, (event, change: unknown) => (trusted(event) ? flow.previewChange(change) : { ok: false, code: "confirmation_required" }));
 	ipcMain.handle(ROLE_PLAN_CANCEL_PREVIEW, (event, previewId: unknown) => { if (trusted(event) && typeof previewId === "string") flow.cancel(previewId); });
 	ipcMain.handle(ROLE_PLAN_CONFIRM_CLICK, async (event, request: unknown) => {
 		if (!trusted(event) || !shell.isFocused() || !request || typeof request !== "object") return;
@@ -61,6 +64,6 @@ export function registerRolePlanConfirmationIpc(options: {
 		disposed = true;
 		flow.dispose();
 		shell.removeListener("did-start-navigation", invalidate);
-		for (const channel of [ROLE_PLAN_ROLES, ROLE_PLAN_PREVIEW, ROLE_PLAN_STEER_PREVIEW, ROLE_PLAN_CANCEL_PREVIEW, ROLE_PLAN_CONFIRM_CLICK, ROLE_PLAN_ACTION_CLICK]) ipcMain.removeHandler(channel);
+		for (const channel of [ROLE_PLAN_ROLES, ROLE_PLAN_PREVIEW, ROLE_PLAN_STEER_PREVIEW, ROLE_PLAN_CHANGE_DRAFT, ROLE_PLAN_PREVIEW_CHANGE, ROLE_PLAN_CANCEL_PREVIEW, ROLE_PLAN_CONFIRM_CLICK, ROLE_PLAN_ACTION_CLICK]) ipcMain.removeHandler(channel);
 	} };
 }

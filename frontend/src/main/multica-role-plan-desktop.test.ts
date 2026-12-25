@@ -45,6 +45,7 @@ describe("role plan desktop wiring", () => {
 			get: async () => record, listActive: async () => [record],
 			reserve: async (r) => { if (fail) throw new Error("journal_unavailable"); return r; },
 			save: async (r) => { if (fail) throw new Error("journal_unavailable"); return { ...r, version: r.version + 1 }; },
+			amend: async (r) => { if (fail) throw new Error("journal_unavailable"); return { ...r, version: r.version + 1 }; },
 		};
 		const onChanged = vi.fn(() => { throw new Error("listener"); });
 		const wrapped = rolePlanJournalWithChanges(journal, onChanged);
@@ -53,10 +54,12 @@ describe("role plan desktop wiring", () => {
 		expect(onChanged).not.toHaveBeenCalled();
 		await expect(wrapped.reserve(record, "proof")).resolves.toBe(record);
 		await expect(wrapped.save(record)).resolves.toMatchObject({ version: 2 });
-		expect(onChanged.mock.calls).toEqual([["project-1", "session-1"], ["project-1", "session-1"]]);
+		await expect(wrapped.amend(record, "proof")).resolves.toMatchObject({ version: 2 });
+		expect(onChanged.mock.calls).toEqual([["project-1", "session-1"], ["project-1", "session-1"], ["project-1", "session-1"]]);
 		fail = true;
 		await expect(wrapped.save(record)).rejects.toThrow("journal_unavailable");
-		expect(onChanged).toHaveBeenCalledTimes(2);
+		await expect(wrapped.amend(record, "proof")).rejects.toThrow("journal_unavailable");
+		expect(onChanged).toHaveBeenCalledTimes(3);
 		expect(rolePlanJournalWithChanges(journal, undefined)).toBe(journal);
 	});
 });
