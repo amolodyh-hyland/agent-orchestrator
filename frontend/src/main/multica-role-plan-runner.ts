@@ -301,8 +301,11 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 		const editedAway = !assigned && plan.edits.every((e) => !(e.stepId === step.id && e.field === "assignee" && e.value === assignee));
 		const done = issue.statusCategory === "done" || issue.status === "done";
 		const cancelled = issue.statusCategory === "cancelled" || issue.status === "cancelled";
+		const runs = seen.runs.filter((r) => r.issueId === step.issueId);
+		const running = runs.some((r) => MULTICA_ACTIVE_TASK_STATUSES.includes(r.status) || r.retryPending || r.outcomeUnknown);
 		if (done || cancelled || editedAway) {
-			if (done && !(await importResult(plan, n))) return plan;
+			// Multica posts an agent's final output when its run ends, so a step done mid-run is read once the run is over.
+			if (done && (running || !(await importResult(plan, n)))) return plan;
 			plan = await update(plan, (next) => {
 				// A teammate's change is recorded and respected, never reverted.
 				if (!assigned) edit(next, step.id, "assignee", assignee);
@@ -313,8 +316,7 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 		}
 		if (!assigned) return plan;
 		if (step.failureCode === RETRY_REQUESTED) return retryOrFail(plan, n);
-		const runs = seen.runs.filter((r) => r.issueId === step.issueId);
-		if (runs.some((r) => MULTICA_ACTIVE_TASK_STATUSES.includes(r.status) || r.retryPending || r.outcomeUnknown)) return plan;
+		if (running) return plan;
 		const latest = [...runs].sort((a, b) => (a.endedAt ?? a.startedAt ?? "").localeCompare(b.endedAt ?? b.startedAt ?? "")).at(-1);
 		if (!latest || latest.status !== "failed" || latest.id === step.lastRunId) return plan;
 		plan = await stepFailed(plan, n, latest.id, latest.failureReason ?? "run_failed");

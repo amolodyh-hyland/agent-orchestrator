@@ -53,12 +53,18 @@ export const ALLOWED_READ_PATHS: readonly RegExp[] = [
 	new RegExp(`^/api/issues/${MULTICA_ISSUE_REF_SOURCE}/(?:task-runs|active-task|children)$`),
 ];
 
+const SQUAD_ID_SOURCE = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const SQUAD_ID = new RegExp(`^${SQUAD_ID_SOURCE}$`, "i");
+
 /**
- * The two GETs a role plan makes to read an ended step's result: the step agent's final comment and the
- * step issue's pull requests. Only a client created with `resultReads` may send them; awareness never does,
- * and their answers are never kept in the read model.
+ * The GETs a role plan makes to read an ended step's result: the step agent's final comment, the step
+ * issue's pull requests and, for a squad step, the squad's members. Only a client created with `resultReads`
+ * may send them; awareness never does, and their answers are never kept in the read model.
  */
-export const RESULT_READ_PATHS: readonly RegExp[] = [new RegExp(`^/api/issues/${MULTICA_ISSUE_REF_SOURCE}/(?:comments|pull-requests)$`)];
+export const RESULT_READ_PATHS: readonly RegExp[] = [
+	new RegExp(`^/api/issues/${MULTICA_ISSUE_REF_SOURCE}/(?:comments|pull-requests)$`),
+	new RegExp(`^/api/squads/${SQUAD_ID_SOURCE}/members$`, "i"),
+];
 
 const RESULT_READ_QUERY = /^(?:\?recent=[1-9][0-9]{0,2})?$/;
 
@@ -300,6 +306,8 @@ export type MulticaReadClient = {
 	issueComments: (workspace: WorkspaceRef, issueId: string, recent: number) => Promise<ReadResult>;
 	/** The pull requests linked to an issue; refused unless the client was created for result reads. */
 	issuePullRequests: (workspace: WorkspaceRef, issueId: string) => Promise<ReadResult>;
+	/** The members of a squad; refused unless the client was created for result reads. */
+	squadMembers: (workspace: WorkspaceRef, squadId: string) => Promise<ReadResult>;
 	/** Cancels queued reads; used when the server is turned off or its credential changes. */
 	dispose: () => void;
 };
@@ -318,6 +326,7 @@ export const READ_CLIENT_METHODS = [
 	"children",
 	"issueComments",
 	"issuePullRequests",
+	"squadMembers",
 	"dispose",
 ] as const;
 
@@ -429,6 +438,7 @@ export function createMulticaReadClient(options: { transport: ReadTransport; bud
 			const request = issueRequest(workspace, issueId, "/pull-requests");
 			return request ? get(request) : refuse();
 		},
+		squadMembers: (workspace, squadId) => (SQUAD_ID.test(squadId) ? get({ path: `/api/squads/${squadId}/members`, query: "", workspace }) : refuse()),
 		dispose: () => budget.cancel(),
 	};
 }

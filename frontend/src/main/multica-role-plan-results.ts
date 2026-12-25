@@ -1,8 +1,8 @@
 // The result of an ended role plan step: the step agent's final comment and the pull requests linked to the
-// step issue. Both are untrusted. The text goes through the same rules as an imported specialist result (#62),
-// and the next stage's brief carries it only inside a bounded, labelled handoff block.
+// step issue. Both are untrusted. The text is bounded and credential-free, and the next stage's brief carries
+// it only inside a bounded, labelled handoff block, where paths and http(s) links are inert text.
 
-import { CREDENTIAL_LIKE, MAX_RESULT_BYTES, resultHash, resultText } from "./multica-result-model";
+import { CREDENTIAL_LIKE, MAX_RESULT_BYTES, resultHash } from "./multica-result-model";
 import type { RolePlanRecord } from "./multica-role-plan";
 
 export const MAX_HANDOFF_BYTES = 8192;
@@ -18,6 +18,18 @@ export type RolePlanStepResult = {
 };
 /** What was read from Multica for an ended step: its final comment, if any, and its pull requests. */
 export type RolePlanResultRead = { comment: { id: string; content: string } | null; pullRequests: RolePlanPullRequest[] };
+
+/** Link schemes a step result may not carry: script, inline data, local file and Multica mention links. Matches the daemon's rule. */
+export const ROLE_PLAN_UNSAFE_LINK = /\b(?:javascript|vbscript|mention):|\b(?:data|file):\S/i;
+
+/**
+ * Whether a step result is text the handoff block may quote: not blank, well-formed UTF-8, no control
+ * characters other than line breaks and tabs, and no unsafe link schemes. Unlike a specialist result (#62),
+ * paths and http(s) links are allowed. Size and credential-like text are checked separately.
+ */
+export function rolePlanResultText(value: string): boolean {
+	return value.trim() !== "" && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(value) && !ROLE_PLAN_UNSAFE_LINK.test(value) && Buffer.from(value).toString("utf8") === value;
+}
 
 /** A pull request link worth carrying: https, no credentials, query or fragment, and nothing token-like. */
 export function rolePlanPullRequestUrl(value: unknown): string | null {
@@ -45,7 +57,7 @@ export function projectPullRequests(raw: unknown): RolePlanPullRequest[] | null 
 	return pullRequests.slice(0, MAX_PULL_REQUESTS);
 }
 
-/** Classifies a step's read result. Text that is too large, credential-like or not plain text is withheld, never trimmed into shape. */
+/** Classifies a step's read result. Text that is too large, credential-like or unsupported is withheld, never trimmed into shape. */
 export function rolePlanStepResult(plan: RolePlanRecord, stepId: string, read: RolePlanResultRead, readAt: string): RolePlanStepResult {
 	const step = plan.steps.find((s) => s.id === stepId);
 	if (!step?.issueId) throw new Error("step_not_started");
@@ -55,11 +67,7 @@ export function rolePlanStepResult(plan: RolePlanRecord, stepId: string, read: R
 	const content = read.comment.content;
 	if (CREDENTIAL_LIKE.test(content)) return withheld("credential_like");
 	if (Buffer.byteLength(content) > MAX_RESULT_BYTES) return withheld("too_large");
-	try {
-		resultText(content);
-	} catch {
-		return withheld("unsupported_text");
-	}
+	if (!rolePlanResultText(content)) return withheld("unsupported_text");
 	return { ...base, status: "imported", reason: "", commentId: read.comment.id, text: content, digest: resultHash(content), byteCount: Buffer.byteLength(content) };
 }
 
@@ -74,7 +82,7 @@ const STATUS_LINE: Record<string, string> = {
 	absent: "Result: no final comment",
 	too_large: "Result: final comment withheld (over 32 KiB)",
 	credential_like: "Result: final comment withheld (credential-like text)",
-	unsupported_text: "Result: final comment withheld (links, paths or unsupported characters)",
+	unsupported_text: "Result: final comment withheld (control characters or unsafe links)",
 };
 
 function truncateUtf8(value: string, maxBytes: number): string {

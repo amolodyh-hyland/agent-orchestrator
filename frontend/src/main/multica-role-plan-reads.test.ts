@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveMulticaServer } from "../shared/multica";
-import { createMulticaRolePlanReads, finalComment, type RolePlanConnection } from "./multica-role-plan-reads";
+import { createMulticaRolePlanReads, finalComment, squadAgents, type RolePlanConnection } from "./multica-role-plan-reads";
 import type { FetchLike } from "./multica-read-client";
 
 const WS = "11111111-1111-4111-8111-111111111111";
@@ -116,7 +116,17 @@ describe("role plan reads", () => {
 				comment(1), comment(2, { author_id: ME }), comment(3, { author_type: "member" }), comment(4, { type: "status_change" }), comment(5, { deleted_at: "2026-01-01T00:01:00Z" }),
 			], ISSUE, step)).toEqual({ id: comment(1).id, content: "Note 1" });
 			expect(finalComment([comment(0, { created_at: "2026-01-01T00:00:09Z" })], ISSUE, step)).toBeNull();
-			expect(finalComment([comment(2, { author_id: ME })], ISSUE, { ...step, targetType: "squad", targetId: CHILD })).toEqual({ id: comment(2).id, content: "Note 2" });
+		});
+
+		it("counts a squad step's comment only from an agent member of that squad", () => {
+			const squad = { ...step, targetType: "squad" as const, targetId: CHILD };
+			expect(finalComment([comment(1), comment(2, { author_id: ME })], ISSUE, squad, new Set([AGENT]))).toEqual({ id: comment(1).id, content: "Note 1" });
+			expect(finalComment([comment(1), comment(2, { author_id: ME })], ISSUE, squad)).toBeNull();
+			const member = (extra: Record<string, unknown>) => ({ id: "m1", squad_id: CHILD, member_type: "agent", member_id: AGENT, role: "member", ...extra });
+			expect(squadAgents([member({}), member({ member_type: "member", member_id: ME })], CHILD)).toEqual(new Set([AGENT]));
+			expect(squadAgents([member({ squad_id: ISSUE })], CHILD)).toBeNull();
+			expect(squadAgents([member({ member_id: "x" })], CHILD)).toBeNull();
+			expect(squadAgents({ members: [] }, CHILD)).toBeNull();
 		});
 
 		it("treats a foreign or malformed comment list as unreadable", () => {
@@ -137,6 +147,20 @@ describe("role plan reads", () => {
 			expect(await harness({ ...routes, [`/api/issues/${ISSUE}/pull-requests`]: { status: 500, body: {} } }).reads.stepResult(binding, ISSUE, step)).toBeNull();
 			expect(await harness({ ...routes, [`/api/issues/${ISSUE}/comments`]: { status: 200, body: {} } }).reads.stepResult(binding, ISSUE, step)).toBeNull();
 			expect(await harness(routes, null).reads.stepResult(binding, ISSUE, step)).toBeNull();
+		});
+
+		it("reads a squad step's members and nothing while they cannot be read", async () => {
+			const squad = { ...step, targetType: "squad" as const, targetId: CHILD };
+			const routes = {
+				[`/api/issues/${ISSUE}/comments`]: { status: 200, body: [comment(1), comment(2, { author_id: ME })] },
+				[`/api/issues/${ISSUE}/pull-requests`]: { status: 200, body: { pull_requests: [] } },
+				[`/api/squads/${CHILD}/members`]: { status: 200, body: [{ id: "m1", squad_id: CHILD, member_type: "agent", member_id: AGENT, role: "member" }] },
+			};
+			const { reads, calls } = harness(routes);
+			expect(await reads.stepResult(binding, ISSUE, squad)).toEqual({ comment: { id: comment(1).id, content: "Note 1" }, pullRequests: [] });
+			expect(calls.map((c) => new URL(c.url).pathname)).toContain(`/api/squads/${CHILD}/members`);
+			expect(await harness({ ...routes, [`/api/squads/${CHILD}/members`]: { status: 500, body: {} } }).reads.stepResult(binding, ISSUE, squad)).toBeNull();
+			expect(await harness({ ...routes, [`/api/squads/${CHILD}/members`]: { status: 200, body: {} } }).reads.stepResult(binding, ISSUE, squad)).toBeNull();
 		});
 	});
 });

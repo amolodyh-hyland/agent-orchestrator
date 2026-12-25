@@ -632,6 +632,22 @@ describe("role plan runner", () => {
 			expect(results.stored.get(`${plan.planId}/design`)).toMatchObject({ status: "absent" });
 		});
 
+		it("waits for a done step's active run to end before it reads the final comment", async () => {
+			const { h, results } = withResults();
+			const plan = await confirm(h).then((p) => h.runner.advance(p.planId));
+			const design = h.stepIssue(plan, "design");
+			results.reads.set(design, { comment: null, pullRequests: [] });
+			h.setIssue(design, { status: "done", statusCategory: "done" }, [run("run-1", design, "running")]);
+			expect((await h.runner.advance(plan.planId)).steps[0].state).toBe("running");
+			expect(results.read).not.toHaveBeenCalled();
+			expect(results.journal.importResult).not.toHaveBeenCalled();
+
+			results.reads.set(design, { comment: { id: "c0000000-0000-4000-8000-000000000001", content: "Final output." }, pullRequests: [] });
+			h.setIssue(design, { status: "done", statusCategory: "done" }, [run("run-1", design, "completed", "2026-12-24T09:05:00Z")]);
+			expect((await h.runner.advance(plan.planId)).steps[0].state).toBe("succeeded");
+			expect(results.stored.get(`${plan.planId}/design`)).toMatchObject({ status: "imported", text: "Final output." });
+		});
+
 		it("keeps the first imported result when a step is imported again after a crash", async () => {
 			const { h, results } = withResults();
 			const plan = await confirm(h).then((p) => h.runner.advance(p.planId));

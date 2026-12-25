@@ -36,8 +36,12 @@ func TestMulticaRolePlanResultValidate(t *testing.T) {
 		"trusted":        func(r *MulticaRolePlanResult) { r.Untrusted = false },
 		"oversized":      func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture(strings.Repeat("a", 32769)) },
 		"credential":     func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture("token: abcdef123456") },
-		"link":           func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture("see https:example") },
-		"path":           func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture("edited src/app.ts") },
+		"script link":    func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture("[open](JavaScript:alert(1))") },
+		"data link":      func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture("see data:text/html,hi") },
+		"file link":      func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture("see file:///etc/hosts") },
+		"mention link":   func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture("[@lead](mention://agent/1)") },
+		"control":        func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture("done\x1b[2J") },
+		"blank":          func(r *MulticaRolePlanResult) { *r = rolePlanResultFixture(" \n\t") },
 		"digest":         func(r *MulticaRolePlanResult) { r.Digest = strings.Repeat("0", 64) },
 		"byte count":     func(r *MulticaRolePlanResult) { r.ByteCount++ },
 		"withheld text":  func(r *MulticaRolePlanResult) { r.Status, r.Reason = MulticaRolePlanResultWithheld, "too_large" },
@@ -50,6 +54,20 @@ func TestMulticaRolePlanResultValidate(t *testing.T) {
 		"secret in pr path": func(r *MulticaRolePlanResult) {
 			r.PullRequests[0].URL = "https://github.com/ghp_abcdefghijklmnop/app/pull/7"
 		},
+	}
+	for _, text := range []string{
+		"Updated src/app/export.ts and added tests in src\\app\\export.test.ts.",
+		"Works on iOS and/or Android.",
+		"Fixed the bug in the date picker (12/24).",
+		"Opened PR https://github.com/acme/app/pull/12 and see http://localhost:3000/export.",
+		"Data: migrated. The metadata: unchanged.",
+	} {
+		if err := rolePlanResultFixture(text).Validate(); err != nil {
+			t.Errorf("%q = %v", text, err)
+		}
+		if SpecialistTextSafe(text) && strings.ContainsAny(text, "/\\") {
+			t.Errorf("specialist rule accepts %q", text)
+		}
 	}
 	for name, mutate := range cases {
 		result := rolePlanResultFixture("Design done.")
@@ -77,5 +95,21 @@ func TestMulticaRolePlanResultSharedFixture(t *testing.T) {
 	plan.Steps[0].State, plan.Steps[0].IssueID = "running", result.IssueID
 	if err := result.ValidateFor(plan); err != nil {
 		t.Fatalf("shared fixture for plan = %v", err)
+	}
+}
+
+func TestMulticaRolePlanResultOnlyForRunningStep(t *testing.T) {
+	result := rolePlanResultFixture("Design done.")
+	for _, state := range []string{"pending", "succeeded", "failed", "cancelled", "replaced"} {
+		plan := rolePlanFixture(t)
+		plan.Steps[0].State, plan.Steps[0].IssueID = state, result.IssueID
+		if err := result.ValidateFor(plan); err == nil {
+			t.Errorf("result accepted for a %s step", state)
+		}
+	}
+	plan := rolePlanFixture(t)
+	plan.Steps[0].State, plan.Steps[0].IssueID = "running", result.IssueID
+	if err := result.ValidateFor(plan); err != nil {
+		t.Fatalf("running step = %v", err)
 	}
 }

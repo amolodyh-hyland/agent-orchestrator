@@ -623,8 +623,10 @@ Coverage is in the domain, store, journal route and authority Go tests,
 
 ### Role step results (TK-MA82, U6)
 
-When an issue step's issue is done, the runner imports the step's result
-before it marks the step succeeded. The plan confirmation covers this import,
+When an issue step's issue is done and the issue has no active run, the runner
+imports the step's result before it marks the step succeeded. Multica posts an
+agent's final output when its run ends, so a step marked done mid-run stays
+`running` until that run is over. The plan confirmation covers this import,
 so no other confirmation is asked for. Results are read only while role runs
 are on. A step whose result cannot be read or journaled stays `running`, and
 the next pass tries again.
@@ -632,19 +634,23 @@ the next pass tries again.
 - The result is read with the plan's consented credentials through a
   result-read client (`resultReads: true`). That client may also call
   `GET /api/issues/{ref}/comments?recent=N` and
-  `GET /api/issues/{ref}/pull-requests`. The awareness client still refuses
-  both routes.
+  `GET /api/issues/{ref}/pull-requests`, and for a squad step
+  `GET /api/squads/{id}/members`. The awareness client still refuses these
+  routes.
 - The final comment is the newest live `comment` by an agent, created at or
   after the step's first attempt. For an agent step, the comment must be by the
-  confirmed agent. A response of the wrong shape, or a comment from another
-  issue, makes the read inconclusive.
+  confirmed agent; for a squad step, by an agent member of the confirmed squad.
+  A response of the wrong shape, a comment from another issue, or a squad
+  member list that cannot be read makes the read inconclusive.
 - Pull request links are kept only when they are https links with no
   credentials, query or fragment, in a known state. Duplicates are dropped, and
   at most 10 are kept.
-- The text follows the same rules as an imported specialist result (#62). It is
-  limited to 32 KiB of plain UTF-8 text, with no links, paths or control
-  characters. Credential-like text, oversized text and text that is not plain
-  is withheld, with the reason `credential_like`, `too_large` or
+- The text is limited to 32 KiB of UTF-8 text with no control characters
+  other than line breaks and tabs. Unlike an imported specialist result (#62),
+  paths, `/`, `\` and http(s) links are allowed, because the text is only
+  quoted inside the untrusted block. `javascript:`, `vbscript:`, `data:`,
+  `file:` and `mention:` links are not. Credential-like text, oversized text and
+  text that breaks these rules is withheld, with the reason `credential_like`, `too_large` or
   `unsupported_text`; it is never trimmed into shape. A step with no final
   comment is recorded as `absent`. Every result is flagged `untrusted`, and an
   imported result carries the SHA-256 digest and byte count of its text.

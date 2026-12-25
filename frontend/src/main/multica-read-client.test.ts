@@ -22,6 +22,7 @@ import { createFakeMulticaServer, fakeIssue, fakeTask, type FakeMulticaServer } 
 
 const TOKEN = "mul_FIXTUREreadClientTOKEN01";
 const WS = { id: "ws-1" };
+const SQUAD = "66666666-6666-4666-8666-666666666666";
 
 describe("read client surface", () => {
 	const client = createMulticaReadClient({ transport: async () => ({ status: 200, body: "{}" }) });
@@ -144,12 +145,14 @@ describe("allow-list", () => {
 		const awareness = createMulticaReadClient({ transport, scheduler: createFakeScheduler() });
 		expect(await awareness.issueComments(WS, "MUL-1", 10)).toMatchObject({ ok: false, kind: "bad_response" });
 		expect(await awareness.issuePullRequests(WS, "MUL-1")).toMatchObject({ ok: false, kind: "bad_response" });
+		expect(await awareness.squadMembers(WS, SQUAD)).toMatchObject({ ok: false, kind: "bad_response" });
 		expect(transport).not.toHaveBeenCalled();
 
 		const results = createMulticaReadClient({ transport, scheduler: createFakeScheduler(), resultReads: true });
 		await results.issueComments(WS, "MUL-1", 10);
 		await results.issuePullRequests(WS, "MUL-1");
-		expect(seen.map((r) => `${r.path}${r.query}`)).toEqual(["/api/issues/MUL-1/comments?recent=10", "/api/issues/MUL-1/pull-requests"]);
+		await results.squadMembers(WS, SQUAD);
+		expect(seen.map((r) => `${r.path}${r.query}`)).toEqual(["/api/issues/MUL-1/comments?recent=10", "/api/issues/MUL-1/pull-requests", `/api/squads/${SQUAD}/members`]);
 		for (const request of seen) expect(isAllowedReadRequest(request, true)).toBe(true);
 		expect(await results.issueComments(WS, "MUL-1/../x", 10)).toMatchObject({ ok: false });
 		const workspace = WS;
@@ -157,7 +160,8 @@ describe("allow-list", () => {
 		expect(isAllowedReadRequest({ path: "/api/issues/MUL-1/comments", query: "?recent=0", workspace }, true)).toBe(false);
 		expect(isAllowedReadRequest({ path: "/api/issues/MUL-1/comments", query: "", workspace: null }, true)).toBe(false);
 		expect(isAllowedReadRequest({ path: "/api/issues/MUL-1/subscribers", query: "", workspace }, true)).toBe(false);
-		expect(seen).toHaveLength(2);
+		expect(await results.squadMembers(WS, "MUL-1")).toMatchObject({ ok: false });
+		expect(seen).toHaveLength(3);
 	});
 });
 

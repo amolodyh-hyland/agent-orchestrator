@@ -47,7 +47,10 @@ type RunResultReceipt struct {
 	Result        SpecialistResult `json:"result"`
 }
 
-var unsafeSpecialistText = regexp.MustCompile(`(?i)(www\.|(?:https?|ftp|file|data|javascript|mailto|ssh|smb|tel):|(?:mul_|mat_|mcn_|mpi_|mpc_|gh[pousr]_|github_pat_|npm_|xox[baprs]-|sk-)[a-z0-9_-]+|-----BEGIN|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\beyJ[a-z0-9_-]{10,}\.[a-z0-9_-]+\.[a-z0-9_-]+|\b(?:[a-z0-9]+[_.-])*(?:bearer|password|passwd|pwd|passphrase|secrets?|tokens?|keys?|auth|authorization|credentials?|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|connection[_ -]?string)["']?\s*[:= ]\s*\S+)`)
+// credentialLikeText matches credential-like values in untrusted text.
+const credentialLikeText = `(?:mul_|mat_|mcn_|mpi_|mpc_|gh[pousr]_|github_pat_|npm_|xox[baprs]-|sk-)[a-z0-9_-]+|-----BEGIN|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\beyJ[a-z0-9_-]{10,}\.[a-z0-9_-]+\.[a-z0-9_-]+|\b(?:[a-z0-9]+[_.-])*(?:bearer|password|passwd|pwd|passphrase|secrets?|tokens?|keys?|auth|authorization|credentials?|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|connection[_ -]?string)["']?\s*[:= ]\s*\S+`
+
+var unsafeSpecialistText = regexp.MustCompile(`(?i)(www\.|(?:https?|ftp|file|data|javascript|mailto|ssh|smb|tel):|` + credentialLikeText + `)`)
 
 // SpecialistTextSafe reports whether untrusted specialist text is bounded plain
 // text: at most 32768 UTF-8 bytes, no links, paths, control characters or

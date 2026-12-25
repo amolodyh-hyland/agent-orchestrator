@@ -16,16 +16,29 @@ function plan(): RolePlanRecord {
 const read = (content: string | null, pullRequests: RolePlanResultRead["pullRequests"] = []): RolePlanResultRead => ({ comment: content === null ? null : { id: COMMENT, content }, pullRequests });
 
 describe("role plan step results", () => {
-	it("imports plain text with its digest and withholds credential-like, oversized or link and path text", () => {
+	it("imports plain text with its digest and withholds credential-like, oversized or unsafe text", () => {
 		expect(rolePlanStepResult(plan(), "design", read("Use a split button.\nKeep the menu short."), AT)).toMatchObject({
 			status: "imported", reason: "", commentId: COMMENT, text: "Use a split button.\nKeep the menu short.", digest: expect.stringMatching(/^[0-9a-f]{64}$/), byteCount: 40, untrusted: true, readAt: AT,
 		});
 		expect(rolePlanStepResult(plan(), "design", read("token ghp_abcdefghijklmnopqrstuvwxyz0123456789"), AT)).toMatchObject({ status: "withheld", reason: "credential_like", text: "", digest: "" });
 		expect(rolePlanStepResult(plan(), "design", read("a".repeat(32 * 1024 + 1)), AT)).toMatchObject({ status: "withheld", reason: "too_large", text: "" });
-		expect(rolePlanStepResult(plan(), "design", read("See https://example.com/notes"), AT)).toMatchObject({ status: "withheld", reason: "unsupported_text" });
-		expect(rolePlanStepResult(plan(), "design", read("Edit src/app.ts"), AT)).toMatchObject({ status: "withheld", reason: "unsupported_text" });
+		for (const text of ["[open](JavaScript:alert(1))", "see data:text/html,hi", "see file:///etc/hosts", "[@lead](mention://agent/1)", "done\x1b[2J", " \n\t"]) {
+			expect(rolePlanStepResult(plan(), "design", read(text), AT)).toMatchObject({ status: "withheld", reason: "unsupported_text", text: "" });
+		}
 		expect(rolePlanStepResult(plan(), "design", read(null), AT)).toMatchObject({ status: "absent", commentId: "", text: "" });
 		expect(() => rolePlanStepResult(plan(), "build", read("Done."), AT)).toThrow("step_not_started");
+	});
+
+	it("imports realistic results with paths, links and slashes as inert text", () => {
+		for (const text of [
+			"Updated src/app/export.ts and added tests in src\\app\\export.test.ts.",
+			"Works on iOS and/or Android.",
+			"Fixed the bug in the date picker (12/24).",
+			"Opened PR https://github.com/acme/app/pull/12 and see http://localhost:3000/export.",
+			"Data: migrated. The metadata: unchanged.",
+		]) {
+			expect(rolePlanStepResult(plan(), "design", read(text), AT)).toMatchObject({ status: "imported", text });
+		}
 	});
 
 	it("builds exactly the result the daemon's shared fixture holds", () => {
