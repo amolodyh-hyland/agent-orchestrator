@@ -1,23 +1,24 @@
-// The one native confirmation per role plan (design section 7, U4) and the confirmed Stop, Resume
-// and Resolve actions. Like the delegation
+// The one native confirmation per role plan (design section 7, U4), the diff confirmation of a
+// change to it, and the confirmed Stop, Resume and Resolve actions. Like the delegation
 // confirmation, a preview is revalidated before and after the native dialog and is single use.
 
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
 	ROLE_PLAN_ACTION_FAILURE_CODES, ROLE_PLAN_FAILURE_CODES,
-	type RolePlanAction, type RolePlanActionResult, type RolePlanConfirmResult, type RolePlanDraftInput, type RolePlanPreview,
-	type RolePlanPreviewResult, type RolePlanRolesResult, type RolePlanStepDraft,
+	type RolePlanAction, type RolePlanActionResult, type RolePlanChangeDraftResult, type RolePlanChangeInput, type RolePlanConfirmResult,
+	type RolePlanDraftInput, type RolePlanPreview, type RolePlanPreviewResult, type RolePlanRoleOption, type RolePlanRolesResult,
+	type RolePlanStepChange, type RolePlanStepDraft,
 } from "../shared/multica-role-plan-confirmation";
 import { createDelegationConfirmationTokens } from "./multica-delegation-confirmation-tokens";
 import type { PublicApiBinding } from "./multica-public-api";
-import { rolePlanIntentProblem, type RolePlanIntent, type RolePlanLimits, type RolePlanRecord, type RolePlanStepIntent } from "./multica-role-plan";
+import { amendedRolePlan, rolePlanIntentProblem, type RolePlanIntent, type RolePlanLimits, type RolePlanRecord, type RolePlanStepIntent } from "./multica-role-plan";
 import type { RolePlanJournal } from "./multica-role-plan-journal";
 import type { MulticaRolePlanRunner } from "./multica-role-plan-runner";
 
 /** One row of a project's role map (project config `multicaRoles`). */
 export type RolePlanRoleMapping = { role: string; kind?: string; serverKey?: string; workspaceId?: string; targetId?: string; name?: string };
-export type RolePlanConfirmKind = "create" | "stop" | "resume" | "resolve";
+export type RolePlanConfirmKind = "create" | "amend" | "stop" | "resume" | "resolve";
 
 type Options = {
 	runner: Pick<MulticaRolePlanRunner, "human" | "advance">;
@@ -34,7 +35,9 @@ type Options = {
 	confirm: (kind: RolePlanConfirmKind, detail: string) => Promise<boolean>;
 	now?: () => number;
 };
-type Entry = { preview: RolePlanPreview; draft: RolePlanDraftInput; intent: RolePlanIntent; pending: boolean };
+type Request = { kind: "create"; draft: RolePlanDraftInput } | { kind: "amend"; change: RolePlanChangeInput };
+type Built = { intent: RolePlanIntent; projectId: string; sessionId: string; plan: RolePlanRecord | null };
+type Entry = { preview: RolePlanPreview; request: Request; intent: RolePlanIntent; projectId: string; sessionId: string; pending: boolean };
 
 const TTL_MS = 120_000;
 const STEP_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -71,6 +74,18 @@ function draftOf(d: unknown): RolePlanDraftInput {
 	return { projectId: draft.projectId, sessionId: draft.sessionId, title: draft.title, description: draft.description, steps: stepsOf(draft.steps), limits: limitsOf(draft.limits) };
 }
 
+function changeOf(c: unknown): RolePlanChangeInput {
+	if (!exactKeys(c, ["planId", "basedOn", "steps", "limits", "replaces"]) || !text(c.planId, 64) || !text(c.basedOn, 64) ||
+		!c.replaces || typeof c.replaces !== "object" || Array.isArray(c.replaces)) fail("invalid_plan");
+	const change = c as RolePlanChangeInput;
+	const replaces: Record<string, string> = {};
+	for (const [from, to] of Object.entries(change.replaces)) {
+		if (!STEP_ID.test(from) || typeof to !== "string" || !STEP_ID.test(to)) fail("invalid_replacement");
+		replaces[from] = to;
+	}
+	return { planId: change.planId, basedOn: change.basedOn, steps: stepsOf(change.steps), limits: limitsOf(change.limits), replaces };
+}
+
 const targetType = (kind: string | undefined): "agent" | "squad" | null => (kind === "agent" || kind === "chief_of_staff" ? "agent" : kind === "squad" ? "squad" : null);
 const targetLabel = (mapping: RolePlanRoleMapping) => ([...(mapping.name ?? "").replace(/[[\]()\r\n]/g, " ").trim()].slice(0, 100).join("") || mapping.role);
 
@@ -89,16 +104,23 @@ function limitsLine(l: RolePlanLimits): string {
 	return `Limits: at most ${l.maxSteps} steps, ${l.maxConcurrentRuns} runs at once, ${l.freeRetries} free retries per step; pauses after ${l.breakerFailures} failures within ${l.breakerWindowMinutes} minutes.`;
 }
 function stepLines(preview: RolePlanPreview): string[] {
-	return preview.steps.map((s) => `Stage ${s.stage}, ${s.id}: ${s.role} → ${s.targetLabel} (${s.targetType})\nTitle: ${s.title}\nBrief:\n${s.brief}`);
+	return preview.steps.filter((s) => s.change !== "removed").map((s) => {
+		const mark = preview.kind === "amend" && s.change !== "unchanged" ? ` [${s.change}${s.replaces ? `, replaces ${s.replaces}` : ""}]` : "";
+		return `Stage ${s.stage}, ${s.id}${mark}: ${s.role} → ${s.targetLabel} (${s.targetType})\nTitle: ${s.title}\nBrief:\n${s.brief}`;
+	});
 }
 
-/** The full native dialog text: every target, brief, write and limit the confirmation covers. */
+/** The full native dialog text: every target, brief, write and limit the confirmation covers, and for a change the diff. */
 export function rolePlanConfirmationDetail(preview: RolePlanPreview): string {
-	return [
-		`Server: ${preview.serverOrigin} (${preview.serverKey})`, `Workspace: ${preview.workspaceId}`, `Plan: ${preview.title}`, limitsLine(preview.limits),
-		"Writes: one parent issue, then one sub-issue per step assigned to its target, stage by stage. A failed step may be re-run once with a comment. Stop cancels the plan's runs. Results are read only from these issues.",
-		...stepLines(preview),
-	].join("\n\n");
+	const head = [`Server: ${preview.serverOrigin} (${preview.serverKey})`, `Workspace: ${preview.workspaceId}`, `Plan: ${preview.title}`, limitsLine(preview.limits)];
+	if (preview.kind === "create") {
+		head.push("Writes: one parent issue, then one sub-issue per step assigned to its target, stage by stage. A failed step may be re-run once with a comment. Stop cancels the plan's runs. Results are read only from these issues.");
+	} else {
+		const count = (change: RolePlanStepChange) => preview.steps.filter((s) => s.change === change).length;
+		const removed = preview.steps.filter((s) => s.change === "removed").map((s) => s.id);
+		head.push(`Changes: ${count("added")} added, ${count("changed")} changed, ${removed.length} removed${removed.length ? ` (${removed.join(", ")})` : ""}${preview.limitsChanged ? "; limits changed" : ""}. Steps that have started keep what was confirmed for them; a paused plan resumes with this change.`);
+	}
+	return [...head, ...stepLines(preview)].join("\n\n");
 }
 
 export function createRolePlanConfirmationFlow(options: Options) {
@@ -121,34 +143,60 @@ export function createRolePlanConfirmationFlow(options: Options) {
 		};
 	}
 
-	// Builds the exact intent a draft stands for, from the role map as it is now.
-	async function build(draft: RolePlanDraftInput): Promise<RolePlanIntent> {
+	// Builds the exact intent a request stands for, from the role map as it is now.
+	async function build(request: Request): Promise<Built> {
 		if (!options.enabled()) fail("role_runs_disabled");
-		if ((await options.sessionProject(draft.sessionId)) !== draft.projectId) fail("session_mismatch");
-		const roles = (await options.roles(draft.projectId)) ?? fail("role_unmapped");
-		const mapped = draft.steps.map((step) => mapStep(roles, step, null));
-		const { serverKey, workspaceId } = mapped[0];
-		if (mapped.some((m) => m.serverKey !== serverKey || m.workspaceId !== workspaceId)) fail("mixed_targets");
-		const origin = (await options.serverOrigin(serverKey)) ?? fail("connection_changed");
-		const intent: RolePlanIntent = { binding: { serverKey, origin, workspaceId }, multicaProjectId: "", title: draft.title, description: draft.description, steps: mapped.map((m) => m.intent), limits: draft.limits };
+		if (request.kind === "create") {
+			const { draft } = request;
+			if ((await options.sessionProject(draft.sessionId)) !== draft.projectId) fail("session_mismatch");
+			const roles = (await options.roles(draft.projectId)) ?? fail("role_unmapped");
+			const mapped = draft.steps.map((step) => mapStep(roles, step, null));
+			const { serverKey, workspaceId } = mapped[0];
+			if (mapped.some((m) => m.serverKey !== serverKey || m.workspaceId !== workspaceId)) fail("mixed_targets");
+			const origin = (await options.serverOrigin(serverKey)) ?? fail("connection_changed");
+			const intent: RolePlanIntent = { binding: { serverKey, origin, workspaceId }, multicaProjectId: "", title: draft.title, description: draft.description, steps: mapped.map((m) => m.intent), limits: draft.limits };
+			const problem = rolePlanIntentProblem(intent);
+			if (problem) fail(problem);
+			return { intent, projectId: draft.projectId, sessionId: draft.sessionId, plan: null };
+		}
+		const { change } = request;
+		const plan = await planFor(change.planId);
+		if (plan.intentHash !== change.basedOn) fail("plan_changed");
+		const roles = (await options.roles(plan.projectId)) ?? fail("role_unmapped");
+		const steps = change.steps.map((step) => {
+			const n = plan.intent.steps.findIndex((s) => s.id === step.id);
+			// A step that started keeps exactly what was confirmed for it.
+			if (n >= 0 && plan.steps[n].state !== "pending") return plan.intent.steps[n];
+			return mapStep(roles, step, plan.intent.binding).intent;
+		});
+		const intent: RolePlanIntent = { ...structuredClone(plan.intent), steps, limits: change.limits };
 		const problem = rolePlanIntentProblem(intent);
 		if (problem) fail(problem);
-		return intent;
+		// Refuses here, in the preview, whatever the runner and the daemon would refuse.
+		amendedRolePlan(plan, intent, change.replaces, { id: "preview", userId: "preview", at: new Date(now()).toISOString() });
+		return { intent, projectId: plan.projectId, sessionId: plan.sessionId, plan };
 	}
 
-	function previewOf(intent: RolePlanIntent): RolePlanPreview {
+	function previewOf(intent: RolePlanIntent, plan: RolePlanRecord | null, replaces: Readonly<Record<string, string>>): RolePlanPreview {
+		const before = new Map((plan?.intent.steps ?? []).map((s) => [s.id, s]));
+		const changeOf = (s: RolePlanStepIntent): RolePlanStepChange => (!before.has(s.id) ? "added" : isDeepStrictEqual(before.get(s.id), s) ? "unchanged" : "changed");
+		const replacing = new Map(Object.entries(replaces).map(([from, to]) => [to, from]));
+		const row = (s: RolePlanStepIntent, change: RolePlanStepChange) => ({
+			id: s.id, stage: s.stage, role: s.role, targetType: s.targetType, targetLabel: s.targetLabel, title: s.title, brief: s.brief, change, replaces: replacing.get(s.id) ?? "",
+		});
+		const steps = intent.steps.map((s) => row(s, changeOf(s)));
+		for (const s of plan?.intent.steps ?? []) if (!intent.steps.some((next) => next.id === s.id)) steps.push({ ...row(s, "removed"), replaces: "" });
 		return {
-			id: randomUUID(), hash: "", expiresAt: now() + TTL_MS,
+			id: randomUUID(), hash: "", expiresAt: now() + TTL_MS, kind: plan ? "amend" : "create", planId: plan?.planId ?? "",
 			title: intent.title, serverKey: intent.binding.serverKey, serverOrigin: intent.binding.origin, workspaceId: intent.binding.workspaceId,
-			limits: { ...intent.limits },
-			steps: intent.steps.map((s) => ({ id: s.id, stage: s.stage, role: s.role, targetType: s.targetType, targetLabel: s.targetLabel, title: s.title, brief: s.brief })),
+			limits: { ...intent.limits }, limitsChanged: !!plan && !isDeepStrictEqual(plan.intent.limits, intent.limits), steps,
 		};
 	}
 
 	// The request must still stand for exactly the previewed intent, and the credential must name its user.
 	async function validate(entry: Entry): Promise<string> {
 		if (!isCurrent(entry)) fail("confirmation_required");
-		if (!isDeepStrictEqual(await build(entry.draft), entry.intent)) fail("target_changed");
+		if (!isDeepStrictEqual((await build(entry.request)).intent, entry.intent)) fail("target_changed");
 		const member = (await options.actingMember(entry.intent.binding)) ?? fail("no_credential");
 		if (!isCurrent(entry)) fail("confirmation_required");
 		return member;
@@ -169,27 +217,54 @@ export function createRolePlanConfirmationFlow(options: Options) {
 		return head.join("\n\n");
 	}
 
+	const roleOptions = (roles: readonly RolePlanRoleMapping[] | null): RolePlanRoleOption[] =>
+		(roles ?? []).filter((r) => targetType(r.kind) && r.serverKey && r.workspaceId && r.targetId).map((r) => ({ role: r.role, targetLabel: targetLabel(r) }));
+
+	async function open(parse: () => Request): Promise<RolePlanPreviewResult> {
+		try {
+			if (disposed) fail("confirmation_required");
+			invalidate();
+			const version = generation;
+			const request = parse();
+			const built = await build(request);
+			if (version !== generation) fail("confirmation_required");
+			const replaces = request.kind === "amend" ? request.change.replaces : {};
+			const preview = previewOf(built.intent, built.plan, replaces);
+			const entry: Entry = { preview, request, intent: built.intent, projectId: built.projectId, sessionId: built.sessionId, pending: false };
+			preview.hash = digest({
+				kind: preview.kind, planId: preview.planId, basedOn: request.kind === "amend" ? request.change.basedOn : "", replaces,
+				intent: built.intent, projectId: built.projectId, sessionId: built.sessionId,
+			});
+			previews.set(preview.id, entry);
+			try { await validate(entry); } catch (error) { previews.delete(preview.id); throw error; }
+			return { ok: true, preview: structuredClone(preview) };
+		} catch (error) { return failure(error); }
+	}
+
 	return {
 		async roles(projectId: string): Promise<RolePlanRolesResult> {
-			try {
-				const roles = await options.roles(projectId);
-				return { ok: true, roles: (roles ?? []).filter((r) => targetType(r.kind) && r.serverKey && r.workspaceId && r.targetId).map((r) => ({ role: r.role, targetLabel: targetLabel(r) })) };
-			} catch (error) { return failure(error); }
+			try { return { ok: true, roles: roleOptions(await options.roles(projectId)) }; } catch (error) { return failure(error); }
 		},
-		async preview(input: unknown): Promise<RolePlanPreviewResult> {
+		preview: (input: unknown) => open(() => ({ kind: "create", draft: draftOf(input) })),
+		previewChange: (input: unknown) => open(() => ({ kind: "amend", change: changeOf(input) })),
+		/** The confirmed plan as the change editor starts from it: only a running or paused plan of this session. */
+		async changeDraft(projectId: string, sessionId: string, planId: string): Promise<RolePlanChangeDraftResult> {
 			try {
-				if (disposed) fail("confirmation_required");
-				invalidate();
-				const version = generation;
-				const draft = draftOf(input);
-				const intent = await build(draft);
-				if (version !== generation) fail("confirmation_required");
-				const preview = previewOf(intent);
-				const entry: Entry = { preview, draft, intent, pending: false };
-				preview.hash = digest({ intent, projectId: draft.projectId, sessionId: draft.sessionId });
-				previews.set(preview.id, entry);
-				try { await validate(entry); } catch (error) { previews.delete(preview.id); throw error; }
-				return { ok: true, preview: structuredClone(preview) };
+				if (!options.enabled()) fail("role_runs_disabled");
+				const plan = await planFor(planId);
+				if (plan.projectId !== projectId || plan.sessionId !== sessionId) fail("session_mismatch");
+				if ((plan.state !== "running" && plan.state !== "paused") || plan.stop || plan.pauseReason === "parent_failed") fail("plan_not_amendable");
+				return { ok: true, draft: {
+					planId, basedOn: plan.intentHash, title: plan.intent.title, limits: { ...plan.intent.limits },
+					steps: plan.intent.steps.map((s, n) => {
+						const step = plan.steps[n];
+						return {
+							id: s.id, stage: s.stage, role: s.role, title: s.title, brief: s.brief, state: step.state, identifier: step.identifier, targetLabel: s.targetLabel,
+							locked: step.state !== "pending", replaceable: (step.state === "failed" || step.state === "cancelled") && !step.replacedBy,
+						};
+					}),
+					roles: roleOptions(await options.roles(projectId)),
+				} };
 			} catch (error) { return failure(error); }
 		},
 		cancel(id: string) { previews.delete(id); },
@@ -199,12 +274,15 @@ export function createRolePlanConfirmationFlow(options: Options) {
 			entry.pending = true;
 			try {
 				await validate(entry);
-				if (!await options.confirm("create", rolePlanConfirmationDetail(entry.preview))) return { ok: false, code: "cancelled" };
+				if (!await options.confirm(entry.preview.kind, rolePlanConfirmationDetail(entry.preview))) return { ok: false, code: "cancelled" };
 				const member = await validate(entry);
 				const token = tokens.mint(hash, entry.preview.expiresAt);
 				if (!tokens.consume(token, entry.preview.hash)) fail("confirmation_required");
 				const approval = { id: randomUUID(), userId: member, at: new Date(now()).toISOString() };
-				const record = await options.runner.human.confirmFromUserAction({ projectId: entry.draft.projectId, sessionId: entry.draft.sessionId, intent: structuredClone(entry.intent) }, approval);
+				const { request } = entry;
+				const record = request.kind === "create"
+					? await options.runner.human.confirmFromUserAction({ projectId: entry.projectId, sessionId: entry.sessionId, intent: structuredClone(entry.intent) }, approval)
+					: await options.runner.human.amendFromUserAction(request.change.planId, { basedOn: request.change.basedOn, intent: structuredClone(entry.intent), replaces: { ...request.change.replaces } }, approval);
 				void options.runner.advance(record.planId).catch(() => undefined);
 				return { ok: true, planId: record.planId };
 			} catch (error) { return failure(error); }

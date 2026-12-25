@@ -118,3 +118,39 @@ func TestRolePlanConfirmationProofMatchesDesktop(t *testing.T) {
 		t.Fatal("delegation journal MAC accepted for role plans")
 	}
 }
+
+// The desktop proves the same diff confirmation of the shared fixture (multica-role-plan.test.ts).
+const rolePlanAmendmentFixtureProof = "082faeef0e33a14af3e99bceaf3afa9751e9e9e596066b6a23c4ed69e0c6ec43"
+
+func TestRolePlanAmendmentProofMatchesDesktop(t *testing.T) {
+	authority, err := New(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile("../domain/testdata/multica-role-plan.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record domain.MulticaRolePlanRecord
+	if err := json.Unmarshal(raw, &record); err != nil {
+		t.Fatal(err)
+	}
+	previous := record.IntentHash
+	record.Intent.Steps[2].TargetID = "77777777-7777-4777-8777-777777777777"
+	record.IntentHash = domain.MulticaRolePlanIntentHash(record.Intent)
+	record.Amendments = []domain.MulticaRolePlanAmendment{{ConfirmationID: "amend-1", ConfirmedBy: "user-1", ConfirmedAt: "2026-12-24T09:30:00.000Z", PreviousHash: previous}}
+	if !authority.ConfirmRolePlanAmendment(record, rolePlanAmendmentFixtureProof) {
+		t.Fatal("desktop amendment proof refused")
+	}
+	if authority.ConfirmRolePlan(record, rolePlanAmendmentFixtureProof) {
+		t.Fatal("amendment proof accepted as a plan confirmation")
+	}
+	record.Amendments[0].ConfirmedBy = "another-human"
+	if authority.ConfirmRolePlanAmendment(record, rolePlanAmendmentFixtureProof) {
+		t.Fatal("changed confirmer accepted")
+	}
+	record.Amendments = nil
+	if authority.ConfirmRolePlanAmendment(record, rolePlanAmendmentFixtureProof) {
+		t.Fatal("proof accepted without an amendment")
+	}
+}
