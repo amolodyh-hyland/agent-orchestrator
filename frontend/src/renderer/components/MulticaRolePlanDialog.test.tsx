@@ -4,6 +4,9 @@ import type { RolePlanBridge, RolePlanDraftInput } from "../../shared/multica-ro
 import { useMulticaRoleRunsStore } from "../stores/multica-role-runs-store";
 import { MulticaRolePlanDialog } from "./MulticaRolePlanDialog";
 
+const api = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock("../lib/api-client", () => ({ apiClient: { GET: api.get } }));
+
 const LIMITS = { maxSteps: 6, maxConcurrentRuns: 3, freeRetries: 1, breakerFailures: 3, breakerWindowMinutes: 15 };
 function fixture() {
 	let listener: Parameters<RolePlanBridge["onResult"]>[0] = () => undefined;
@@ -22,7 +25,10 @@ function fixture() {
 }
 
 describe("role plan dialog", () => {
-	beforeEach(() => useMulticaRoleRunsStore.setState({ enabled: true, loaded: true }));
+	beforeEach(() => {
+		useMulticaRoleRunsStore.setState({ enabled: true, loaded: true });
+		api.get.mockReset().mockResolvedValue({ data: { proposal: null, plans: [] } });
+	});
 	afterEach(() => useMulticaRoleRunsStore.setState({ enabled: false, loaded: false }));
 
 	it("stays hidden while role runs are off", () => {
@@ -56,6 +62,27 @@ describe("role plan dialog", () => {
 		act(() => f.result({ key: "preview", result: { ok: true, planId: "plan-1" } }));
 		expect(screen.getByRole("status")).toHaveTextContent("Plan confirmed.");
 		expect(screen.queryByRole("button", { name: "Confirm plan" })).not.toBeInTheDocument();
+	});
+
+	it("prefills an agent's pending proposal and still leaves confirmation to the trusted click", async () => {
+		const f = fixture();
+		const proposalLimits = { ...LIMITS, maxSteps: 4 };
+		api.get.mockResolvedValue({ data: { plans: [], proposal: {
+			projectId: "project", sessionId: "session", title: "Agent plan", description: "Why", proposedAt: "2026-12-25T00:00:00Z", limits: proposalLimits,
+			steps: [{ id: "build", stage: 1, role: "Builder", title: "Build it", brief: "Do the work." }],
+		} } });
+		render(<MulticaRolePlanDialog projectId="project" sessionId="session" bridge={f.bridge} />);
+		fireEvent.click(screen.getByRole("button", { name: "Role plan" }));
+		await waitFor(() => expect(screen.getByLabelText("Plan title")).toHaveValue("Agent plan"));
+		expect(api.get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/multica-role-plans", expect.objectContaining({ params: { path: { sessionId: "session" } } }));
+		expect(screen.getByText(/An agent proposed this plan/)).toBeInTheDocument();
+		expect(f.bridge.preview).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "Preview plan" }));
+		await screen.findByRole("button", { name: "Confirm plan" });
+		expect(f.bridge.preview).toHaveBeenCalledWith({
+			projectId: "project", sessionId: "session", title: "Agent plan", description: "Why",
+			steps: [{ id: "build", stage: 1, role: "Builder", title: "Build it", brief: "Do the work." }], limits: proposalLimits,
+		});
 	});
 
 	it("cancels the preview when the draft changes", async () => {

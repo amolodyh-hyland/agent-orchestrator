@@ -6219,6 +6219,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/multica-role-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a session's pending role plan proposal and its confirmed plans' status */
+        get: operations["getMulticaRolePlans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/multica-role-plans/proposal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Propose a role plan for the human to confirm; it stays pending and never runs by itself */
+        post: operations["proposeMulticaRolePlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/owner": {
         parameters: {
             query?: never;
@@ -10282,6 +10316,35 @@ export interface components {
              */
             transcriptGzip: string;
         };
+        ControllersMulticaRolePlanProposalResponse: {
+            proposal: components["schemas"]["DomainMulticaRolePlanProposal"];
+        };
+        ControllersMulticaRolePlanStatus: {
+            confirmedAt: string;
+            parentIdentifier: string;
+            pauseReason: string;
+            planId: string;
+            state: string;
+            steps: components["schemas"]["ControllersMulticaRolePlanStepStatus"][];
+            title: string;
+            /** Format: int64 */
+            version: number;
+        };
+        ControllersMulticaRolePlanStepStatus: {
+            failureCode: string;
+            id: string;
+            identifier: string;
+            retries: number;
+            role: string;
+            stage: number;
+            state: string;
+            targetLabel: string;
+            title: string;
+        };
+        ControllersMulticaRolePlansStatusResponse: {
+            plans: components["schemas"]["ControllersMulticaRolePlanStatus"][];
+            proposal: null | components["schemas"]["DomainMulticaRolePlanProposal"];
+        };
         ControllersOuterMailboxResponse: {
             messages: components["schemas"]["DomainOuterMailboxMessage"][];
         };
@@ -10397,6 +10460,12 @@ export interface components {
              */
             kind: "session" | "terminal" | "reviewer" | "file";
             /** @description The tab's label. */
+            title: string;
+        };
+        ControllersProposeMulticaRolePlanRequest: {
+            description?: string;
+            limits?: components["schemas"]["DomainMulticaRolePlanLimits"];
+            steps: components["schemas"]["DomainMulticaRolePlanProposalStep"][];
             title: string;
         };
         ControllersPutSessionOwnerRequest: {
@@ -11426,6 +11495,29 @@ export interface components {
         };
         DomainDigestConfig: {
             enabled?: boolean;
+        };
+        DomainMulticaRolePlanLimits: {
+            breakerFailures: number;
+            breakerWindowMinutes: number;
+            freeRetries: number;
+            maxConcurrentRuns: number;
+            maxSteps: number;
+        };
+        DomainMulticaRolePlanProposal: {
+            description: string;
+            limits: components["schemas"]["DomainMulticaRolePlanLimits"];
+            projectId: string;
+            proposedAt: string;
+            sessionId: string;
+            steps: components["schemas"]["DomainMulticaRolePlanProposalStep"][];
+            title: string;
+        };
+        DomainMulticaRolePlanProposalStep: {
+            brief: string;
+            id: string;
+            role: string;
+            stage: number;
+            title: string;
         };
         DomainOuterCapacityObservation: {
             background: number;
@@ -39890,6 +39982,119 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getMulticaRolePlans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersMulticaRolePlansStatusResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    proposeMulticaRolePlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersProposeMulticaRolePlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersMulticaRolePlanProposalResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

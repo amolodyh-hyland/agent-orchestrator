@@ -7556,6 +7556,7 @@
 	"multica.rolePlans.open": "Plan de roles",
 	"multica.rolePlans.title": "Plan de roles de Multica",
 	"multica.rolePlans.description": "Redacta pasos para los roles de Multica asignados. Nada se ejecuta hasta que confirmes el plan exacto en un diálogo del sistema.",
+	"multica.rolePlans.proposed": "Un agente propuso este plan. Revísalo, previsualízalo y confírmalo tú; nada se ejecuta hasta entonces.",
 	"multica.rolePlans.newPlan": "Nuevo plan",
 	"multica.rolePlans.planTitle": "Título del plan",
 	"multica.rolePlans.planDescription": "Descripción del plan",

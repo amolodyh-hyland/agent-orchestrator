@@ -60,6 +60,7 @@
 	"multica.rolePlans.open": "Rol planı",
 	"multica.rolePlans.title": "Multica rol planı",
 	"multica.rolePlans.description": "Eşlenen Multica rolleri için adımları taslak olarak hazırlayın. Tam planı bir sistem iletişim kutusunda onaylayana kadar hiçbir şey çalışmaz.",
+	"multica.rolePlans.proposed": "Bu planı bir ajan önerdi. Planı gözden geçirin, önizleyin ve kendiniz onaylayın; onaylayana kadar hiçbir şey çalışmaz.",
 	"multica.rolePlans.newPlan": "Yeni plan",
 	"multica.rolePlans.planTitle": "Plan başlığı",
 	"multica.rolePlans.planDescription": "Plan açıklaması",

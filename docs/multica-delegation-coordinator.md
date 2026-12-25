@@ -576,3 +576,41 @@ in a later unit. Coverage is in `multica-role-plan-confirmation.test.ts`,
 `multica-role-plan-confirmation-ipc.test.ts`,
 `multica-role-plan-user-action.test.ts`, `multica-role-plan-desktop.test.ts`,
 `multica-role-plan-reads.test.ts` and `MulticaRolePlanDialog.test.tsx`.
+
+### Agent role plan proposals (TK-MA83)
+
+An orchestrator can propose a role plan and read plan status, but it can never
+confirm one. Confirmation stays the trusted human action above.
+
+- `multica_role_plan_propose` (MCP) and `ao multica plan propose --file <json>`
+  call `POST /api/v1/sessions/{sessionId}/multica-role-plans/proposal` with a
+  title, description, steps (`id`, `stage`, `role`, `title`, `brief`) and
+  optional limits (the dialog defaults when left out). The daemon checks the
+  same step, stage, title and limit rules as the dialog and stores one pending
+  proposal per session; a new proposal replaces it. The MCP tool has no session
+  argument and always proposes for the calling session. The response is
+  `201 {proposal}`; the tool reports `state: "pending"`.
+- `multica_role_plan_status` (MCP) and `ao multica plan status` call
+  `GET /api/v1/sessions/{sessionId}/multica-role-plans`. It returns the pending
+  proposal (or `null`) and each confirmed plan with its state, pause reason,
+  parent issue and step progress. Confirmed briefs are left out.
+- A proposal names roles, not targets, and nothing reads it except the dialog:
+  when `MulticaRolePlanDialog` opens with an empty draft it prefills the
+  proposal and says that an agent proposed it. The human still previews it,
+  main still maps roles to targets, and the native dialog still confirms it.
+  Until the "Multica role runs" setting is on, a proposal stays inert.
+- Reserving any confirmed plan for the session (the journal reserve that
+  follows a native confirmation) deletes the session's pending proposal in the
+  same transaction.
+- The proposal route is orchestrator-only for V2 workers (`ao multica plan
+  propose` in the worker guard). Orchestrators are refused the `ao multica`
+  shell group, so they use the MCP tools. For the outer orchestrator the route
+  is `session.scoped` and held in the desktop catalog. Access tokens reach the
+  routes through the `multica.role-plan.status` (read) and
+  `multica.role-plan.propose` (operate) actions.
+
+Proposals live in `multica_role_plan_proposals` (migration
+`20261226090000000`). Coverage is in `multica_role_plan_store_test.go`,
+`controllers/multica_role_plans_test.go`, `worker_guard_test.go`,
+`outer_guard_test.go`, `mcpserver/catalog_test.go` and
+`MulticaRolePlanDialog.test.tsx`.

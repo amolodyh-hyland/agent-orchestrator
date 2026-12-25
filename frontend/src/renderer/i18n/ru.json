@@ -60,6 +60,7 @@
 	"multica.rolePlans.open": "План ролей",
 	"multica.rolePlans.title": "План ролей Multica",
 	"multica.rolePlans.description": "Составьте шаги для назначенных ролей Multica. Ничего не запустится, пока вы не подтвердите точный план в системном диалоге.",
+	"multica.rolePlans.proposed": "Этот план предложил агент. Проверьте его, просмотрите и подтвердите сами; до этого ничего не запустится.",
 	"multica.rolePlans.newPlan": "Новый план",
 	"multica.rolePlans.planTitle": "Название плана",
 	"multica.rolePlans.planDescription": "Описание плана",

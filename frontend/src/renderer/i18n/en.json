@@ -7417,6 +7417,7 @@
 	"multica.rolePlans.open": "Role plan",
 	"multica.rolePlans.title": "Multica role plan",
 	"multica.rolePlans.description": "Draft steps for the mapped Multica roles. Nothing runs until you confirm the exact plan in a system dialog.",
+	"multica.rolePlans.proposed": "An agent proposed this plan. Review it, preview it and confirm it yourself; nothing runs until you do.",
 	"multica.rolePlans.newPlan": "New plan",
 	"multica.rolePlans.planTitle": "Plan title",
 	"multica.rolePlans.planDescription": "Plan description",
