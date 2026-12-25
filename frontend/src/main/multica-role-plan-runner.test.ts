@@ -600,6 +600,26 @@ describe("role plan runner", () => {
 		expect((await h.runner.human.resolveFromUserAction(plan.planId, "handover", RESUME)).state).toBe("stopped");
 	});
 
+	it("adopts a hand-over parent an ambiguous create made only when it is assigned to the Chief of Staff", async () => {
+		for (const [assigneeId, adopted] of [[CHIEF, true], [DESIGNER, false]] as const) {
+			const h = harness();
+			const plan = await confirmHandover(h);
+			h.createResults.push({ ok: false, kind: "timeout" });
+			await h.runner.advance(plan.planId);
+			const earlier = uuid();
+			h.issues.set(earlier, { issue: issue(earlier, { title: "Ship the export button", assigneeType: "agent", assigneeId }), runs: [] });
+			h.createResults.push({ ok: false, kind: "duplicate", duplicateIssueId: earlier });
+			const next = await h.runner.advance(plan.planId);
+			if (adopted) {
+				expect(next.parent).toMatchObject({ state: "created", issueId: earlier });
+				expect(next.steps[0]).toMatchObject({ state: "running", issueId: earlier, firstAttemptAt: next.parent.firstAttemptAt });
+				expect(next.steps[0].firstAttemptAt).not.toBe("");
+			} else {
+				expect(next).toMatchObject({ state: "paused", parent: expect.objectContaining({ issueId: "" }) });
+			}
+		}
+	});
+
 	it("steers a running hand-over with the user's comment, mentioning the Chief of Staff on the parent", async () => {
 		const h = harness();
 		const plan = await h.runner.advance((await confirmHandover(h)).planId);
