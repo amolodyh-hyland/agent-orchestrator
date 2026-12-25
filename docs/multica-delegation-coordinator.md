@@ -632,7 +632,9 @@ confirm one. Confirmation stays the trusted human action above.
   optional limits (the dialog defaults when left out). The daemon checks the
   same step, stage, title and limit rules as the dialog and stores one pending
   proposal per session; a new proposal replaces it. The MCP tool has no session
-  argument and always proposes for the calling session. The response is
+  argument and always proposes for the calling session. Over HTTP and the CLI, a
+  call from another session is refused with 403 `ROLE_PLAN_NOT_OWN_SESSION`;
+  the desktop sends no calling session and is unaffected. The response is
   `201 {proposal}`; the tool reports `state: "pending"`.
 - `multica_role_plan_status` (MCP) and `ao multica plan status` call
   `GET /api/v1/sessions/{sessionId}/multica-role-plans`. It returns the pending

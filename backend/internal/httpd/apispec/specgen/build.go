@@ -4323,6 +4323,7 @@ func multicaOperations() []operation {
 			resps: []respUnit{
 				{http.StatusCreated, controllers.MulticaRolePlanProposalResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},

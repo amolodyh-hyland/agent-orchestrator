@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -108,6 +109,12 @@ func (c *MulticaRolePlansController) session(w http.ResponseWriter, r *http.Requ
 }
 
 func (c *MulticaRolePlansController) propose(w http.ResponseWriter, r *http.Request) {
+	// A session may only propose for itself, so it cannot drop a draft into
+	// another session's or project's dialog. The desktop sends no caller.
+	if from := caller.From(r.Context()); from != "" && from != chi.URLParam(r, "sessionId") {
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "ROLE_PLAN_NOT_OWN_SESSION", "A session may only propose a role plan for itself", nil)
+		return
+	}
 	session, ok := c.session(w, r)
 	if !ok {
 		return

@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
@@ -53,7 +54,8 @@ func (s rolePlanSessions) Get(_ context.Context, id domain.SessionID) (domain.Se
 
 func rolePlanRouter(store *fakeRolePlanStore) http.Handler {
 	r := chi.NewRouter()
-	c := &controllers.MulticaRolePlansController{Store: store, Sessions: rolePlanSessions{"ao-1": "p1", "ao-2": ""},
+	r.Use(caller.Middleware)
+	c := &controllers.MulticaRolePlansController{Store: store, Sessions: rolePlanSessions{"ao-1": "p1", "ao-2": "", "ao-3": "p1"},
 		Now: func() time.Time { return time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC) }}
 	r.Route("/api/v1", c.Register)
 	return r
@@ -96,6 +98,24 @@ func TestMulticaRolePlanProposalStaysPendingWithTheDialogDefaults(t *testing.T) 
 	}
 	if store.proposal.Title != "Ship it" {
 		t.Fatalf("a refused proposal replaced the pending one: %+v", store.proposal)
+	}
+}
+
+func TestMulticaRolePlanProposalOnlyLandsInTheCallingSession(t *testing.T) {
+	store := &fakeRolePlanStore{}
+	h := rolePlanRouter(store)
+	propose := func(from, target string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+target+"/multica-role-plans/proposal", strings.NewReader(proposedPlan))
+		req.Header.Set(caller.Header, from)
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := propose("ao-3", "ao-1"); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "ROLE_PLAN_NOT_OWN_SESSION") || store.proposal != nil {
+		t.Fatalf("another session's proposal = %d %s, stored %+v", rec.Code, rec.Body.String(), store.proposal)
+	}
+	if rec := propose("ao-1", "ao-1"); rec.Code != http.StatusCreated || store.proposal == nil || store.proposal.SessionID != "ao-1" {
+		t.Fatalf("own proposal = %d %s", rec.Code, rec.Body.String())
 	}
 }
 
