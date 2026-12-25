@@ -92,4 +92,12 @@ func TestMulticaRolePlanReserveSaveAndRestart(t *testing.T) {
 	if got, err := s.GetMulticaRolePlan(ctx, record.PlanID); err != nil || got.State != "stopped" || got.Version != 2 {
 		t.Fatalf("get = %+v, %v", got, err)
 	}
+	if session, err := s.ListSessionMulticaRolePlans(ctx, record.ProjectID, record.SessionID); err != nil || len(session) != 1 || session[0].PlanID != record.PlanID || session[0].State != "stopped" {
+		t.Fatalf("finished plan missing from its session = %+v, %v", session, err)
+	}
+	for _, other := range [][2]string{{record.ProjectID, "other-session"}, {"other-project", record.SessionID}} {
+		if session, err := s.ListSessionMulticaRolePlans(ctx, other[0], other[1]); err != nil || len(session) != 0 {
+			t.Fatalf("plans leaked to %v = %+v, %v", other, session, err)
+		}
+	}
 }
