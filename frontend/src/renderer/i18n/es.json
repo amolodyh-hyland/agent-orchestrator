@@ -8995,5 +8995,14 @@
 	"factoryRun.timelineReasons": "Motivos de retención: {{step}}",
 	"factoryRun.timelineAwaitingRelease": "Pendiente de decisión de publicación",
 	"factoryRun.timelineNotLoaded": "No cargado",
+	"cockpit.latestRun": "Última ejecución",
+	"cockpit.latestRunError": "Ejecuciones no disponibles. Se actualizan automáticamente.",
+	"cockpit.noRuns": "No hay ejecuciones registradas.",
+	"cockpit.attentionNeeded": "Requiere atención",
+	"cockpit.attentionAcknowledged": "Reconocido",
+	"cockpit.attentionClear": "No requiere atención",
+	"cockpit.attentionUnobserved": "Aún no observado",
+	"cockpit.attentionUnmonitored": "Sin supervisión",
+	"cockpit.attentionUnavailable": "Estado de atención no disponible",
 	"factoryRun.timelineOlderMissing": "No se pudieron cargar eventos anteriores, así que pueden faltar comprobantes previos."
 }

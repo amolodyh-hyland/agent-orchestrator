@@ -8709,5 +8709,14 @@
 	"factoryRun.timelineReasons": "{{step}} held reasons",
 	"factoryRun.timelineAwaitingRelease": "Awaiting release decision",
 	"factoryRun.timelineNotLoaded": "Not loaded",
+	"cockpit.latestRun": "Latest run",
+	"cockpit.latestRunError": "Runs unavailable. They refresh automatically.",
+	"cockpit.noRuns": "No runs recorded.",
+	"cockpit.attentionNeeded": "Needs attention",
+	"cockpit.attentionAcknowledged": "Acknowledged",
+	"cockpit.attentionClear": "No attention needed",
+	"cockpit.attentionUnobserved": "Not observed yet",
+	"cockpit.attentionUnmonitored": "Not monitored",
+	"cockpit.attentionUnavailable": "Attention unavailable",
 	"factoryRun.timelineOlderMissing": "Older events could not be loaded, so earlier receipts may be missing."
 }

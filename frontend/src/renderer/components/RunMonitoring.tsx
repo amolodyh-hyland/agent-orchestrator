@@ -5,12 +5,10 @@ import { apiClient } from "../lib/api-client";
 import { Loader2 } from "@/components/app-icons";
 import { Button } from "./ui/button";
 
-export function RunMonitoring({ projectId, runId, sessionId }: { projectId?: string; runId?: string; sessionId?: string }) {
-	const { t } = useTranslation();
-	const copy = (key: string, fallback: string) => t(`factoryMonitor.${key}`, { defaultValue: fallback });
-	const query = useQuery({
+export function runMonitoringQuery(projectId?: string, runId?: string, sessionId?: string) {
+	return {
 		queryKey: ["run-monitoring", projectId, runId, sessionId],
-		queryFn: async ({ signal }) => {
+		queryFn: async ({ signal }: { signal: AbortSignal }) => {
 			const rows: components["schemas"]["RunMonitoring"][] = [];
 			const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
 			let afterId: string | undefined;
@@ -26,7 +24,13 @@ export function RunMonitoring({ projectId, runId, sessionId }: { projectId?: str
 			return rows.filter((row) => (!projectId || row.projectId === projectId) && (!runId || row.runId === runId) && (!sessionId || row.sessionId === sessionId || row.participants.some((p) => p.sessionId === sessionId)));
 		},
 		refetchInterval: 30_000,
-	});
+	};
+}
+
+export function RunMonitoring({ projectId, runId, sessionId }: { projectId?: string; runId?: string; sessionId?: string }) {
+	const { t } = useTranslation();
+	const copy = (key: string, fallback: string) => t(`factoryMonitor.${key}`, { defaultValue: fallback });
+	const query = useQuery(runMonitoringQuery(projectId, runId, sessionId));
 	return <section className="flex flex-col gap-(--size-settings-section-inner-gap)" aria-label={copy("title", "Run monitoring")}>
 		<div className="flex items-start justify-between gap-3 px-(--settings-row-inset)">
 			<div className="flex min-w-0 flex-col gap-0.5">
