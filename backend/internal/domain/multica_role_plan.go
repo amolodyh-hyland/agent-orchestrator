@@ -427,7 +427,8 @@ func sameAmendments(a, b []MulticaRolePlanAmendment) bool {
 
 // FollowsRolePlan reports whether next is an allowed successor of r: created
 // issues, ended steps, the stop approval and recorded failures and edits are
-// kept, and attempt counters never go back.
+// kept, attempt counters never go back, and only a proven amendment may
+// replace a step.
 func (r MulticaRolePlanRecord) FollowsRolePlan(next MulticaRolePlanRecord) bool {
 	if !r.SameIntent(next) || !r.RolePlanActive() || len(r.Steps) != len(next.Steps) {
 		return false
@@ -440,7 +441,7 @@ func (r MulticaRolePlanRecord) FollowsRolePlan(next MulticaRolePlanRecord) bool 
 	}
 	for n, before := range r.Steps {
 		after := next.Steps[n]
-		if rolePlanStepTerminal(before.State) && after != before {
+		if (rolePlanStepTerminal(before.State) && after != before) || after.ReplacedBy != before.ReplacedBy {
 			return false
 		}
 		if after.Attempts < before.Attempts || after.Retries < before.Retries || (before.FirstAttemptAt != "" && after.FirstAttemptAt != before.FirstAttemptAt) || (before.IssueID != "" && (after.IssueID != before.IssueID || after.Identifier != before.Identifier)) {
@@ -460,9 +461,11 @@ func (r MulticaRolePlanRecord) FollowsRolePlan(next MulticaRolePlanRecord) bool 
 // The binding, project, parent issue and everything already started or ended
 // stay as they are: only pending steps may change or go, new steps start
 // pending, limits stay in bounds, and a failed or cancelled step may be
-// replaced by a new one. A paused plan may resume with the change.
+// replaced by a new one. A paused plan may resume with the change, except one
+// whose parent could not be created: a change cannot fix the parent, so that
+// plan can only be stopped.
 func (r MulticaRolePlanRecord) AmendsRolePlan(next MulticaRolePlanRecord) bool {
-	if (r.State != "running" && r.State != "paused") || (next.State != r.State && next.State != "running") || r.Stop != nil || next.Stop != nil {
+	if (r.State != "running" && r.State != "paused") || r.PauseReason == "parent_failed" || (next.State != r.State && next.State != "running") || r.Stop != nil || next.Stop != nil {
 		return false
 	}
 	if r.PlanID != next.PlanID || r.ProjectID != next.ProjectID || r.SessionID != next.SessionID || r.ConfirmationID != next.ConfirmationID ||

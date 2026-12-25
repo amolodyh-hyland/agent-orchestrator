@@ -220,6 +220,23 @@ func TestMulticaRolePlanAmendChangesOnlyWhatHasNotStarted(t *testing.T) {
 	if stopping.AmendsRolePlan(amendedRolePlan(t, stopping, func(n *MulticaRolePlanRecord) { n.Intent.Limits.FreeRetries = 0 })) {
 		t.Fatal("stopping plan amended")
 	}
+	unchained := amendedRolePlan(t, r, func(n *MulticaRolePlanRecord) { n.Intent.Limits.FreeRetries = 0 })
+	if _, err := unchained.Normalize(); err != nil || !r.AmendsRolePlan(unchained) {
+		t.Fatalf("chained amendment refused: %v", err)
+	}
+	unchained.Amendments[len(unchained.Amendments)-1].PreviousHash = unchained.IntentHash
+	if r.AmendsRolePlan(unchained) {
+		t.Fatal("amendment not based on the current intent accepted")
+	}
+	paused := cloneRolePlan(t, r)
+	paused.State, paused.PauseReason = "paused", "step_failed"
+	if !paused.AmendsRolePlan(amendedRolePlan(t, paused, func(n *MulticaRolePlanRecord) { n.Intent.Limits.FreeRetries = 0; n.State, n.PauseReason = "running", "" })) {
+		t.Fatal("paused plan not amended")
+	}
+	paused.PauseReason = "parent_failed"
+	if paused.AmendsRolePlan(amendedRolePlan(t, paused, func(n *MulticaRolePlanRecord) { n.Intent.Limits.FreeRetries = 0; n.State, n.PauseReason = "running", "" })) {
+		t.Fatal("plan whose parent failed resumed by an amendment")
+	}
 }
 
 func TestMulticaRolePlanAmendReplacesEndedStep(t *testing.T) {
@@ -249,6 +266,19 @@ func TestMulticaRolePlanAmendReplacesEndedStep(t *testing.T) {
 	}
 	if !next.FollowsRolePlan(cloneRolePlan(t, next)) {
 		t.Fatal("amended plan cannot be saved")
+	}
+	running := startedRolePlan(t)
+	failed := cloneRolePlan(t, running)
+	failed.Steps[0].State, failed.Steps[0].FailureCode = "failed", "run_failed"
+	if !running.FollowsRolePlan(failed) {
+		t.Fatal("plain failure refused")
+	}
+	failed.Steps[0].ReplacedBy = "research"
+	if _, err := failed.Normalize(); err != nil {
+		t.Fatalf("replacement by a later step invalid: %v", err)
+	}
+	if running.FollowsRolePlan(failed) {
+		t.Fatal("plain save replaced a step without a diff confirmation")
 	}
 	dropped := cloneRolePlan(t, next)
 	dropped.Amendments = nil

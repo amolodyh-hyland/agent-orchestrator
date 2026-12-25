@@ -461,6 +461,9 @@ describe("role plan runner", () => {
 		h.setEnabled(false);
 		await expect(h.runner.human.amendFromUserAction(plan.planId, { basedOn: paused.intentHash, intent: changed, replaces: {} }, AMEND)).rejects.toThrow("role_runs_disabled");
 		h.setEnabled(true);
+		h.targetsCurrent.mockResolvedValueOnce(false);
+		await expect(h.runner.human.amendFromUserAction(plan.planId, { basedOn: paused.intentHash, intent: changed, replaces: {} }, AMEND)).rejects.toThrow("target_changed");
+		expect(await h.journal.journal.get(plan.planId)).toMatchObject({ state: "paused", intentHash: paused.intentHash, amendments: [] });
 		expect(h.creates.map((c) => c.title)).not.toContain("Build the export button");
 
 		const amended = await h.runner.human.amendFromUserAction(plan.planId, { basedOn: paused.intentHash, intent: changed, replaces: {} }, AMEND);
@@ -517,7 +520,11 @@ describe("role plan runner", () => {
 		expect(await h.runner.advance(plan.planId)).toMatchObject({ state: "paused", pauseReason: "parent_failed" });
 		const creates = h.creates.length;
 		await expect(h.runner.human.resumeFromUserAction(plan.planId, AMEND)).rejects.toThrow("parent_failed");
-		expect(await h.journal.journal.get(plan.planId)).toMatchObject({ state: "paused", pauseReason: "parent_failed" });
+		const changed = structuredClone(plan.intent);
+		changed.steps[0] = { ...changed.steps[0], brief: "Another brief" };
+		await expect(h.runner.human.amendFromUserAction(plan.planId, { basedOn: plan.intentHash, intent: changed, replaces: {} }, AMEND)).rejects.toThrow("plan_not_amendable");
+		await h.runner.advance(plan.planId);
+		expect(await h.journal.journal.get(plan.planId)).toMatchObject({ state: "paused", pauseReason: "parent_failed", intentHash: plan.intentHash });
 		expect(h.creates.length).toBe(creates);
 	});
 

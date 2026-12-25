@@ -101,10 +101,11 @@ const sameStepIntent = (a: RolePlanStepIntent, b: RolePlanStepIntent) =>
  * The plan after one diff confirmation, as the daemon's AmendsRolePlan accepts it: the binding,
  * project, title, description and every started or ended step stay as they are; pending steps may
  * change or go; `replaces` maps a failed or cancelled step to the new step that takes its place.
- * A paused plan resumes with the change.
+ * A paused plan resumes with the change, except one whose parent could not be created: the change
+ * cannot fix the parent, so that plan can only be stopped.
  */
 export function amendedRolePlan(plan: RolePlanRecord, intent: RolePlanIntent, replaces: Readonly<Record<string, string>>, by: RolePlanApproval): RolePlanRecord {
-	if ((plan.state !== "running" && plan.state !== "paused") || plan.stop) throw new Error("plan_not_amendable");
+	if ((plan.state !== "running" && plan.state !== "paused") || plan.stop || plan.pauseReason === "parent_failed") throw new Error("plan_not_amendable");
 	const before = plan.intent;
 	const { serverKey, origin, workspaceId } = before.binding;
 	if (intent.binding.serverKey !== serverKey || intent.binding.origin !== origin || intent.binding.workspaceId !== workspaceId ||

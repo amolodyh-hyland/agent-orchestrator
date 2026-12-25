@@ -253,7 +253,7 @@ export function createRolePlanConfirmationFlow(options: Options) {
 				if (!options.enabled()) fail("role_runs_disabled");
 				const plan = await planFor(planId);
 				if (plan.projectId !== projectId || plan.sessionId !== sessionId) fail("session_mismatch");
-				if ((plan.state !== "running" && plan.state !== "paused") || plan.stop) fail("plan_not_amendable");
+				if ((plan.state !== "running" && plan.state !== "paused") || plan.stop || plan.pauseReason === "parent_failed") fail("plan_not_amendable");
 				return { ok: true, draft: {
 					planId, basedOn: plan.intentHash, title: plan.intent.title, limits: { ...plan.intent.limits },
 					steps: plan.intent.steps.map((s, n) => {

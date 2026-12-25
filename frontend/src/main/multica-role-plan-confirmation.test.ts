@@ -239,7 +239,11 @@ describe("role plan native confirmation", () => {
 		expect(result.draft.roles.map((r) => r.role)).toEqual(["Designer", "Builder"]);
 		expect(await h.flow.changeDraft("project-1", "session-2", plan.planId)).toEqual({ ok: false, code: "session_mismatch" });
 		expect(await h.flow.changeDraft("project-1", "session-1", "missing")).toEqual({ ok: false, code: "plan_not_found" });
+		plan.state = "paused";
+		plan.pauseReason = "parent_failed";
+		expect(await h.flow.changeDraft("project-1", "session-1", plan.planId)).toEqual({ ok: false, code: "plan_not_amendable" });
 		plan.state = "stopping";
+		plan.pauseReason = "";
 		expect(await h.flow.changeDraft("project-1", "session-1", plan.planId)).toEqual({ ok: false, code: "plan_not_amendable" });
 		h.disable();
 		expect(await h.flow.changeDraft("project-1", "session-1", plan.planId)).toEqual({ ok: false, code: "role_runs_disabled" });

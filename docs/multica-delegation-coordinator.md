@@ -609,7 +609,11 @@ session's `MulticaRolePlanDialog` in change mode through
   changes and appends the confirmation to the plan's amendments.
 - A paused plan resumes with the confirmed change. That covers `target_changed`
   (pending steps are re-mapped to the moved targets) and replacing the failed
-  step behind `step_failed`.
+  step behind `step_failed`. A plan paused with `parent_failed` cannot be
+  changed (`plan_not_amendable`): a change cannot fix the parent, so it can
+  only be stopped.
+- Only a proof-checked change can mark a step replaced: the daemon's plain
+  save keeps every step's `replacedBy` as it was.
 
 Coverage is in the domain, store, journal route and authority Go tests,
 `multica-role-plan.test.ts`, `multica-role-plan-runner.test.ts`,
