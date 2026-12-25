@@ -178,6 +178,15 @@ func (i MulticaRolePlanIntent) validate() bool {
 	if !i.Limits.valid() || len(i.Steps) == 0 || len(i.Steps) > i.Limits.MaxSteps {
 		return false
 	}
+	// A hand-over gives the whole plan to one agent: its only step is the parent issue itself,
+	// so the step carries the parent's title and the brief is the parent's description.
+	if i.Steps[0].Kind == "handover" {
+		s := i.Steps[0]
+		return len(i.Steps) == 1 && i.Description == "" && s.Title == i.Title && s.Stage == 1 && s.TargetType == "agent" && s.RuntimeID == "" &&
+			rolePlanStepID.MatchString(s.ID) && rolePlanText(s.Role, MaxMulticaRoleNameCharacters, true) &&
+			rolePlanText(s.TargetLabel, maxMulticaRolePlanLabelRunes, true) && !strings.ContainsAny(s.TargetLabel, "[]()\r\n") &&
+			strings.TrimSpace(s.Brief) != "" && len(s.Brief) <= maxMulticaRolePlanTextBytes && utf8.ValidString(s.Brief) && rolePlanUUID.MatchString(s.TargetID)
+	}
 	ids := map[string]bool{}
 	titles := map[string]bool{strings.ToLower(i.Title): true}
 	stage := 1
@@ -262,7 +271,7 @@ func (r MulticaRolePlanRecord) Validate() error {
 		if s.ID != intent.ID || s.Attempts < 0 || s.Attempts > MaxMulticaRolePlanCreateAttempts || s.Retries < 0 || s.Retries > limits.FreeRetries || len(s.LastRunID) > 256 || len(s.FailureCode) > 64 || !rolePlanFirstAttempt(s.Attempts, s.FirstAttemptAt) {
 			return ErrDelegationInvalid
 		}
-		if (s.IssueID != "" && (intent.Kind != "issue" || !rolePlanUUID.MatchString(s.IssueID))) || (s.DelegationRequestID != "" && (intent.Kind != "delegation" || len(s.DelegationRequestID) > 256)) || len(s.Identifier) > 40 || (s.Identifier != "" && s.IssueID == "") {
+		if (s.IssueID != "" && (intent.Kind != "issue" || !rolePlanUUID.MatchString(s.IssueID)) && (intent.Kind != "handover" || s.IssueID != p.IssueID)) || (s.DelegationRequestID != "" && (intent.Kind != "delegation" || len(s.DelegationRequestID) > 256)) || len(s.Identifier) > 40 || (s.Identifier != "" && s.IssueID == "") {
 			return ErrDelegationInvalid
 		}
 		started := s.IssueID != "" || s.DelegationRequestID != ""

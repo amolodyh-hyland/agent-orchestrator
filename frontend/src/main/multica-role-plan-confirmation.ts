@@ -1,13 +1,13 @@
-// The one native confirmation per role plan (design section 7, U4) and the confirmed Stop, Resume
-// and Resolve actions. Like the delegation
+// The one native confirmation per role plan (design section 7, U4), including a hand-over to the
+// Chief of Staff (U8), and the confirmed Stop, Resume, Resolve and Steer actions. Like the delegation
 // confirmation, a preview is revalidated before and after the native dialog and is single use.
 
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
-	ROLE_PLAN_ACTION_FAILURE_CODES, ROLE_PLAN_FAILURE_CODES,
+	ROLE_PLAN_ACTION_FAILURE_CODES, ROLE_PLAN_FAILURE_CODES, ROLE_PLAN_STEER_MAX_BYTES,
 	type RolePlanAction, type RolePlanActionResult, type RolePlanConfirmResult, type RolePlanDraftInput, type RolePlanPreview,
-	type RolePlanPreviewResult, type RolePlanRolesResult, type RolePlanStepDraft,
+	type RolePlanPreviewResult, type RolePlanRolesResult, type RolePlanSteerPreviewResult, type RolePlanStepDraft,
 } from "../shared/multica-role-plan-confirmation";
 import { createDelegationConfirmationTokens } from "./multica-delegation-confirmation-tokens";
 import type { PublicApiBinding } from "./multica-public-api";
@@ -17,7 +17,7 @@ import type { MulticaRolePlanRunner } from "./multica-role-plan-runner";
 
 /** One row of a project's role map (project config `multicaRoles`). */
 export type RolePlanRoleMapping = { role: string; kind?: string; serverKey?: string; workspaceId?: string; targetId?: string; name?: string };
-export type RolePlanConfirmKind = "create" | "stop" | "resume" | "resolve";
+export type RolePlanConfirmKind = "create" | "handover" | "stop" | "resume" | "resolve" | "steer";
 
 type Options = {
 	runner: Pick<MulticaRolePlanRunner, "human" | "advance">;
@@ -35,9 +35,11 @@ type Options = {
 	now?: () => number;
 };
 type Entry = { preview: RolePlanPreview; draft: RolePlanDraftInput; intent: RolePlanIntent; pending: boolean };
+type Steer = { planId: string; text: string; expiresAt: number; pending: boolean };
 
 const TTL_MS = 120_000;
 const STEP_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const HANDOVER_STEP_ID = "handover";
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const failure = (error: unknown, codes: readonly string[] = ROLE_PLAN_FAILURE_CODES): { ok: false; code: string } => ({
 	ok: false, code: error instanceof Error && codes.includes(error.message) ? error.message : "confirmation_required",
@@ -65,10 +67,14 @@ function stepsOf(value: unknown): RolePlanStepDraft[] {
 	});
 }
 function draftOf(d: unknown): RolePlanDraftInput {
-	if (!exactKeys(d, ["projectId", "sessionId", "title", "description", "steps", "limits"]) || !text(d.projectId, 255) || !d.projectId.trim() ||
+	const keys = ["projectId", "sessionId", "title", "description", "steps", "limits"];
+	const handover = !!d && typeof d === "object" && Object.hasOwn(d, "mode");
+	if (!exactKeys(d, handover ? [...keys, "mode"] : keys) || (handover && d.mode !== "handover") || !text(d.projectId, 255) || !d.projectId.trim() ||
 		!text(d.sessionId, 255) || !d.sessionId.trim() || !text(d.title, 500) || !text(d.description, 16 * 1024)) fail("invalid_plan");
 	const draft = d as RolePlanDraftInput;
-	return { projectId: draft.projectId, sessionId: draft.sessionId, title: draft.title, description: draft.description, steps: stepsOf(draft.steps), limits: limitsOf(draft.limits) };
+	const steps = stepsOf(draft.steps);
+	if (handover && (steps.length !== 1 || steps[0].id !== HANDOVER_STEP_ID || draft.description !== "")) fail("invalid_plan");
+	return { projectId: draft.projectId, sessionId: draft.sessionId, title: draft.title, description: draft.description, steps, limits: limitsOf(draft.limits), ...(handover ? { mode: "handover" as const } : {}) };
 }
 
 const targetType = (kind: string | undefined): "agent" | "squad" | null => (kind === "agent" || kind === "chief_of_staff" ? "agent" : kind === "squad" ? "squad" : null);
@@ -79,7 +85,7 @@ export function rolePlanTargetsMatch(roles: readonly RolePlanRoleMapping[] | nul
 	if (!roles) return null;
 	return steps.every((step) => {
 		const mapping = roles.find((role) => role.role === step.role);
-		return !!mapping && targetType(mapping.kind) === step.targetType && mapping.serverKey === binding.serverKey &&
+		return !!mapping && targetType(mapping.kind) === step.targetType && (step.kind !== "handover" || mapping.kind === "chief_of_staff") && mapping.serverKey === binding.serverKey &&
 			mapping.workspaceId?.toLowerCase() === binding.workspaceId.toLowerCase() && mapping.targetId?.toLowerCase() === step.targetId.toLowerCase();
 	});
 }
@@ -94,6 +100,14 @@ function stepLines(preview: RolePlanPreview): string[] {
 
 /** The full native dialog text: every target, brief, write and limit the confirmation covers. */
 export function rolePlanConfirmationDetail(preview: RolePlanPreview): string {
+	if (preview.mode === "handover") {
+		const step = preview.steps[0];
+		return [
+			`Server: ${preview.serverOrigin} (${preview.serverKey})`, `Workspace: ${preview.workspaceId}`, `Objective: ${preview.title}`, limitsLine(preview.limits),
+			`Writes: one issue assigned to ${step.targetLabel} (${step.role}), who plans and runs the work in Multica. AO links this session to the issue as an observer and never changes its status. Comments you confirm later mention ${step.targetLabel} on this issue. Stop cancels the runs on this issue only; issues ${step.targetLabel} creates stay theirs. Results are read only from this issue.`,
+			`Brief:\n${step.brief}`,
+		].join("\n\n");
+	}
 	return [
 		`Server: ${preview.serverOrigin} (${preview.serverKey})`, `Workspace: ${preview.workspaceId}`, `Plan: ${preview.title}`, limitsLine(preview.limits),
 		"Writes: one parent issue, then one sub-issue per step assigned to its target, stage by stage. A failed step may be re-run once with a comment. Stop cancels the plan's runs. Results are read only from these issues.",
@@ -105,18 +119,19 @@ export function createRolePlanConfirmationFlow(options: Options) {
 	const now = options.now ?? Date.now;
 	const previews = new Map<string, Entry>();
 	const tokens = createDelegationConfirmationTokens(now);
+	const steers = new Map<string, Steer>();
 	let disposed = false;
 	let generation = 0;
-	function invalidate() { generation++; previews.clear(); tokens.clear(); }
+	function invalidate() { generation++; previews.clear(); steers.clear(); tokens.clear(); }
 	const isCurrent = (entry: Entry) => !disposed && previews.get(entry.preview.id) === entry && entry.preview.expiresAt > now();
 
-	function mapStep(roles: readonly RolePlanRoleMapping[], step: RolePlanStepDraft, binding: PublicApiBinding | null): { intent: RolePlanStepIntent; serverKey: string; workspaceId: string } {
+	function mapStep(roles: readonly RolePlanRoleMapping[], step: RolePlanStepDraft, binding: PublicApiBinding | null, handover = false): { intent: RolePlanStepIntent; serverKey: string; workspaceId: string } {
 		const mapping = roles.find((role) => role.role === step.role);
 		const type = targetType(mapping?.kind);
-		if (!mapping || !type || !mapping.serverKey || !mapping.workspaceId || !mapping.targetId) return fail("role_unmapped");
+		if (!mapping || !type || !mapping.serverKey || !mapping.workspaceId || !mapping.targetId || (handover && mapping.kind !== "chief_of_staff")) return fail("role_unmapped");
 		if (binding && (mapping.serverKey !== binding.serverKey || mapping.workspaceId.toLowerCase() !== binding.workspaceId.toLowerCase())) fail("mixed_targets");
 		return {
-			intent: { id: step.id, stage: step.stage, kind: "issue", role: step.role, targetType: type, targetId: mapping.targetId.toLowerCase(), targetLabel: targetLabel(mapping), runtimeId: "", title: step.title, brief: step.brief },
+			intent: { id: step.id, stage: step.stage, kind: handover ? "handover" : "issue", role: step.role, targetType: type, targetId: mapping.targetId.toLowerCase(), targetLabel: targetLabel(mapping), runtimeId: "", title: step.title, brief: step.brief },
 			serverKey: mapping.serverKey, workspaceId: mapping.workspaceId.toLowerCase(),
 		};
 	}
@@ -126,7 +141,9 @@ export function createRolePlanConfirmationFlow(options: Options) {
 		if (!options.enabled()) fail("role_runs_disabled");
 		if ((await options.sessionProject(draft.sessionId)) !== draft.projectId) fail("session_mismatch");
 		const roles = (await options.roles(draft.projectId)) ?? fail("role_unmapped");
-		const mapped = draft.steps.map((step) => mapStep(roles, step, null));
+		const handover = draft.mode === "handover";
+		// A hand-over's single step is the parent issue itself, so it carries the plan title.
+		const mapped = draft.steps.map((step) => mapStep(roles, handover ? { ...step, title: draft.title } : step, null, handover));
 		const { serverKey, workspaceId } = mapped[0];
 		if (mapped.some((m) => m.serverKey !== serverKey || m.workspaceId !== workspaceId)) fail("mixed_targets");
 		const origin = (await options.serverOrigin(serverKey)) ?? fail("connection_changed");
@@ -138,6 +155,7 @@ export function createRolePlanConfirmationFlow(options: Options) {
 
 	function previewOf(intent: RolePlanIntent): RolePlanPreview {
 		return {
+			...(intent.steps[0]?.kind === "handover" ? { mode: "handover" as const } : {}),
 			id: randomUUID(), hash: "", expiresAt: now() + TTL_MS,
 			title: intent.title, serverKey: intent.binding.serverKey, serverOrigin: intent.binding.origin, workspaceId: intent.binding.workspaceId,
 			limits: { ...intent.limits },
@@ -166,6 +184,10 @@ export function createRolePlanConfirmationFlow(options: Options) {
 			const step = plan.steps.find((s) => s.id === action.stepId);
 			head.push(`Step ${action.stepId}${step?.identifier ? ` (${step.identifier})` : ""} could not be stopped automatically, for example because a teammate reassigned it. Confirm only after you have checked it in Multica: AO marks it cancelled and stops tracking it.`);
 		}
+		if (action.action === "steer") {
+			const target = plan.intent.steps[0];
+			head.push(`Posts this comment as you on the hand-over issue, mentioning ${target?.targetLabel ?? ""}:`, steers.get(action.steerId)?.text ?? "");
+		}
 		return head.join("\n\n");
 	}
 
@@ -173,7 +195,8 @@ export function createRolePlanConfirmationFlow(options: Options) {
 		async roles(projectId: string): Promise<RolePlanRolesResult> {
 			try {
 				const roles = await options.roles(projectId);
-				return { ok: true, roles: (roles ?? []).filter((r) => targetType(r.kind) && r.serverKey && r.workspaceId && r.targetId).map((r) => ({ role: r.role, targetLabel: targetLabel(r) })) };
+				return { ok: true, roles: (roles ?? []).filter((r) => targetType(r.kind) && r.serverKey && r.workspaceId && r.targetId)
+					.map((r) => ({ role: r.role, targetLabel: targetLabel(r), ...(r.kind === "chief_of_staff" ? { chiefOfStaff: true as const } : {}) })) };
 			} catch (error) { return failure(error); }
 		},
 		async preview(input: unknown): Promise<RolePlanPreviewResult> {
@@ -192,14 +215,22 @@ export function createRolePlanConfirmationFlow(options: Options) {
 				return { ok: true, preview: structuredClone(preview) };
 			} catch (error) { return failure(error); }
 		},
-		cancel(id: string) { previews.delete(id); },
+		cancel(id: string) { previews.delete(id); steers.delete(id); },
+		/** Holds a steering comment for one trusted steer click on the plan. */
+		steerPreview(planId: string, value: unknown): RolePlanSteerPreviewResult {
+			if (disposed || typeof value !== "string" || !value.trim() || Buffer.byteLength(value, "utf8") > ROLE_PLAN_STEER_MAX_BYTES) return { ok: false, code: "invalid_steer" };
+			for (const [id, steer] of steers) if (steer.planId === planId && !steer.pending) steers.delete(id);
+			const id = randomUUID();
+			steers.set(id, { planId, text: value, expiresAt: now() + TTL_MS, pending: false });
+			return { ok: true, id };
+		},
 		async confirmFromRendererAction(id: string, hash: string): Promise<RolePlanConfirmResult> {
 			const entry = previews.get(id);
 			if (!entry || entry.pending || entry.preview.hash !== hash) return { ok: false, code: "confirmation_required" };
 			entry.pending = true;
 			try {
 				await validate(entry);
-				if (!await options.confirm("create", rolePlanConfirmationDetail(entry.preview))) return { ok: false, code: "cancelled" };
+				if (!await options.confirm(entry.preview.mode === "handover" ? "handover" : "create", rolePlanConfirmationDetail(entry.preview))) return { ok: false, code: "cancelled" };
 				const member = await validate(entry);
 				const token = tokens.mint(hash, entry.preview.expiresAt);
 				if (!tokens.consume(token, entry.preview.hash)) fail("confirmation_required");
@@ -212,11 +243,20 @@ export function createRolePlanConfirmationFlow(options: Options) {
 		},
 		async actionFromRendererAction(action: RolePlanAction): Promise<RolePlanActionResult> {
 			const answer = (result: RolePlanActionResult["result"]): RolePlanActionResult => ({ planId: action.planId, action: action.action, ...(action.action === "resolve" ? { stepId: action.stepId } : {}), result });
+			// A steering comment is single use and bound to the plan it was written for.
+			const steer = action.action === "steer" ? steers.get(action.steerId) : undefined;
+			let claimed = false;
 			try {
 				if (disposed) fail("confirmation_required");
+				if (action.action === "steer") {
+					if (!steer || steer.pending || steer.planId !== action.planId || steer.expiresAt <= now()) fail("confirmation_required");
+					steer!.pending = true;
+					claimed = true;
+				}
 				// The plan must still be the one the button showed, before and after the dialog.
 				const plan = await planFor(action.planId);
 				if (plan.version !== action.version) fail("plan_changed");
+				if (action.action === "steer" && plan.intent.steps[0]?.kind !== "handover") fail("plan_not_steerable");
 				if (!await options.confirm(action.action, actionDetail(action, plan))) return answer({ ok: false, code: "cancelled" });
 				const current = await planFor(action.planId);
 				if (current.version !== plan.version) fail("plan_changed");
@@ -224,9 +264,11 @@ export function createRolePlanConfirmationFlow(options: Options) {
 				const approval = { id: randomUUID(), userId: member ?? "desktop-user", at: new Date(now()).toISOString() };
 				if (action.action === "resolve") await options.runner.human.resolveFromUserAction(action.planId, action.stepId, approval);
 				else if (action.action === "stop") await options.runner.human.stopFromUserAction(action.planId, approval);
+				else if (action.action === "steer") await options.runner.human.steerFromUserAction(action.planId, { id: action.steerId, text: steer!.text }, approval);
 				else await options.runner.human.resumeFromUserAction(action.planId, approval);
 				return answer({ ok: true });
 			} catch (error) { return answer(failure(error, ROLE_PLAN_ACTION_FAILURE_CODES)); }
+			finally { if (claimed && action.action === "steer") steers.delete(action.steerId); }
 		},
 		invalidate,
 		dispose() { disposed = true; invalidate(); },

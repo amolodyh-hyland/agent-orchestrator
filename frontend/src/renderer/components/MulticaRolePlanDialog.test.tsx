@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RolePlanBridge, RolePlanDraftInput } from "../../shared/multica-role-plan-confirmation";
 import { useMulticaRoleRunsStore } from "../stores/multica-role-runs-store";
@@ -12,7 +13,7 @@ function fixture() {
 		preview: vi.fn(async (draft: RolePlanDraftInput) => ({ ok: true as const, preview: {
 			id: "preview", hash: "preview-hash", expiresAt: Date.now() + 120_000,
 			title: draft.title, serverKey: "local", serverOrigin: "http://127.0.0.1:8080", workspaceId: "ws", limits: LIMITS,
-			steps: draft.steps.map((s) => ({ ...s, targetType: "agent" as const, targetLabel: "Design agent" })),
+			steps: draft.steps.map((s) => ({ ...s, targetType: "agent" as const, targetLabel: "Design agent" })), ...(draft.mode ? { mode: draft.mode } : {}),
 		} })),
 		cancelPreview: vi.fn(async () => undefined),
 		onResult: vi.fn((next) => { listener = next; return () => undefined; }),
@@ -84,5 +85,35 @@ describe("role plan dialog", () => {
 		act(() => f.result({ key: "preview", result: { ok: false, code: "target_changed" } }));
 		expect(screen.getByRole("status")).toHaveTextContent("The plan or a role's target changed. Preview again.");
 		expect(screen.queryByRole("button", { name: /^(Stop|Resume|Mark resolved)$/ })).not.toBeInTheDocument();
+	});
+
+	it("drafts a hand-over to the mapped Chief of Staff as one step", async () => {
+		const f = fixture();
+		vi.mocked(f.bridge.roles).mockResolvedValue({ ok: true, roles: [{ role: "Designer", targetLabel: "Design agent" }, { role: "Chief", targetLabel: "Mika", chiefOfStaff: true }] });
+		render(<MulticaRolePlanDialog projectId="project" sessionId="session" bridge={f.bridge} />);
+		fireEvent.click(screen.getByRole("button", { name: "Role plan" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Add step" })).toBeEnabled());
+		await userEvent.click(screen.getByRole("combobox", { name: "Plan type" }));
+		await userEvent.click(await screen.findByRole("option", { name: "Hand to Chief of Staff" }));
+		expect(screen.queryByRole("button", { name: "Add step" })).not.toBeInTheDocument();
+		expect(screen.getByRole("combobox", { name: "Chief of Staff" })).toHaveTextContent("Chief");
+		fireEvent.change(screen.getByLabelText("Objective title"), { target: { value: "Ship export" } });
+		fireEvent.change(screen.getByLabelText("Objective"), { target: { value: "CSV and JSON." } });
+		fireEvent.click(screen.getByRole("button", { name: "Preview plan" }));
+		expect(await screen.findByRole("button", { name: "Confirm hand-over" })).toHaveAttribute("data-role-plan-preview-id", "preview");
+		expect(f.bridge.preview).toHaveBeenCalledWith({
+			projectId: "project", sessionId: "session", title: "Ship export", description: "", mode: "handover",
+			steps: [{ id: "handover", stage: 1, role: "Chief", title: "Ship export", brief: "CSV and JSON." }], limits: LIMITS,
+		});
+	});
+
+	it("explains how to map a Chief of Staff when none is mapped", async () => {
+		render(<MulticaRolePlanDialog projectId="project" sessionId="session" bridge={fixture().bridge} />);
+		fireEvent.click(screen.getByRole("button", { name: "Role plan" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Add step" })).toBeEnabled());
+		await userEvent.click(screen.getByRole("combobox", { name: "Plan type" }));
+		await userEvent.click(await screen.findByRole("option", { name: "Hand to Chief of Staff" }));
+		expect(screen.getByRole("status")).toHaveTextContent("No role is mapped to the Chief of Staff.");
+		expect(screen.getByRole("button", { name: "Preview plan" })).toBeDisabled();
 	});
 });

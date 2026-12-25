@@ -235,6 +235,13 @@ describe("Multica issue link records", () => {
 		expect(isMulticaIssueLink(link({ ...ids, issueId: "nope" }))).toBe(false);
 	});
 
+	it("keeps the observer marker and refuses any other value", () => {
+		const observer = link({ observer: true });
+		expect(isMulticaIssueLink(observer)).toBe(true);
+		expect(isMulticaIssueLink({ ...link(), observer: false })).toBe(false);
+		expect(coerceMulticaIssueLinks({ version: 2, links: [observer, link({ issueIdentifier: "MUL-2" })] })).toEqual([observer, link({ issueIdentifier: "MUL-2" })]);
+	});
+
 	it("keeps only the last maximum number of valid unique links", () => {
 		const links = Array.from({ length: MAX_MULTICA_ISSUE_LINKS + 5 }, (_, index) =>
 			link({ sessionId: `session-${index}`, issueIdentifier: `MUL-${index + 1}` }),

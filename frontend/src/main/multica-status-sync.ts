@@ -193,6 +193,8 @@ export function createMulticaStatusSync(options: MulticaStatusSyncOptions): Mult
 		const primary = new Set<string>();
 		const firstBySession = new Map<string, MulticaIssueLink>();
 		for (const link of links) {
+			// A hand-over parent is followed, never written: it is neither a writer nor the session's first link.
+			if (link.observer) continue;
 			const current = firstBySession.get(link.sessionId);
 			if (!current || link.createdAt < current.createdAt) firstBySession.set(link.sessionId, link);
 		}
@@ -208,7 +210,7 @@ export function createMulticaStatusSync(options: MulticaStatusSyncOptions): Mult
 			}
 			group.links.push(link);
 			const key = linkKeyOf(serverKey, link.sessionId, link.workspaceSlug, link.issueIdentifier);
-			if (enabledLinks.has(key) && primary.has(key)) group.writers.push(link);
+			if (!link.observer && enabledLinks.has(key) && primary.has(key)) group.writers.push(link);
 		}
 		return groups;
 	};
@@ -273,6 +275,7 @@ export function createMulticaStatusSync(options: MulticaStatusSyncOptions): Mult
 		const key = linkKeyOf(serverKey, link.sessionId, link.workspaceSlug, link.issueIdentifier);
 		const enabled = enabledLinks.has(key);
 		const base = { ...ref, enabled, multicaStatus: null, aoStatus: null, lastSyncAt: null, canResume: false, canReopen: false };
+		if (link.observer) return { ...base, state: "refused", reason: "observer" };
 		if (!enabled) return { ...base, state: "off", reason: null };
 		if (killed) return { ...base, state: "off", reason: "kill_switch" };
 		if (!settings.enabled) return { ...base, state: "off", reason: "master_off" };

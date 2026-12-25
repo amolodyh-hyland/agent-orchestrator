@@ -18,6 +18,8 @@ export type RolePlanView = {
 	serverKey: string; workspaceId: string;
 	parent: { issueId: string; identifier: string };
 	steps: RolePlanStepView[];
+	/** A hand-over: the parent issue is the only step, assigned to the Chief of Staff. */
+	handover?: true;
 };
 export type RolePlanStatusResult = { ok: true; plans: RolePlanView[] } | { ok: false; code: string };
 export type RolePlanChangedEvent = { projectId: string; sessionId: string };

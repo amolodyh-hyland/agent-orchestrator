@@ -7,7 +7,7 @@ import { CHOOSE_PROJECT_CONTEXT_CHANNEL, type ProjectContextLinkRequest, type Pr
 import { installDelegationUserAction } from "./shared/multica-delegation-user-action";
 import { ROLE_PLAN_STATUS, ROLE_PLAN_CHANGED, type RolePlanViewBridge } from "./shared/multica-role-plan-view";
 import { installRolePlanUserAction } from "./shared/multica-role-plan-user-action";
-import { ROLE_PLAN_ROLES, ROLE_PLAN_PREVIEW, ROLE_PLAN_CANCEL_PREVIEW, ROLE_PLAN_RESULT, ROLE_PLAN_ACTION_RESULT, type RolePlanBridge } from "./shared/multica-role-plan-confirmation";
+import { ROLE_PLAN_ROLES, ROLE_PLAN_PREVIEW, ROLE_PLAN_STEER_PREVIEW, ROLE_PLAN_CANCEL_PREVIEW, ROLE_PLAN_RESULT, ROLE_PLAN_ACTION_RESULT, type RolePlanBridge } from "./shared/multica-role-plan-confirmation";
 import { DELEGATION_SETTINGS, DELEGATION_SETTINGS_CHANGED, DELEGATION_STATUS, DELEGATION_PREVIEW, DELEGATION_CANCEL_PREVIEW, DELEGATION_RESULT, DELEGATION_CREDENTIAL, type DelegationConfirmationBridge } from "./shared/multica-delegation-confirmation";
 import type { VaultListResult } from "./main/browser-vault-ipc";
 import type { VaultAuditEntry, VaultItemInput, VaultItemSummary } from "./main/browser-vault-store";
@@ -1284,6 +1284,7 @@ const api = {
 		roles: (projectId) => ipcRenderer.invoke(ROLE_PLAN_ROLES, projectId),
 		preview: (draft) => ipcRenderer.invoke(ROLE_PLAN_PREVIEW, draft),
 		cancelPreview: (id) => ipcRenderer.invoke(ROLE_PLAN_CANCEL_PREVIEW, id),
+		steerPreview: (planId, text) => ipcRenderer.invoke(ROLE_PLAN_STEER_PREVIEW, planId, text),
 		onResult: (listener) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, value: Parameters<typeof listener>[0]) => listener(value);
 			ipcRenderer.on(ROLE_PLAN_RESULT, wrapped);

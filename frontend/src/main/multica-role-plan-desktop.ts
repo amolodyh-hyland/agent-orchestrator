@@ -1,10 +1,11 @@
 // Wires confirmed role plans into the desktop app: the daemon journal, the plan's reads and writes
 // over the consented P1 credential, the project role map, the native confirmation flow and a ticker
-// that keeps active plans moving. Plans the UI drafts are issue steps only, so delegation steps are refused.
+// that keeps active plans moving. Plans the UI drafts are issue steps or a Chief of Staff hand-over, so delegation steps are refused.
 
 import type { IpcMain, WebContents } from "electron";
 import { resolveMulticaServer, validateMulticaServerUrl } from "../shared/multica";
 import type { MulticaActionInput } from "../shared/multica-action-log";
+import type { MulticaIssueLink } from "../shared/multica-issue-links";
 import type { MainProcessDelegationAuthority } from "./multica-delegation-authority";
 import type { MulticaCredentials } from "./multica-credentials";
 import type { PublicApiBinding } from "./multica-public-api";
@@ -58,6 +59,18 @@ export function rolePlanJournalWithChanges(journal: RolePlanJournal, onChanged: 
 	};
 }
 
+/** The observer link of a hand-over's parent issue, or null while its workspace slug or identifier is unknown. */
+export function rolePlanObserverLink(plan: RolePlanRecord, servers: readonly WatchServer[]): (Omit<MulticaIssueLink, "createdAt" | "observer"> & { serverKey: string }) | null {
+	const { serverKey, workspaceId } = plan.intent.binding;
+	const workspace = servers.find((server) => server.serverKey === serverKey)?.workspaces.find((entry) => entry.workspaceId === workspaceId);
+	if (!workspace || !plan.parent.identifier || !plan.parent.issueId) return null;
+	return {
+		sessionId: plan.sessionId, projectId: plan.projectId, serverKey,
+		workspaceSlug: workspace.slug.toLowerCase(), issueIdentifier: plan.parent.identifier.toUpperCase(),
+		workspaceId, issueId: plan.parent.issueId,
+	};
+}
+
 export function registerDesktopRolePlans(options: {
 	ipcMain: IpcMain; shellWebContents: WebContents;
 	authority: MainProcessDelegationAuthority; credentials: MulticaCredentials;
@@ -69,6 +82,8 @@ export function registerDesktopRolePlans(options: {
 	confirm: (kind: RolePlanConfirmKind, detail: string) => Promise<boolean>;
 	/** Called after every journal write, so the session's role run panel can refetch. */
 	onChanged?: (projectId: string, sessionId: string) => void;
+	/** Records the parent issue of a hand-over as an observer link of its session. */
+	addObserverLink?: (link: Omit<MulticaIssueLink, "createdAt" | "observer"> & { serverKey: string }) => Promise<unknown>;
 	tickMs?: number;
 }) {
 	let disposed = false;
@@ -107,6 +122,10 @@ export function registerDesktopRolePlans(options: {
 		},
 		observeIssue: reads.observeIssue, listChildren: reads.listChildren, actingMember: reads.actingMember,
 		targetsCurrent: async (projectId, intent, steps) => rolePlanTargetsMatch(await roles(projectId), intent.binding, steps),
+		onHandoverParent: async (plan) => {
+			const link = rolePlanObserverLink(plan, await refresh());
+			if (link) await options.addObserverLink?.(link);
+		},
 		delegations: { human: { confirmFromUserAction: refused, cancelFromUserAction: refused }, coordinator: { process: refused }, journal: { find: async () => null } },
 	});
 	const flow = createRolePlanConfirmationFlow({

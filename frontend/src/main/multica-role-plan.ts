@@ -11,7 +11,7 @@ export const MULTICA_ROLE_PLAN_LIMIT_BOUNDS: Readonly<Record<keyof RolePlanLimit
 export const MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS = 3;
 
 export type RolePlanStepIntent = {
-	id: string; stage: number; kind: "issue" | "delegation"; role: string;
+	id: string; stage: number; kind: "issue" | "delegation" | "handover"; role: string;
 	targetType: "agent" | "squad"; targetId: string; targetLabel: string; runtimeId: string;
 	title: string; brief: string;
 };
@@ -65,6 +65,13 @@ export function rolePlanIntentProblem(intent: RolePlanIntent): string | null {
 	if (intent.steps.length > limits.maxSteps) return "too_many_steps";
 	if (!UUID.test(intent.binding?.workspaceId ?? "") || (intent.multicaProjectId !== "" && !UUID.test(intent.multicaProjectId))) return "invalid_binding";
 	if (!filled(intent.title, 500) || typeof intent.description !== "string" || Buffer.byteLength(intent.description) > 16 * 1024) return "invalid_plan";
+	// A hand-over gives the whole plan to one agent: its only step is the parent issue itself.
+	if (intent.steps[0].kind === "handover") {
+		const s = intent.steps[0];
+		if (intent.steps.length !== 1 || intent.description !== "" || s.title !== intent.title || s.stage !== 1 || !STEP_ID.test(s.id)) return "invalid_plan";
+		if (s.targetType !== "agent" || s.runtimeId !== "" || !filled(s.role, 60) || !filled(s.targetLabel, 100) || /[[\]()\r\n]/.test(s.targetLabel) || !filled(s.brief, 16 * 1024) || Buffer.byteLength(s.brief) > 16 * 1024 || !UUID.test(s.targetId)) return "invalid_step";
+		return null;
+	}
 	const ids = new Set<string>();
 	const titles = new Set([intent.title.toLowerCase()]);
 	let stage = 1;

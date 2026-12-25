@@ -18,6 +18,7 @@ export function rolePlanView(record: RolePlanRecord): RolePlanView {
 				retries: step?.retries ?? 0, startedAt: step?.firstAttemptAt ?? "",
 			};
 		}),
+		...(record.intent.steps[0]?.kind === "handover" ? { handover: true as const } : {}),
 	};
 }
 

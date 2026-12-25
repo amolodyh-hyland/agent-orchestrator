@@ -144,6 +144,16 @@ function harness(overrides: Partial<RolePlanRunnerOptions> = {}, journalState = 
 const confirm = (h: ReturnType<typeof harness>, limits: Partial<RolePlanLimits> = {}) =>
 	h.runner.human.confirmFromUserAction({ projectId: "project-1", sessionId: "session-1", intent: intent(limits) }, APPROVAL);
 
+const CHIEF = "88888888-8888-4888-8888-888888888888";
+function handoverIntent(): RolePlanIntent {
+	const value = intent();
+	value.description = "";
+	value.steps = [{ id: "handover", stage: 1, kind: "handover", role: "Chief of Staff", targetType: "agent", targetId: CHIEF, targetLabel: "Mika", runtimeId: "", title: value.title, brief: "Ship the export button end to end." }];
+	return value;
+}
+const confirmHandover = (h: ReturnType<typeof harness>) =>
+	h.runner.human.confirmFromUserAction({ projectId: "project-1", sessionId: "session-1", intent: handoverIntent() }, APPROVAL);
+
 async function started(limits: Partial<RolePlanLimits> = {}, h = harness()) {
 	const plan = await h.runner.human.confirmFromUserAction({ projectId: "project-1", sessionId: "session-1", intent: intent(limits) }, APPROVAL);
 	return { h, plan: await h.runner.advance(plan.planId) };
@@ -488,6 +498,66 @@ describe("role plan runner", () => {
 		expect(resolved.state).toBe("stopped");
 		expect(resolved.steps[0]).toMatchObject({ state: "cancelled", failureCode: "resolved_by_user", issueId: "" });
 		expect(h.cancels).toEqual([]);
+	});
+
+	it("hands the whole plan to the Chief of Staff as one assigned parent issue and follows it to the end", async () => {
+		const onHandoverParent = vi.fn(async () => { throw new Error("link store unavailable"); });
+		const h = harness({ onHandoverParent });
+		const plan = await h.runner.advance((await confirmHandover(h)).planId);
+		expect(h.creates).toEqual([expect.objectContaining({ title: "Ship the export button", description: "Ship the export button end to end.", assignee: { type: "agent", id: CHIEF }, projectId: PROJECT })]);
+		expect(h.creates[0].parentIssueId).toBeUndefined();
+		expect(plan.state).toBe("running");
+		expect(plan.steps[0]).toMatchObject({ state: "running", issueId: plan.parent.issueId, identifier: plan.parent.identifier, attempts: 1 });
+		expect(h.accesses.every((a) => JSON.stringify(a.confirmedTargets) === JSON.stringify([{ type: "agent", id: CHIEF }]))).toBe(true);
+		// A failing observer link never holds the plan back, and the parent is linked once.
+		expect(onHandoverParent).toHaveBeenCalledTimes(1);
+		expect(onHandoverParent.mock.calls[0]).toEqual([expect.objectContaining({ planId: plan.planId, parent: expect.objectContaining({ state: "created", issueId: plan.parent.issueId }) })]);
+
+		expect((await h.runner.advance(plan.planId)).state).toBe("running");
+		h.setIssue(plan.parent.issueId, { status: "done", statusCategory: "done" });
+		expect((await h.runner.advance(plan.planId)).state).toBe("completed");
+		expect(h.creates).toHaveLength(1);
+		expect(onHandoverParent).toHaveBeenCalledTimes(1);
+	});
+
+	it("stops a hand-over by cancelling the Chief of Staff's run on the parent only", async () => {
+		const h = harness();
+		const plan = await h.runner.advance((await confirmHandover(h)).planId);
+		const child = uuid();
+		h.issues.set(child, { issue: issue(child, { parentIssueId: plan.parent.issueId, creatorType: "agent", creatorId: CHIEF }), runs: [run("run-child", child, "running")] });
+		h.setIssue(plan.parent.issueId, {}, [run("run-chief", plan.parent.issueId, "running")]);
+		const stopped = await h.runner.human.stopFromUserAction(plan.planId, STOP);
+		expect(h.cancels).toEqual([{ issueId: plan.parent.issueId, taskId: "run-chief" }]);
+		expect(stopped).toMatchObject({ state: "stopped", steps: [expect.objectContaining({ state: "cancelled" })] });
+	});
+
+	it("leaves a hand-over whose parent create outcome is unknown for the user to resolve", async () => {
+		const h = harness();
+		const plan = await confirmHandover(h);
+		h.createResults.push({ ok: false, kind: "timeout" });
+		expect((await h.runner.advance(plan.planId)).parent.state).toBe("creating");
+		const stopped = await h.runner.human.stopFromUserAction(plan.planId, STOP);
+		expect(stopped).toMatchObject({ state: "stopping", steps: [expect.objectContaining({ failureCode: "stop_unresolved" })] });
+		expect((await h.runner.human.resolveFromUserAction(plan.planId, "handover", RESUME)).state).toBe("stopped");
+	});
+
+	it("steers a running hand-over with the user's comment, mentioning the Chief of Staff on the parent", async () => {
+		const h = harness();
+		const plan = await h.runner.advance((await confirmHandover(h)).planId);
+		await h.runner.human.steerFromUserAction(plan.planId, { id: "steer-1", text: "Ship CSV first." }, RESUME);
+		expect(h.comments).toEqual([{ kind: "mention", issueId: plan.parent.issueId, target: { type: "agent", id: CHIEF, label: "Mika" }, content: "Ship CSV first.", idempotencyKey: `role-plan-${plan.planId}-steer-steer-1` }]);
+
+		const base = h.writeClient.getMockImplementation()!;
+		h.writeClient.mockImplementationOnce((binding, access) => ({ ...base(binding, access)!, createComment: async () => ({ ok: false, kind: "server_error" }) }));
+		await expect(h.runner.human.steerFromUserAction(plan.planId, { id: "steer-2", text: "Again" }, RESUME)).rejects.toThrow("steer_failed");
+		h.setEnabled(false);
+		await expect(h.runner.human.steerFromUserAction(plan.planId, { id: "steer-3", text: "Again" }, RESUME)).rejects.toThrow("role_runs_disabled");
+		h.setEnabled(true);
+		await h.runner.human.stopFromUserAction(plan.planId, STOP);
+		await expect(h.runner.human.steerFromUserAction(plan.planId, { id: "steer-4", text: "Again" }, RESUME)).rejects.toThrow("plan_not_steerable");
+		const other = await started();
+		await expect(other.h.runner.human.steerFromUserAction(other.plan.planId, { id: "steer-6", text: "Again" }, RESUME)).rejects.toThrow("plan_not_steerable");
+		expect(h.comments).toHaveLength(1);
 	});
 
 	it("continues an unfinished plan after a restart from the journal alone", async () => {

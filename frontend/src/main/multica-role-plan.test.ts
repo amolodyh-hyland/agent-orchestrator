@@ -41,4 +41,27 @@ describe("role plan record", () => {
 			expect(rolePlanIntentProblem(intent), code).toBe(code);
 		}
 	});
+
+	it("accepts a hand-over only as one Chief of Staff step that is the plan itself", () => {
+		const handover = (): RolePlanIntent => {
+			const intent = fixture().intent;
+			intent.description = "";
+			intent.steps = [{ ...intent.steps[0], id: "handover", kind: "handover", title: intent.title }];
+			return intent;
+		};
+		expect(rolePlanIntentProblem(handover())).toBeNull();
+		const cases: [string, (intent: RolePlanIntent) => void][] = [
+			["invalid_plan", (i) => { i.description = "More"; }],
+			["invalid_plan", (i) => { i.steps[0].title = "Other"; }],
+			["invalid_plan", (i) => { i.steps.push({ ...fixture().intent.steps[2] }); }],
+			["invalid_step", (i) => { i.steps[0].targetType = "squad"; }],
+			["invalid_step", (i) => { i.steps[0].brief = ""; }],
+			["invalid_step", (i) => { i.steps = [{ ...fixture().intent.steps[0] }, { ...i.steps[0], id: "lead", title: "Lead" }]; }],
+		];
+		for (const [code, change] of cases) {
+			const intent = handover();
+			change(intent);
+			expect(rolePlanIntentProblem(intent), code).toBe(code);
+		}
+	});
 });

@@ -108,6 +108,30 @@ describe("MulticaRoleRunPanel", () => {
 		expect(resolve[0]).toHaveAttribute("data-role-plan-version", "4");
 	});
 
+	it("lets the user steer a running hand-over through a reviewed comment and a trusted click", async () => {
+		let emit: (value: RolePlanActionResult) => void = () => undefined;
+		const handover = plan("running", { handover: true, steps: [{ ...plan("running").steps[0], id: "handover", role: "Chief", targetLabel: "Mika", state: "running" }] });
+		const source = {
+			...bridge([handover, { ...handover, planId: "done", title: "Finished", state: "completed" }]).value,
+			steerPreview: vi.fn(async () => ({ ok: true as const, id: "steer-1" })),
+			onActionResult: vi.fn((listener: (value: RolePlanActionResult) => void) => { emit = listener; return () => undefined; }),
+		};
+		const panel = await openPanel(source);
+		const section = await within(panel).findByRole("region", { name: "Ship the running board" });
+		expect(section).toHaveTextContent("Handed to the Chief of Staff");
+		expect(within(within(panel).getByRole("region", { name: "Finished" })).queryByTestId("multica-role-run-steer")).toBeNull();
+		await userEvent.type(within(section).getByLabelText("Comment for Mika"), "Ship CSV first.");
+		await userEvent.click(within(section).getByRole("button", { name: "Review comment" }));
+		expect(source.steerPreview).toHaveBeenCalledWith("plan-running", "Ship CSV first.");
+		const post = await within(section).findByRole("button", { name: "Post comment" });
+		expect(post).toHaveAttribute("data-role-plan-action", "steer");
+		expect(post).toHaveAttribute("data-role-plan-steer-id", "steer-1");
+		expect(post).toHaveAttribute("data-role-plan-version", "4");
+		act(() => emit({ planId: "plan-running", action: "steer", result: { ok: true } }));
+		expect(within(section).getByLabelText("Comment for Mika")).toHaveValue("");
+		expect(within(section).getByRole("button", { name: "Review comment" })).toBeDisabled();
+	});
+
 	it("shows an empty state", async () => {
 		const panel = await openPanel(bridge([]).value);
 		expect(await within(panel).findByText("No role runs for this session yet.")).toBeInTheDocument();

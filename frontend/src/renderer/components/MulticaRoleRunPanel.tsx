@@ -14,6 +14,8 @@ import { useMulticaAwarenessStore } from "../stores/multica-awareness-store";
 import { useMulticaRoleRunsStore } from "../stores/multica-role-runs-store";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
+import { Label } from "./ui/label";
+import { Textarea } from "./ui/textarea";
 
 const planStates: Record<RolePlanViewState, { key: MessageKey; tone: MulticaStatusTone }> = {
 	running: { key: "multica.roleRunPanel.plan.running", tone: "working" },
@@ -53,10 +55,13 @@ const actionFailures: Record<Exclude<ActionFailureCode, "cancelled">, MessageKey
 	plan_not_found: "multica.rolePlans.failure.planNotFound",
 	journal_unavailable: "multica.rolePlans.failure.journalUnavailable",
 	journal_conflict: "multica.rolePlans.failure.journalConflict",
+	plan_not_steerable: "multica.roleRunPanel.failure.planNotSteerable",
+	invalid_steer: "multica.roleRunPanel.failure.invalidSteer",
+	steer_failed: "multica.roleRunPanel.failure.steerFailed",
 };
 const actionFailureKey = (code: string): MessageKey => actionFailures[code as keyof typeof actionFailures] ?? "multica.rolePlans.failure.generic";
 
-type PanelBridge = RolePlanViewBridge & Partial<Pick<RolePlanBridge, "onActionResult">>;
+type PanelBridge = RolePlanViewBridge & Partial<Pick<RolePlanBridge, "onActionResult" | "steerPreview">>;
 
 const runStates: Record<MulticaRunCardState, MessageKey> = {
 	queued: "multica.awareness.run.queued",
@@ -200,7 +205,7 @@ function RoleRunPlans({ projectId, sessionId, bridge }: { projectId: string; ses
 			) : null}
 			{plans === null && !failed ? <p className="text-xs text-muted-foreground">{t("multica.roleRunPanel.loading")}</p> : null}
 			{plans && plans.length === 0 ? <p className="text-xs text-muted-foreground">{t("multica.roleRunPanel.empty")}</p> : null}
-			{plans?.map((plan) => <RoleRunPlan key={plan.planId} plan={plan} awareness={awareness} now={now} actionFailure={actionFailure?.planId === plan.planId ? actionFailure.code : ""} />)}
+			{plans?.map((plan) => <RoleRunPlan key={plan.planId} plan={plan} awareness={awareness} now={now} bridge={bridge} actionFailure={actionFailure?.planId === plan.planId ? actionFailure.code : ""} />)}
 		</div>
 	);
 }
@@ -225,7 +230,7 @@ function OpenIssueLink({ plan, awareness, identifier, onFailed }: { plan: RolePl
 	);
 }
 
-function RoleRunPlan({ plan, awareness, now, actionFailure }: { plan: RolePlanView; awareness: AwarenessState; now: number; actionFailure: string }) {
+function RoleRunPlan({ plan, awareness, now, bridge, actionFailure }: { plan: RolePlanView; awareness: AwarenessState; now: number; bridge: PanelBridge; actionFailure: string }) {
 	const { t, i18n } = useTranslation();
 	const [openFailed, setOpenFailed] = useState(false);
 	const stages = useMemo(() => rolePlanStages(plan), [plan]);
@@ -243,6 +248,7 @@ function RoleRunPlan({ plan, awareness, now, actionFailure }: { plan: RolePlanVi
 				{plan.parent.identifier ? <OpenIssueLink plan={plan} awareness={awareness} identifier={plan.parent.identifier} onFailed={setOpenFailed} /> : null}
 				{plan.confirmedAt ? <span className="text-muted-foreground">{formatSince(plan.confirmedAt, now, i18n.language)}</span> : null}
 			</div>
+			{plan.handover ? <p className="text-muted-foreground">{t("multica.roleRunPanel.handoverHint")}</p> : null}
 			{plan.state === "paused" ? (
 				<p role="status" className="rounded-md bg-warning/10 px-3 py-1.5 text-xs text-warning">
 					{pauseKey ? t(pauseKey) : t("multica.roleRunPanel.pause.other")}
@@ -273,6 +279,7 @@ function RoleRunPlan({ plan, awareness, now, actionFailure }: { plan: RolePlanVi
 					</ul>
 				</div>
 			))}
+			{plan.handover && canStop && plan.steps[0]?.state === "running" && bridge.steerPreview ? <SteerHandover plan={plan} bridge={bridge} /> : null}
 			{canStop ? (
 				<div className="flex flex-wrap justify-end gap-2 pt-1">
 					{plan.state === "paused" ? (
@@ -288,6 +295,61 @@ function RoleRunPlan({ plan, awareness, now, actionFailure }: { plan: RolePlanVi
 				</div>
 			) : null}
 		</section>
+	);
+}
+
+/** A comment for the Chief of Staff on the hand-over issue: main shows its exact text in a native confirmation before posting it. */
+function SteerHandover({ plan, bridge }: { plan: RolePlanView; bridge: PanelBridge }) {
+	const { t } = useTranslation();
+	const [text, setText] = useState("");
+	const [steerId, setSteerId] = useState("");
+	const [busy, setBusy] = useState(false);
+	const [failure, setFailure] = useState("");
+
+	useEffect(() => bridge.onActionResult?.(({ planId, action, result }) => {
+		if (planId !== plan.planId || action !== "steer") return;
+		setSteerId("");
+		if (result.ok) setText("");
+	}), [bridge, plan.planId]);
+
+	async function prepare() {
+		setBusy(true);
+		setFailure("");
+		try {
+			const result = await bridge.steerPreview!(plan.planId, text);
+			if (result.ok) setSteerId(result.id);
+			else setFailure(result.code);
+		} catch {
+			setFailure("steer_failed");
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	return (
+		<div className="grid gap-2 pt-1" data-testid="multica-role-run-steer">
+			<Label className="grid gap-1">
+				{t("multica.roleRunPanel.steer.label", { name: plan.steps[0]?.targetLabel ?? "" })}
+				<Textarea value={text} disabled={busy} placeholder={t("multica.roleRunPanel.steer.placeholder")} onChange={(event) => { setText(event.target.value); setSteerId(""); setFailure(""); }} />
+			</Label>
+			<p className="text-muted-foreground">{t("multica.roleRunPanel.steer.hint")}</p>
+			{failure ? (
+				<p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+					{t(actionFailureKey(failure))}
+				</p>
+			) : null}
+			<div className="flex justify-end">
+				{steerId ? (
+					<Button size="sm" data-role-plan-action="steer" data-role-plan-id={plan.planId} data-role-plan-version={plan.version} data-role-plan-steer-id={steerId}>
+						{t("multica.roleRunPanel.steer.post")}
+					</Button>
+				) : (
+					<Button size="sm" variant="outline" type="button" disabled={busy || !text.trim()} onClick={() => void prepare()}>
+						{t("multica.roleRunPanel.steer.prepare")}
+					</Button>
+				)}
+			</div>
+		</div>
 	);
 }
 
