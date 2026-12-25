@@ -7499,7 +7499,7 @@
 	"multica.roleRuns.settings.help": "Désactivé par défaut. Une fois activé, les paramètres de chaque projet affichent une carte des rôles qui attribue des rôles comme développeur ou testeur à un agent Multica, une squad ou au Chief of Staff, et AO peut écrire dans Multica avec votre compte connecté, uniquement dans les plans que vous confirmez.",
 	"multica.roleRuns.settings.saveFailed": "Impossible d’enregistrer ce paramètre.",
 	"multica.roleRuns.settings.writesTitle": "Autoriser AO à écrire dans Multica ?",
-	"multica.roleRuns.settings.writesBody": "Avec les exécutions par rôle, AO utilise votre compte Multica connecté pour créer des tickets et des commentaires et lancer ou annuler des exécutions, uniquement dans les plans que vous confirmez. Sans elles, AO ne fait que lire Multica.",
+	"multica.roleRuns.settings.writesBody": "Avec les exécutions par rôle, AO utilise votre compte Multica connecté pour créer des tickets et des commentaires et lancer ou annuler des exécutions, uniquement dans les plans que vous confirmez. Sans elles, AO ne fait que lire Multica, sauf pour arrêter un plan que vous avez confirmé auparavant, quand vous le lui demandez.",
 	"multica.roleRuns.settings.writesConfirm": "Activer les exécutions par rôle",
 	"multica.roleRunPanel.open": "Exécutions de rôles",
 	"multica.roleRunPanel.title": "Exécutions de rôles",

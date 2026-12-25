@@ -7360,7 +7360,7 @@
 	"multica.roleRuns.settings.help": "Off by default. When on, each project's settings show a role map that assigns roles such as developer or tester to a Multica agent, squad or the Chief of Staff, and AO can write to Multica with your connected account, only within plans you confirm.",
 	"multica.roleRuns.settings.saveFailed": "Couldn't save this setting.",
 	"multica.roleRuns.settings.writesTitle": "Let AO write to Multica?",
-	"multica.roleRuns.settings.writesBody": "With role runs on, AO uses your connected Multica account to create issues and comments and to start or cancel runs, only within plans you confirm. With role runs off, AO only reads from Multica.",
+	"multica.roleRuns.settings.writesBody": "With role runs on, AO uses your connected Multica account to create issues and comments and to start or cancel runs, only within plans you confirm. With role runs off, AO only reads from Multica, except to stop a plan you confirmed earlier, when you ask it to.",
 	"multica.roleRuns.settings.writesConfirm": "Turn on role runs",
 	"multica.roleRunPanel.open": "Role runs",
 	"multica.roleRunPanel.title": "Role runs",

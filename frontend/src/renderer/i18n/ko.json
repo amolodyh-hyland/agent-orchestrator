@@ -7289,7 +7289,7 @@
 	"multica.roleRuns.settings.help": "기본값은 꺼짐입니다. 켜면 각 프로젝트 설정에 개발자나 테스터 같은 역할을 Multica 에이전트, 스쿼드 또는 Chief of Staff에 지정하는 역할 맵이 표시되고, AO는 확인한 계획 안에서만 연결된 계정으로 Multica에 쓸 수 있습니다.",
 	"multica.roleRuns.settings.saveFailed": "이 설정을 저장하지 못했습니다.",
 	"multica.roleRuns.settings.writesTitle": "AO가 Multica에 쓰도록 허용할까요?",
-	"multica.roleRuns.settings.writesBody": "역할 실행을 켜면 AO는 확인한 계획 안에서만 연결된 Multica 계정으로 이슈와 댓글을 만들고 실행을 시작하거나 취소합니다. 끄면 AO는 Multica를 읽기만 합니다.",
+	"multica.roleRuns.settings.writesBody": "역할 실행을 켜면 AO는 확인한 계획 안에서만 연결된 Multica 계정으로 이슈와 댓글을 만들고 실행을 시작하거나 취소합니다. 끄면 AO는 Multica를 읽기만 합니다. 단, 이전에 확인한 계획을 중지하도록 요청하면 그 계획을 중지합니다.",
 	"multica.roleRuns.settings.writesConfirm": "역할 실행 켜기",
 	"multica.roleRunPanel.open": "역할 실행",
 	"multica.roleRunPanel.title": "역할 실행",

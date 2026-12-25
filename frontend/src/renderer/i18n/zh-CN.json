@@ -7271,7 +7271,7 @@
 	"multica.roleRuns.settings.help": "默认关闭。开启后，每个项目的设置中会显示角色映射，可将开发者或测试员等角色分配给 Multica 智能体、小队或 Chief of Staff，AO 也可以用你连接的账号写入 Multica，但仅限于你确认的计划内。",
 	"multica.roleRuns.settings.saveFailed": "无法保存此设置。",
 	"multica.roleRuns.settings.writesTitle": "允许 AO 写入 Multica？",
-	"multica.roleRuns.settings.writesBody": "开启角色运行后，AO 会用你连接的 Multica 账号创建工单和评论，并启动或取消运行，仅限于你确认的计划内。关闭后，AO 只读取 Multica。",
+	"multica.roleRuns.settings.writesBody": "开启角色运行后，AO 会用你连接的 Multica 账号创建工单和评论，并启动或取消运行，仅限于你确认的计划内。关闭后，AO 只读取 Multica，但在你要求时，会停止你之前确认的计划。",
 	"multica.roleRuns.settings.writesConfirm": "开启角色运行",
 	"multica.roleRunPanel.open": "角色运行",
 	"multica.roleRunPanel.title": "角色运行",

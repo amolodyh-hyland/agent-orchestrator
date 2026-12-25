@@ -7499,7 +7499,7 @@
 	"multica.roleRuns.settings.help": "Desactivado por defecto. Al activarlo, los ajustes de cada proyecto muestran un mapa de roles que asigna roles como desarrollador o tester a un agente de Multica, un squad o el Chief of Staff, y AO puede escribir en Multica con tu cuenta conectada, solo dentro de los planes que confirmes.",
 	"multica.roleRuns.settings.saveFailed": "No se pudo guardar este ajuste.",
 	"multica.roleRuns.settings.writesTitle": "¿Permitir que AO escriba en Multica?",
-	"multica.roleRuns.settings.writesBody": "Con las ejecuciones por rol activadas, AO usa tu cuenta de Multica conectada para crear incidencias y comentarios e iniciar o cancelar ejecuciones, solo dentro de los planes que confirmes. Con ellas desactivadas, AO solo lee de Multica.",
+	"multica.roleRuns.settings.writesBody": "Con las ejecuciones por rol activadas, AO usa tu cuenta de Multica conectada para crear incidencias y comentarios e iniciar o cancelar ejecuciones, solo dentro de los planes que confirmes. Con ellas desactivadas, AO solo lee de Multica, salvo para detener un plan que confirmaste antes, cuando se lo pidas.",
 	"multica.roleRuns.settings.writesConfirm": "Activar ejecuciones por rol",
 	"multica.roleRunPanel.open": "Ejecuciones de roles",
 	"multica.roleRunPanel.title": "Ejecuciones de roles",

@@ -7289,7 +7289,7 @@
 	"multica.roleRuns.settings.help": "Standardmäßig aus. Wenn aktiviert, zeigen die Einstellungen jedes Projekts eine Rollenzuordnung, die Rollen wie Entwickler oder Tester einem Multica-Agenten, einem Squad oder dem Chief of Staff zuweist, und AO kann mit deinem verbundenen Konto in Multica schreiben, nur innerhalb von Plänen, die du bestätigst.",
 	"multica.roleRuns.settings.saveFailed": "Diese Einstellung konnte nicht gespeichert werden.",
 	"multica.roleRuns.settings.writesTitle": "AO in Multica schreiben lassen?",
-	"multica.roleRuns.settings.writesBody": "Mit Rollenläufen erstellt AO mit deinem verbundenen Multica-Konto Tickets und Kommentare und startet oder bricht Läufe ab, nur innerhalb von Plänen, die du bestätigst. Ohne Rollenläufe liest AO nur aus Multica.",
+	"multica.roleRuns.settings.writesBody": "Mit Rollenläufen erstellt AO mit deinem verbundenen Multica-Konto Tickets und Kommentare und startet oder bricht Läufe ab, nur innerhalb von Plänen, die du bestätigst. Ohne Rollenläufe liest AO nur aus Multica, außer um einen früher bestätigten Plan zu stoppen, wenn du darum bittest.",
 	"multica.roleRuns.settings.writesConfirm": "Rollenläufe aktivieren",
 	"multica.roleRunPanel.open": "Rollenläufe",
 	"multica.roleRunPanel.title": "Rollenläufe",

@@ -354,6 +354,7 @@ describe("MulticaSettingsSection", () => {
 
 			const dialog = await screen.findByRole("dialog", { name: "Let AO write to Multica?" });
 			expect(dialog).toHaveTextContent("create issues and comments and to start or cancel runs, only within plans you confirm");
+			expect(dialog).toHaveTextContent("AO only reads from Multica, except to stop a plan you confirmed earlier, when you ask it to.");
 			expect(window.ao!.uiSettings.set).not.toHaveBeenCalled();
 			await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 			await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
