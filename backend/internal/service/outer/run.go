@@ -47,7 +47,9 @@ func (s *Service) prepareRun(ctx context.Context, a *domain.OuterPlannedAction) 
 		}
 	case "run.evidence":
 		var in factoryrun.RecordInput
-		if domain.StrictDelegationJSON(spec.Run.Payload, &in) != nil || in.ExpectedVersion != spec.Run.ExpectedVersion || in.Actor != "outer-orchestrator" {
+		// Ship and build receipts are verified by the daemon itself, so the outer
+		// orchestrator may record them; install receipts stay with the human.
+		if domain.StrictDelegationJSON(spec.Run.Payload, &in) != nil || in.ExpectedVersion != spec.Run.ExpectedVersion || in.Actor != "outer-orchestrator" || in.Install != nil {
 			return domain.ErrOuterHeld
 		}
 	case "run.evidence.request", "run.advance.request":
