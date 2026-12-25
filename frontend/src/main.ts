@@ -1961,6 +1961,7 @@ async function createWindowInternal(): Promise<void> {
 	});
 	const ROLE_PLAN_DIALOGS = {
 		create: { title: "Confirm Multica role plan", message: "Start this exact plan in Multica?", button: "Confirm plan" },
+		amend: { title: "Confirm Multica plan change", message: "Apply these exact changes to the plan?", button: "Confirm changes" },
 		stop: { title: "Stop Multica role plan", message: "Stop this plan and cancel its runs?", button: "Stop plan" },
 		resume: { title: "Resume Multica role plan", message: "Resume this plan?", button: "Resume plan" },
 		resolve: { title: "Resolve Multica plan step", message: "Mark this step resolved?", button: "Mark resolved" },
