@@ -1777,7 +1777,11 @@ func TestForcedProviderSwitchStopsASendStuckInTheProvider(t *testing.T) {
 }
 
 func checkForcedHandoff(t *testing.T, target domain.AgentHarness, reset bool) {
-	t.Cleanup(chatsvc.SetForcedHandoffInterruptLimit(50 * time.Millisecond))
+	// Stopping the provider releases the stuck send, which then settles its turn
+	// in SQLite before it gives up the send lock; the handoff waits one limit for
+	// that. On a loaded machine that took over 50ms, so the limit must leave room
+	// for it. The first wait still times out on the send that is really stuck.
+	t.Cleanup(chatsvc.SetForcedHandoffInterruptLimit(time.Second))
 	h, _, _ := newEditHarness(t, false)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
