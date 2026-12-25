@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MulticaSetSettingsRequest, MulticaSetSettingsResult, MulticaSettings } from "../../../shared/multica";
 import { EMPTY_MULTICA_SYNC_SNAPSHOT, type MulticaSyncSnapshot } from "../../../shared/multica-status-sync";
+import { coerceUiSettings, DEFAULT_UI_SETTINGS, type UiSettings } from "../../../shared/ui-locale";
+import { useMulticaRoleRunsStore } from "../../stores/multica-role-runs-store";
 import { resetMulticaSyncStoreSubscription, useMulticaSyncStore } from "../../stores/multica-sync-store";
 import { installDelegationUserAction } from "../../../shared/multica-delegation-user-action";
 import { MulticaSettingsSection } from "./MulticaSettingsSection";
@@ -312,6 +314,81 @@ describe("MulticaSettingsSection", () => {
 			expect(screen.getByRole("switch", { name: "Update Multica ticket status" })).toBeDisabled();
 			expect(screen.getByRole("switch", { name: "Move tickets out of Backlog" })).toBeDisabled();
 			expect(screen.getByRole("status", { name: "" })).toHaveTextContent("Turned off for this run by AO_MULTICA_SYNC=0.");
+		});
+	});
+
+	describe("role runs", () => {
+		let originalUiSettings: Bridge["uiSettings"];
+		let stored: UiSettings;
+
+		beforeEach(() => {
+			originalUiSettings = { ...window.ao!.uiSettings };
+			window.ao!.uiSettings.set = vi.fn(async (patch: Partial<UiSettings>) => {
+				stored = coerceUiSettings({ ...stored, ...patch });
+				return stored;
+			});
+		});
+
+		afterEach(() => {
+			Object.assign(window.ao!.uiSettings, originalUiSettings);
+			useMulticaRoleRunsStore.setState({ enabled: false, writesAcknowledged: false, loaded: false, saving: false, saveError: false });
+		});
+
+		const withRoleRuns = (settings: Partial<UiSettings>) => {
+			stored = { ...DEFAULT_UI_SETTINGS, ...settings };
+			useMulticaRoleRunsStore.setState({ enabled: stored.multicaRoleRunsEnabled, writesAcknowledged: stored.multicaRoleRunsWritesAcknowledged, loaded: true });
+		};
+
+		it("says that role runs let AO write to Multica with the connected account", async () => {
+			withRoleRuns({});
+			await open();
+
+			expect(screen.getByText(/AO can write to Multica with your connected account, only within plans you confirm\./)).toBeInTheDocument();
+		});
+
+		it("shows the write disclosure before turning role runs on, and leaves them off when it is cancelled", async () => {
+			withRoleRuns({});
+			await open();
+
+			await userEvent.click(screen.getByRole("switch", { name: "Multica role runs" }));
+
+			const dialog = await screen.findByRole("dialog", { name: "Let AO write to Multica?" });
+			expect(dialog).toHaveTextContent("create issues and comments and to start or cancel runs, only within plans you confirm");
+			expect(window.ao!.uiSettings.set).not.toHaveBeenCalled();
+			await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+			await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+			expect(window.ao!.uiSettings.set).not.toHaveBeenCalled();
+			expect(screen.getByRole("switch", { name: "Multica role runs" })).not.toBeChecked();
+		});
+
+		it("turns role runs on and records the acknowledgement once the disclosure is accepted", async () => {
+			withRoleRuns({});
+			await open();
+
+			await userEvent.click(screen.getByRole("switch", { name: "Multica role runs" }));
+			await userEvent.click(await screen.findByRole("button", { name: "Turn on role runs" }));
+
+			await waitFor(() => expect(screen.getByRole("switch", { name: "Multica role runs" })).toBeChecked());
+			expect(window.ao!.uiSettings.set).toHaveBeenCalledExactlyOnceWith({ multicaRoleRunsEnabled: true, multicaRoleRunsWritesAcknowledged: true });
+
+			await userEvent.click(screen.getByRole("switch", { name: "Multica role runs" }));
+			await waitFor(() => expect(screen.getByRole("switch", { name: "Multica role runs" })).not.toBeChecked());
+			await userEvent.click(screen.getByRole("switch", { name: "Multica role runs" }));
+			await waitFor(() => expect(screen.getByRole("switch", { name: "Multica role runs" })).toBeChecked());
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+			expect(window.ao!.uiSettings.set).toHaveBeenLastCalledWith({ multicaRoleRunsEnabled: true });
+		});
+
+		it("shows the disclosure to someone who turned role runs on before it existed", async () => {
+			stored = { ...DEFAULT_UI_SETTINGS };
+			window.ao!.uiSettings.get = vi.fn(async () => coerceUiSettings({ multicaRoleRunsEnabled: true }));
+			await useMulticaRoleRunsStore.getState().load();
+			await open();
+
+			expect(screen.getByRole("switch", { name: "Multica role runs" })).not.toBeChecked();
+			await userEvent.click(screen.getByRole("switch", { name: "Multica role runs" }));
+			expect(await screen.findByRole("dialog", { name: "Let AO write to Multica?" })).toBeInTheDocument();
+			expect(window.ao!.uiSettings.set).not.toHaveBeenCalled();
 		});
 	});
 });

@@ -43,6 +43,7 @@ describe("shared UI locale schema", () => {
 			soundNotificationsEnabled: true,
 			factoryControlsEnabled: false,
 			multicaRoleRunsEnabled: false,
+			multicaRoleRunsWritesAcknowledged: false,
 			notificationFilters: { mutedKinds: [], mutedSources: [] },
 			terminalShell: { kind: "auto" },
 		});
@@ -87,6 +88,18 @@ describe("shared UI locale schema", () => {
 			expect(coerceUiSettings({ factoryControlsEnabled }).factoryControlsEnabled).toBe(false);
 		}
 		expect(coerceUiSettings({ factoryControlsEnabled: true }).factoryControlsEnabled).toBe(true);
+	});
+
+	it("keeps Multica role runs off until the write disclosure was accepted", () => {
+		// Settings saved before the disclosure existed have role runs on without the acknowledgement.
+		expect(coerceUiSettings({ multicaRoleRunsEnabled: true })).toEqual(DEFAULT_UI_SETTINGS);
+		expect(coerceUiSettings({ multicaRoleRunsEnabled: true, multicaRoleRunsWritesAcknowledged: "true" }).multicaRoleRunsEnabled).toBe(false);
+		expect(coerceUiSettings({ multicaRoleRunsWritesAcknowledged: true })).toEqual({ ...DEFAULT_UI_SETTINGS, multicaRoleRunsWritesAcknowledged: true });
+		expect(coerceUiSettings({ multicaRoleRunsEnabled: true, multicaRoleRunsWritesAcknowledged: true })).toEqual({
+			...DEFAULT_UI_SETTINGS,
+			multicaRoleRunsEnabled: true,
+			multicaRoleRunsWritesAcknowledged: true,
+		});
 	});
 
 	it("accepts supported terminal shells and normalizes custom paths", () => {

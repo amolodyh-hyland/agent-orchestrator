@@ -27,6 +27,12 @@ export interface UiSettings {
 	factoryControlsEnabled: boolean;
 	/** Shows the per-project Multica role map and, later, role runs. Off by default. */
 	multicaRoleRunsEnabled: boolean;
+	/**
+	 * Whether the person accepted that role runs let AO write to Multica with
+	 * their connected account. Role runs stay off until this is true, so anyone
+	 * who consented to read-only access sees the disclosure before enabling.
+	 */
+	multicaRoleRunsWritesAcknowledged: boolean;
 	/** Which notifications are ignored, when notifications are on. */
 	notificationFilters: NotificationFilters;
 	/** Shell used for newly opened standalone terminal panes. */
@@ -52,6 +58,7 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
 	soundNotificationsEnabled: true,
 	factoryControlsEnabled: false,
 	multicaRoleRunsEnabled: false,
+	multicaRoleRunsWritesAcknowledged: false,
 	notificationFilters: { mutedKinds: [], mutedSources: [] },
 	terminalShell: DEFAULT_TERMINAL_SHELL,
 };
@@ -95,6 +102,7 @@ export function coerceUiSettings(raw: unknown): UiSettings {
 		typeof record.soundNotificationsEnabled === "boolean"
 			? record.soundNotificationsEnabled
 			: DEFAULT_UI_SETTINGS.soundNotificationsEnabled;
+	const multicaRoleRunsWritesAcknowledged = record.multicaRoleRunsWritesAcknowledged === true;
 	return {
 		locale: coerceLocale(record.locale),
 		notificationsEnabled:
@@ -105,9 +113,8 @@ export function coerceUiSettings(raw: unknown): UiSettings {
 		factoryControlsEnabled: typeof record.factoryControlsEnabled === "boolean"
 			? record.factoryControlsEnabled
 			: DEFAULT_UI_SETTINGS.factoryControlsEnabled,
-		multicaRoleRunsEnabled: typeof record.multicaRoleRunsEnabled === "boolean"
-			? record.multicaRoleRunsEnabled
-			: DEFAULT_UI_SETTINGS.multicaRoleRunsEnabled,
+		multicaRoleRunsEnabled: multicaRoleRunsWritesAcknowledged && record.multicaRoleRunsEnabled === true,
+		multicaRoleRunsWritesAcknowledged,
 		notificationFilters: coerceNotificationFilters(record.notificationFilters),
 		terminalShell: coerceTerminalShell(record.terminalShell),
 	};

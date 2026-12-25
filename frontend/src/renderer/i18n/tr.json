@@ -1,7 +1,10 @@
 {
 	"multica.roleRuns.settings.enabled": "Multica rol çalıştırmaları",
-	"multica.roleRuns.settings.help": "Varsayılan olarak kapalı. Açıkken her projenin ayarlarında geliştirici veya test uzmanı gibi rolleri bir Multica ajanına, ekibe ya da Chief of Staff'a atayan bir rol haritası gösterilir.",
+	"multica.roleRuns.settings.help": "Varsayılan olarak kapalı. Açıkken her projenin ayarlarında geliştirici veya test uzmanı gibi rolleri bir Multica ajanına, ekibe ya da Chief of Staff'a atayan bir rol haritası gösterilir ve AO, yalnızca onayladığınız planlar içinde, bağlı hesabınızla Multica'ya yazabilir.",
 	"multica.roleRuns.settings.saveFailed": "Bu ayar kaydedilemedi.",
+	"multica.roleRuns.settings.writesTitle": "AO'nun Multica'ya yazmasına izin verilsin mi?",
+	"multica.roleRuns.settings.writesBody": "Rol çalıştırmaları açıkken AO, yalnızca onayladığınız planlar içinde, bağlı Multica hesabınızla sorunlar ve yorumlar oluşturur ve çalıştırmaları başlatır veya iptal eder. Kapalıyken AO Multica'dan yalnızca okur.",
+	"multica.roleRuns.settings.writesConfirm": "Rol çalıştırmalarını aç",
 	"multica.roleRunPanel.open": "Rol çalıştırmaları",
 	"multica.roleRunPanel.title": "Rol çalıştırmaları",
 	"multica.roleRunPanel.description": "Bu oturumun Multica'da başlattığı planlar, aşama aşama. Durdurma, sürdürme ve çözme onay ister.",
