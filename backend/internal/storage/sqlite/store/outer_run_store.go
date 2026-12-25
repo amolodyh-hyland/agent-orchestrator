@@ -53,7 +53,7 @@ func (s *Store) checkOuterRunWrite(ctx context.Context, run domain.FactoryRun, e
 		if a.ID != e.ActionID {
 			continue
 		}
-		if a.Spec.Run == nil || a.Spec.Run.ID != run.ID || evidence.Confirmed || evidence.Actor != "outer-orchestrator" {
+		if a.Spec.Run == nil || a.Spec.Run.ID != run.ID || evidence.Confirmed || evidence.Actor != "outer-orchestrator" || evidence.Install != nil {
 			return domain.ErrOuterHeld
 		}
 		if create && run.Version != 0 || !create && run.Version != a.Spec.Run.ExpectedVersion+1 {

@@ -8806,5 +8806,14 @@
 	"factoryRun.timelineReasons": "Gründe für Anhalten: {{step}}",
 	"factoryRun.timelineAwaitingRelease": "Wartet auf Freigabeentscheidung",
 	"factoryRun.timelineNotLoaded": "Nicht geladen",
+	"cockpit.latestRun": "Letzter Run",
+	"cockpit.latestRunError": "Runs nicht verfügbar. Sie werden automatisch aktualisiert.",
+	"cockpit.noRuns": "Keine Runs erfasst.",
+	"cockpit.attentionNeeded": "Erfordert Aufmerksamkeit",
+	"cockpit.attentionAcknowledged": "Bestätigt",
+	"cockpit.attentionClear": "Keine Aufmerksamkeit nötig",
+	"cockpit.attentionUnobserved": "Noch nicht beobachtet",
+	"cockpit.attentionUnmonitored": "Nicht überwacht",
+	"cockpit.attentionUnavailable": "Aufmerksamkeitsstatus nicht verfügbar",
 	"factoryRun.timelineOlderMissing": "Ältere Ereignisse konnten nicht geladen werden. Frühere Belege fehlen möglicherweise."
 }

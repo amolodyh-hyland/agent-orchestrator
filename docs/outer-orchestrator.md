@@ -260,6 +260,16 @@ run intent, version checks, source verification and independent exact-head revie
 gates remain authoritative. Participant snapshots and continuation holds precede
 each operation. Final ledger writes revalidate the sealed action after inspection.
 
+`run.evidence` may carry a completion, review, ship or build receipt. Ship and
+build receipts go through the same daemon verification as `ao run record` (see
+[factory-run-evidence.md](factory-run-evidence.md)): the daemon checks the merge
+against GitHub and recomputes build artifact digests itself, so a receipt the
+check cannot establish stays unverified with visible blockers. Install receipts
+are held for the outer, both when the plan is proposed and at the final ledger
+write; a human records installs with `ao run record`. Release, restore and steer
+have no outer adapter and stay held, and a manifest still holds at most 16
+actions.
+
 A decision request records the existing preview digest and an inert action receipt.
 The console opens the existing native run decision dialog for that exact run, with
 only evidence and stage controls. The human separately reviews current claims,

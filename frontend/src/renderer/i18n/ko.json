@@ -8806,5 +8806,14 @@
 	"factoryRun.timelineReasons": "{{step}} 보류 사유",
 	"factoryRun.timelineAwaitingRelease": "릴리스 결정 대기 중",
 	"factoryRun.timelineNotLoaded": "로드되지 않음",
+	"cockpit.latestRun": "최근 실행",
+	"cockpit.latestRunError": "실행을 사용할 수 없습니다. 자동으로 새로 고쳐집니다.",
+	"cockpit.noRuns": "기록된 실행이 없습니다.",
+	"cockpit.attentionNeeded": "주의 필요",
+	"cockpit.attentionAcknowledged": "확인됨",
+	"cockpit.attentionClear": "주의 필요 없음",
+	"cockpit.attentionUnobserved": "아직 관찰되지 않음",
+	"cockpit.attentionUnmonitored": "모니터링되지 않음",
+	"cockpit.attentionUnavailable": "주의 상태를 사용할 수 없음",
 	"factoryRun.timelineOlderMissing": "이전 이벤트를 불러오지 못했습니다. 이전 영수증이 누락되었을 수 있습니다."
 }

@@ -164,7 +164,7 @@ function RunTimeline({ projectId, sessionId, runId, recorded }: { projectId: str
 	return <RunTimelineSection projectId={projectId} sessionId={sessionId} runId={runId} recorded={recorded} />;
 }
 
-function RunTimelineSection({ projectId, sessionId, runId, recorded }: { projectId: string; sessionId: string; runId: string; recorded: number }) {
+export function RunTimelineSection({ projectId, sessionId, runId, recorded }: { projectId: string; sessionId: string; runId: string; recorded: number }) {
 	const { t } = useTranslation();
 	const [settledRunId, setSettledRunId] = useState(runId.trim());
 	useEffect(() => {

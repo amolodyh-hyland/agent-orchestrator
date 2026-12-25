@@ -9072,5 +9072,14 @@
 	"factoryRun.timelineReasons": "Motifs de retenue : {{step}}",
 	"factoryRun.timelineAwaitingRelease": "En attente de la décision de publication",
 	"factoryRun.timelineNotLoaded": "Non chargé",
+	"cockpit.latestRun": "Dernière exécution",
+	"cockpit.latestRunError": "Exécutions indisponibles. Elles s’actualisent automatiquement.",
+	"cockpit.noRuns": "Aucune exécution enregistrée.",
+	"cockpit.attentionNeeded": "Requiert une attention",
+	"cockpit.attentionAcknowledged": "Pris en compte",
+	"cockpit.attentionClear": "Aucune attention requise",
+	"cockpit.attentionUnobserved": "Pas encore observé",
+	"cockpit.attentionUnmonitored": "Non surveillé",
+	"cockpit.attentionUnavailable": "État d’attention indisponible",
 	"factoryRun.timelineOlderMissing": "Les événements plus anciens n’ont pas pu être chargés. Des reçus antérieurs peuvent manquer."
 }

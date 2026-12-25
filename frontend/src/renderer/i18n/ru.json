@@ -8688,5 +8688,14 @@
 	"factoryRun.timelineReasons": "Причины задержки: {{step}}",
 	"factoryRun.timelineAwaitingRelease": "Ожидает решения о выпуске",
 	"factoryRun.timelineNotLoaded": "Не загружено",
+	"cockpit.latestRun": "Последний запуск",
+	"cockpit.latestRunError": "Запуски недоступны. Они обновляются автоматически.",
+	"cockpit.noRuns": "Нет записанных запусков.",
+	"cockpit.attentionNeeded": "Требует внимания",
+	"cockpit.attentionAcknowledged": "Подтверждено",
+	"cockpit.attentionClear": "Внимание не требуется",
+	"cockpit.attentionUnobserved": "Ещё не наблюдался",
+	"cockpit.attentionUnmonitored": "Не отслеживается",
+	"cockpit.attentionUnavailable": "Состояние внимания недоступно",
 	"factoryRun.timelineOlderMissing": "Не удалось загрузить более ранние события, поэтому часть прежних квитанций может отсутствовать."
 }
