@@ -29,6 +29,13 @@ export function createMainProcessDelegationAuthority(secret: Uint8Array) {
 			const values = [r.planId, r.projectId, r.sessionId, r.confirmationId, r.confirmedBy, r.confirmedAt, binding.serverKey, binding.origin, binding.workspaceId, r.intentHash];
 			return mac(`role-plan-confirmation-v1:${values.map((v) => `${Buffer.byteLength(v)}:${v}`).join("")}`);
 		},
+		rolePlanAmendmentProof: (r: RolePlanRecord) => {
+			const { binding } = r.intent;
+			const a = r.amendments.at(-1);
+			if (!a) throw new Error("confirmation_required");
+			const values = [r.planId, r.projectId, r.sessionId, a.confirmationId, a.confirmedBy, a.confirmedAt, binding.serverKey, binding.origin, binding.workspaceId, a.previousHash, r.intentHash];
+			return mac(`role-plan-amendment-v1:${values.map((v) => `${Buffer.byteLength(v)}:${v}`).join("")}`);
+		},
 	});
 }
 export type MainProcessDelegationAuthority = ReturnType<typeof createMainProcessDelegationAuthority>;

@@ -48,6 +48,18 @@ func useWorkerSessions(t *testing.T) {
 	t.Cleanup(func() { testSessionKind = previous })
 }
 
+// harnessSessionKind is the kind the newHarness constructors seed and start, which
+// upstream defaults to a worker. A report is delivered only to a project's
+// orchestrator, so a test of report delivery to the harness session runs it as one.
+var harnessSessionKind = domain.KindWorker
+
+func useOrchestratorHarness(t *testing.T) {
+	t.Helper()
+	previous := harnessSessionKind
+	harnessSessionKind = domain.KindOrchestrator
+	t.Cleanup(func() { harnessSessionKind = previous })
+}
+
 func openStore(t testing.TB, imports ...*domain.SessionImportSource) *sqlite.Store {
 	return openStoreWithKind(t, testSessionKind, imports...)
 }
@@ -3451,7 +3463,7 @@ func newHarnessInWorkspace(
 	kinds ...domain.SessionKind,
 ) *harness {
 	t.Helper()
-	kind := domain.KindWorker
+	kind := harnessSessionKind
 	if len(kinds) > 0 {
 		kind = kinds[0]
 	}
@@ -3468,7 +3480,7 @@ func newHarnessInWorkspaceWithOptions(
 	startOptions ...func(*chatsvc.StartConfig),
 ) *harness {
 	t.Helper()
-	kind := domain.KindWorker
+	kind := harnessSessionKind
 	var probe chatsvc.StartConfig
 	for _, option := range startOptions {
 		option(&probe)
