@@ -108,7 +108,46 @@ func (s *Store) ReserveMulticaRolePlan(ctx context.Context, record domain.Multic
 	if err := q.InsertMulticaRolePlanTransition(ctx, gen.InsertMulticaRolePlanTransitionParams{PlanID: record.PlanID, Version: 0, State: record.State, Document: string(data)}); err != nil {
 		return record, err
 	}
+	// The human's confirmation answers the session's pending proposal, whether
+	// they confirmed it as proposed, edited it or drafted another plan.
+	if err := q.DeleteMulticaRolePlanProposal(ctx, gen.DeleteMulticaRolePlanProposalParams{ProjectID: record.ProjectID, SessionID: record.SessionID}); err != nil {
+		return record, err
+	}
 	return record, tx.Commit()
+}
+
+// ProposeMulticaRolePlan stores an agent's proposed plan as the session's
+// pending proposal, replacing any earlier one. It never confirms or runs it.
+func (s *Store) ProposeMulticaRolePlan(ctx context.Context, proposal domain.MulticaRolePlanProposal) error {
+	if err := proposal.Validate(); err != nil {
+		return err
+	}
+	data, err := json.Marshal(proposal)
+	if err != nil {
+		return err
+	}
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer s.writeMu.Unlock()
+	return s.qw.UpsertMulticaRolePlanProposal(ctx, gen.UpsertMulticaRolePlanProposalParams{ProjectID: proposal.ProjectID, SessionID: proposal.SessionID, Document: string(data)})
+}
+
+// GetMulticaRolePlanProposal returns the session's pending proposal; ok is
+// false when there is none.
+func (s *Store) GetMulticaRolePlanProposal(ctx context.Context, projectID, sessionID string) (domain.MulticaRolePlanProposal, bool, error) {
+	var proposal domain.MulticaRolePlanProposal
+	document, err := s.qr.GetMulticaRolePlanProposal(ctx, gen.GetMulticaRolePlanProposalParams{ProjectID: projectID, SessionID: sessionID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return proposal, false, nil
+	}
+	if err != nil {
+		return proposal, false, err
+	}
+	if err := domain.StrictDelegationJSON([]byte(document), &proposal); err != nil {
+		return proposal, false, err
+	}
+	return proposal, true, proposal.Validate()
 }
 
 // SaveMulticaRolePlan appends a transition with optimistic version checking.

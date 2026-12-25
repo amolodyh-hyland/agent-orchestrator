@@ -65,7 +65,8 @@ func CLIActorType(actorType, commandPath string) string {
 		"ao follow-up", "ao follow-up in", "ao follow-up watch", "ao follow-up list", "ao follow-up cancel",
 		"ao routine", "ao routine add", "ao routine list", "ao routine remove", "ao routine pause", "ao routine resume",
 		"ao orchestrator routine", "ao orchestrator routine add", "ao orchestrator routine list", "ao orchestrator routine remove",
-		"ao orchestrator routine pause", "ao orchestrator routine resume", "ao orchestrator set-objective-rules":
+		"ao orchestrator routine pause", "ao orchestrator routine resume", "ao orchestrator set-objective-rules",
+		"ao multica plan", "ao multica plan propose", "ao multica plan status":
 		return "agent"
 	}
 	return "system"

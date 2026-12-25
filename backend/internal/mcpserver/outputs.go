@@ -23,11 +23,22 @@ var (
 		"isTerminated": boolOut, "provisionState": textOut, "provisionError": textOut, "lastTurnError": textOut, "lastEventAt": textOut,
 	}
 	sessionOut = object(sessionFields)
+
+	rolePlanProposalOut = object(map[string]any{
+		"projectId": textOut, "sessionId": textOut, "title": textOut, "description": textOut, "proposedAt": textOut, "limits": anyOut,
+		"steps": listOf(object(map[string]any{"id": textOut, "stage": intOut, "role": textOut, "title": textOut, "brief": textOut})),
+	})
 )
 
 func withField(fields map[string]any, name string, schema map[string]any) map[string]any {
 	out := maps.Clone(fields)
 	out[name] = schema
+	return out
+}
+
+func orNull(schema map[string]any) map[string]any {
+	out := maps.Clone(schema)
+	out["type"] = []any{out["type"], "null"}
 	return out
 }
 
@@ -81,11 +92,21 @@ var toolOutputs = map[string]map[string]any{
 	"session_stop": object(map[string]any{
 		"ok": boolOut, "sessionId": textOut, "freed": boolOut, "cleanupPending": boolOut, "artifactsDeleted": boolOut,
 	}),
-	"session_restore":   object(map[string]any{"ok": boolOut, "sessionId": textOut, "restoreMode": textOut, "session": sessionOut}),
-	"session_rename":    object(map[string]any{"ok": boolOut, "sessionId": textOut, "displayName": textOut}),
-	"session_fork":      object(map[string]any{"sessionId": textOut, "displayName": textOut}),
-	"session_switch":    object(map[string]any{"status": textOut, "warnings": listOut, "settingsUpdated": boolOut, "stoppedTurn": boolOut}),
-	"pending_respond":   object(map[string]any{"ok": boolOut}),
+	"session_restore":           object(map[string]any{"ok": boolOut, "sessionId": textOut, "restoreMode": textOut, "session": sessionOut}),
+	"session_rename":            object(map[string]any{"ok": boolOut, "sessionId": textOut, "displayName": textOut}),
+	"session_fork":              object(map[string]any{"sessionId": textOut, "displayName": textOut}),
+	"session_switch":            object(map[string]any{"status": textOut, "warnings": listOut, "settingsUpdated": boolOut, "stoppedTurn": boolOut}),
+	"pending_respond":           object(map[string]any{"ok": boolOut}),
+	"multica_role_plan_propose": object(map[string]any{"state": textOut, "proposal": rolePlanProposalOut}),
+	"multica_role_plan_status": object(map[string]any{
+		"proposal": orNull(rolePlanProposalOut),
+		"plans": listOf(object(map[string]any{
+			"planId": textOut, "version": intOut, "title": textOut, "state": textOut, "pauseReason": textOut, "confirmedAt": textOut, "parentIdentifier": textOut,
+			"steps": listOf(object(map[string]any{
+				"id": textOut, "stage": intOut, "role": textOut, "targetLabel": textOut, "title": textOut, "state": textOut, "identifier": textOut, "failureCode": textOut, "retries": intOut,
+			})),
+		})),
+	}),
 	"pr_claim":          object(map[string]any{"ok": boolOut, "sessionId": textOut, "branchChanged": boolOut, "takenOverFrom": listOut}),
 	"session_move":      object(map[string]any{"state": textOut}),
 	"review_trigger":    object(map[string]any{"created": boolOut, "reviews": listOut, "runs": listOut}),

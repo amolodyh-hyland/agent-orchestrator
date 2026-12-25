@@ -7351,6 +7351,7 @@
 	"multica.rolePlans.open": "ロールプラン",
 	"multica.rolePlans.title": "Multica ロールプラン",
 	"multica.rolePlans.description": "割り当て済みの Multica ロールのステップを作成します。システムダイアログで正確なプランを確認するまで、何も実行されません。",
+	"multica.rolePlans.proposed": "エージェントがこのプランを提案しました。内容を確認し、プレビューして、ご自身で確定してください。確定するまで何も実行されません。",
 	"multica.rolePlans.newPlan": "新しいプラン",
 	"multica.rolePlans.planTitle": "プランのタイトル",
 	"multica.rolePlans.planDescription": "プランの説明",

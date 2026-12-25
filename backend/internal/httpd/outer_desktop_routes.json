@@ -1219,6 +1219,10 @@
     "mode": "held",
     "operation": "native_only"
   },
+  "POST /api/v1/sessions/{sessionId}/multica-role-plans/proposal": {
+    "mode": "held",
+    "operation": "session.scoped"
+  },
   "POST /api/v1/sessions/{sessionId}/panes": {
     "mode": "held",
     "operation": "native_only"
