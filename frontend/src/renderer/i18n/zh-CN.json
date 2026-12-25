@@ -7306,6 +7306,8 @@
 	"multica.roleRunPanel.stop": "停止计划",
 	"multica.roleRunPanel.resume": "恢复计划",
 	"multica.roleRunPanel.resolve": "标记为已解决",
+	"multica.roleRunPanel.retry": "重试",
+	"multica.roleRunPanel.roleRunsOff": "Multica 角色运行已关闭，因此计划不会推进。你仍可以停止计划并解决其步骤。",
 	"multica.roleRunPanel.failure.confirmationRequired": "操作未确认。请重试。",
 	"multica.roleRunPanel.failure.targetChanged": "某个角色的目标已更改。请检查计划后重试。",
 	"multica.roleRunPanel.failure.planChanged": "计划已更改。请检查后重试。",

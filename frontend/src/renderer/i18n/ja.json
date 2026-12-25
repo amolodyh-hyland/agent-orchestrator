@@ -7324,6 +7324,8 @@
 	"multica.roleRunPanel.stop": "プランを停止",
 	"multica.roleRunPanel.resume": "プランを再開",
 	"multica.roleRunPanel.resolve": "解決済みにする",
+	"multica.roleRunPanel.retry": "再試行",
+	"multica.roleRunPanel.roleRunsOff": "Multica のロール実行がオフのため、プランは進みません。プランの停止とステップの解決は引き続き行えます。",
 	"multica.roleRunPanel.failure.confirmationRequired": "操作が確認されませんでした。もう一度お試しください。",
 	"multica.roleRunPanel.failure.targetChanged": "ロールの割り当て先が変更されました。プランを確認してもう一度お試しください。",
 	"multica.roleRunPanel.failure.planChanged": "プランが変更されました。確認してもう一度お試しください。",

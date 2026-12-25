@@ -38,6 +38,8 @@
 	"multica.roleRunPanel.stop": "Planı durdur",
 	"multica.roleRunPanel.resume": "Planı sürdür",
 	"multica.roleRunPanel.resolve": "Çözüldü olarak işaretle",
+	"multica.roleRunPanel.retry": "Yeniden dene",
+	"multica.roleRunPanel.roleRunsOff": "Multica rol çalıştırmaları kapalı, bu yüzden planlar ilerlemiyor. Yine de bir planı durdurabilir ve adımlarını çözebilirsiniz.",
 	"multica.roleRunPanel.failure.confirmationRequired": "İşlem onaylanmadı. Tekrar deneyin.",
 	"multica.roleRunPanel.failure.targetChanged": "Bir rolün hedefi değişti. Planı kontrol edip tekrar deneyin.",
 	"multica.roleRunPanel.failure.planChanged": "Plan değişti. Kontrol edip tekrar deneyin.",
