@@ -88,7 +88,8 @@ export function registerDesktopRolePlans(options: {
 	async function roles(projectId: string) {
 		try { return rolePlanRolesOf(await daemonJSON(`/api/v1/projects/${encodeURIComponent(projectId)}`)); } catch { return null; }
 	}
-	const journal = rolePlanJournalWithChanges(createDaemonRolePlanJournal(options.daemonOrigin, options.authority, options.daemonFetch), options.onChanged);
+	const daemonJournal = createDaemonRolePlanJournal(options.daemonOrigin, options.authority, options.daemonFetch);
+	const journal = rolePlanJournalWithChanges(daemonJournal, options.onChanged);
 	const reads = createMulticaRolePlanReads({
 		connection: async (binding) => rolePlanConnection(await refresh(), binding), credentials: options.credentials, fetch: options.fetch,
 	});
@@ -106,6 +107,7 @@ export function registerDesktopRolePlans(options: {
 			} catch { return null; }
 		},
 		observeIssue: reads.observeIssue, listChildren: reads.listChildren, actingMember: reads.actingMember,
+		results: { journal: daemonJournal, read: reads.stepResult },
 		targetsCurrent: async (projectId, intent, steps) => rolePlanTargetsMatch(await roles(projectId), intent.binding, steps),
 		delegations: { human: { confirmFromUserAction: refused, cancelFromUserAction: refused }, coordinator: { process: refused }, journal: { find: async () => null } },
 	});

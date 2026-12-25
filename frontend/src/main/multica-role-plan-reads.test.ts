@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveMulticaServer } from "../shared/multica";
-import { createMulticaRolePlanReads, type RolePlanConnection } from "./multica-role-plan-reads";
+import { createMulticaRolePlanReads, finalComment, type RolePlanConnection } from "./multica-role-plan-reads";
 import type { FetchLike } from "./multica-read-client";
 
 const WS = "11111111-1111-4111-8111-111111111111";
@@ -101,5 +101,42 @@ describe("role plan reads", () => {
 		expect(await reads.actingMember({ ...binding, serverKey: "cloud" })).toBeNull();
 		expect(calls).toHaveLength(0);
 		expect(resolves()).toBe(0);
+	});
+
+	describe("step results", () => {
+		const step = { targetType: "agent" as const, targetId: AGENT, since: "2026-01-01T00:00:10.500Z" };
+		const comment = (n: number, extra: Record<string, unknown> = {}) => ({
+			id: `c0000000-0000-4000-8000-00000000000${n}`, issue_id: ISSUE, author_type: "agent", author_id: AGENT, content: `Note ${n}`, type: "comment",
+			created_at: `2026-01-01T00:00:1${n}Z`, deleted_at: null, ...extra,
+		});
+
+		it("picks the target agent's newest live comment since the step started", () => {
+			expect(finalComment([comment(1), comment(3), comment(2)], ISSUE, step)).toEqual({ id: comment(3).id, content: "Note 3" });
+			expect(finalComment([
+				comment(1), comment(2, { author_id: ME }), comment(3, { author_type: "member" }), comment(4, { type: "status_change" }), comment(5, { deleted_at: "2026-01-01T00:01:00Z" }),
+			], ISSUE, step)).toEqual({ id: comment(1).id, content: "Note 1" });
+			expect(finalComment([comment(0, { created_at: "2026-01-01T00:00:09Z" })], ISSUE, step)).toBeNull();
+			expect(finalComment([comment(2, { author_id: ME })], ISSUE, { ...step, targetType: "squad", targetId: CHILD })).toEqual({ id: comment(2).id, content: "Note 2" });
+		});
+
+		it("treats a foreign or malformed comment list as unreadable", () => {
+			expect(finalComment({ comments: [] }, ISSUE, step)).toBeUndefined();
+			expect(finalComment([comment(1, { issue_id: CHILD })], ISSUE, step)).toBeUndefined();
+			expect(finalComment([comment(1, { id: "1" })], ISSUE, step)).toBeUndefined();
+			expect(finalComment([comment(1, { content: 7 })], ISSUE, step)).toBeUndefined();
+		});
+
+		it("reads the final comment and pull requests, and nothing while either read fails", async () => {
+			const routes = {
+				[`/api/issues/${ISSUE}/comments`]: { status: 200, body: [comment(1)] },
+				[`/api/issues/${ISSUE}/pull-requests`]: { status: 200, body: { pull_requests: [{ html_url: "https://github.com/acme/app/pull/3", state: "merged" }] } },
+			};
+			const { reads, calls } = harness(routes);
+			expect(await reads.stepResult(binding, ISSUE, step)).toEqual({ comment: { id: comment(1).id, content: "Note 1" }, pullRequests: [{ url: "https://github.com/acme/app/pull/3", state: "merged" }] });
+			expect(calls.map((c) => new URL(c.url).pathname + new URL(c.url).search).sort()).toEqual([`/api/issues/${ISSUE}/comments?recent=10`, `/api/issues/${ISSUE}/pull-requests`]);
+			expect(await harness({ ...routes, [`/api/issues/${ISSUE}/pull-requests`]: { status: 500, body: {} } }).reads.stepResult(binding, ISSUE, step)).toBeNull();
+			expect(await harness({ ...routes, [`/api/issues/${ISSUE}/comments`]: { status: 200, body: {} } }).reads.stepResult(binding, ISSUE, step)).toBeNull();
+			expect(await harness(routes, null).reads.stepResult(binding, ISSUE, step)).toBeNull();
+		});
 	});
 });

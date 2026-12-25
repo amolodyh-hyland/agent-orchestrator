@@ -101,4 +101,14 @@ func TestMulticaRolePlanJournalBoundary(t *testing.T) {
 	if w := send("role-plan-v1:", map[string]any{"operation": "save", "record": invalid}); w.Code != http.StatusBadRequest {
 		t.Fatalf("invalid save = %d", w.Code)
 	}
+	stepResult := domain.MulticaRolePlanResult{PlanID: record.PlanID, StepID: "design", IssueID: "88888888-8888-4888-8888-888888888888", Status: domain.MulticaRolePlanResultAbsent, ReadAt: "2026-12-24T10:00:00Z", Untrusted: true}
+	if w := send("role-plan-v1:", map[string]any{"operation": "importResult", "result": stepResult}); w.Code != http.StatusBadRequest {
+		t.Fatalf("result for a pending step = %d", w.Code)
+	}
+	if w := send("journal-v1:", map[string]any{"operation": "listResults", "planId": record.PlanID}); w.Code != http.StatusForbidden {
+		t.Fatalf("listResults with the delegation MAC = %d", w.Code)
+	}
+	if w := send("role-plan-v1:", map[string]any{"operation": "listResults", "planId": record.PlanID}); w.Code != http.StatusOK || w.Body.String() != "{\"result\":[]}\n" {
+		t.Fatalf("listResults = %d %s", w.Code, w.Body)
+	}
 }

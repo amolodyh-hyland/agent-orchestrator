@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createMainProcessDelegationAuthority } from "./multica-delegation-authority";
 import type { RolePlanRecord } from "./multica-role-plan";
 import { createDaemonRolePlanJournal } from "./multica-role-plan-journal";
+import type { RolePlanStepResult } from "./multica-role-plan-results";
 
 const KEY = Buffer.alloc(32, 7);
 const authority = createMainProcessDelegationAuthority(KEY);
@@ -54,5 +55,19 @@ describe("daemon role plan journal transport", () => {
 		await expect(createDaemonRolePlanJournal(() => ORIGIN, authority, forged).get("p")).rejects.toThrow("journal_unavailable");
 		const conflict = vi.fn<typeof fetch>().mockResolvedValue(new Response("", { status: 409 }));
 		await expect(createDaemonRolePlanJournal(() => ORIGIN, authority, conflict).save(fixture())).rejects.toThrow("journal_conflict");
+	});
+
+	it("imports and lists step results, refusing a result for another plan or one not marked untrusted", async () => {
+		const record = fixture();
+		const result: RolePlanStepResult = { planId: record.planId, stepId: "design", issueId: "d0000000-0000-4000-8000-000000000001", status: "imported", reason: "", commentId: "c0000000-0000-4000-8000-000000000001", text: "Done.", digest: "a".repeat(64), byteCount: 5, pullRequests: [], readAt: "2026-12-24T09:10:00.000Z", untrusted: true };
+		const fetcher = daemon((request) => (request.operation === "importResult" ? request.result : [result]));
+		const journal = createDaemonRolePlanJournal(() => ORIGIN, authority, fetcher);
+		expect(await journal.importResult(result)).toEqual(result);
+		expect(await journal.listResults(record.planId)).toEqual([result]);
+		expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({ operation: "importResult", result });
+		expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toMatchObject({ operation: "listResults", planId: record.planId });
+		await expect(createDaemonRolePlanJournal(() => ORIGIN, authority, daemon(() => [{ ...result, planId: "other" }])).listResults(record.planId)).rejects.toThrow("journal_unavailable");
+		await expect(createDaemonRolePlanJournal(() => ORIGIN, authority, daemon(() => ({ ...result, untrusted: false }))).importResult(result)).rejects.toThrow("journal_unavailable");
+		await expect(createDaemonRolePlanJournal(() => ORIGIN, authority, daemon(() => ({ result: null }))).listResults(record.planId)).rejects.toThrow("journal_unavailable");
 	});
 });

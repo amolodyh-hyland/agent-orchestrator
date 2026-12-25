@@ -93,3 +93,50 @@ func TestMulticaRolePlanReserveSaveAndRestart(t *testing.T) {
 		t.Fatalf("get = %+v, %v", got, err)
 	}
 }
+
+func TestMulticaRolePlanResultImportedOnce(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s, err := sqlite.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := s.ReserveMulticaRolePlan(ctx, rolePlanRecord(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := domain.MulticaRolePlanResult{PlanID: record.PlanID, StepID: "design", IssueID: "88888888-8888-4888-8888-888888888888", Status: domain.MulticaRolePlanResultAbsent, ReadAt: "2026-12-24T10:00:00Z", Untrusted: true, PullRequests: []domain.MulticaRolePlanPullRequest{{URL: "https://github.com/acme/app/pull/7", State: "open"}}}
+	if _, err := s.ImportMulticaRolePlanResult(ctx, result); !errors.Is(err, domain.ErrDelegationInvalid) {
+		t.Fatalf("result for a pending step = %v", err)
+	}
+	record.Parent = domain.MulticaRolePlanIssue{State: "created", IssueID: "77777777-7777-4777-8777-777777777777", Identifier: "MUL-1", Attempts: 1, FirstAttemptAt: "2026-12-24T09:00:00Z"}
+	record.Steps[0] = domain.MulticaRolePlanStep{ID: "design", State: "running", IssueID: result.IssueID, Identifier: "MUL-2", Attempts: 1, FirstAttemptAt: "2026-12-24T09:01:00Z"}
+	if record, err = s.SaveMulticaRolePlan(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	other := result
+	other.IssueID = "99999999-9999-4999-8999-999999999999"
+	if _, err := s.ImportMulticaRolePlanResult(ctx, other); !errors.Is(err, domain.ErrDelegationInvalid) {
+		t.Fatalf("result for another issue = %v", err)
+	}
+	if got, err := s.ImportMulticaRolePlanResult(ctx, result); err != nil || got.Status != domain.MulticaRolePlanResultAbsent {
+		t.Fatalf("import = %+v, %v", got, err)
+	}
+	later := result
+	later.ReadAt = "2026-12-24T11:00:00Z"
+	if got, err := s.ImportMulticaRolePlanResult(ctx, later); err != nil || got.ReadAt != result.ReadAt {
+		t.Fatalf("repeated import = %+v, %v", got, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = sqlite.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	results, err := s.ListMulticaRolePlanResults(ctx, record.PlanID)
+	if err != nil || len(results) != 1 || results[0].StepID != "design" || len(results[0].PullRequests) != 1 {
+		t.Fatalf("after restart = %+v, %v", results, err)
+	}
+}
