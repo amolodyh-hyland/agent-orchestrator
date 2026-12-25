@@ -93,3 +93,46 @@ func TestMulticaRolePlanReserveSaveAndRestart(t *testing.T) {
 		t.Fatalf("get = %+v, %v", got, err)
 	}
 }
+
+func TestMulticaRolePlanAmendKeepsWhatStarted(t *testing.T) {
+	ctx := context.Background()
+	s, err := sqlite.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	record, err := s.ReserveMulticaRolePlan(ctx, rolePlanRecord(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	amend := func(r domain.MulticaRolePlanRecord, change func(*domain.MulticaRolePlanRecord)) domain.MulticaRolePlanRecord {
+		next := r
+		next.Intent.Steps = append([]domain.MulticaRolePlanStepIntent{}, r.Intent.Steps...)
+		next.Steps = append([]domain.MulticaRolePlanStep{}, r.Steps...)
+		change(&next)
+		next.IntentHash = domain.MulticaRolePlanIntentHash(next.Intent)
+		next.Amendments = append(append([]domain.MulticaRolePlanAmendment{}, r.Amendments...), domain.MulticaRolePlanAmendment{ConfirmationID: "amend-1", ConfirmedBy: "user-1", ConfirmedAt: "2026-12-24T10:00:00Z", PreviousHash: r.IntentHash})
+		return next
+	}
+	changed := amend(record, func(n *domain.MulticaRolePlanRecord) { n.Intent.Steps[2].Brief = "A new brief" })
+	if _, err := s.SaveMulticaRolePlan(ctx, changed); !errors.Is(err, domain.ErrDelegationConflict) {
+		t.Fatalf("intent changed by a plain save = %v", err)
+	}
+	amended, err := s.AmendMulticaRolePlan(ctx, changed)
+	if err != nil || amended.Version != 1 || len(amended.Amendments) != 1 {
+		t.Fatalf("amend = %+v, %v", amended, err)
+	}
+	amended.Parent = domain.MulticaRolePlanIssue{State: "created", IssueID: "77777777-7777-4777-8777-777777777777", Identifier: "MUL-1", Attempts: 1, FirstAttemptAt: "2026-12-24T09:00:00Z"}
+	amended.Steps[0] = domain.MulticaRolePlanStep{ID: "design", State: "running", IssueID: "88888888-8888-4888-8888-888888888888", Identifier: "MUL-2", Attempts: 1, FirstAttemptAt: "2026-12-24T09:00:00Z"}
+	if amended, err = s.SaveMulticaRolePlan(ctx, amended); err != nil {
+		t.Fatal(err)
+	}
+	started := amend(amended, func(n *domain.MulticaRolePlanRecord) { n.Intent.Steps[0].Brief = "Rewritten while running" })
+	started.Amendments[1].ConfirmationID = "amend-2"
+	if _, err := s.AmendMulticaRolePlan(ctx, started); !errors.Is(err, domain.ErrDelegationConflict) {
+		t.Fatalf("started step amended = %v", err)
+	}
+	if got, err := s.GetMulticaRolePlan(ctx, record.PlanID); err != nil || got.Intent.Steps[2].Brief != "A new brief" || got.Amendments[0].PreviousHash != record.IntentHash {
+		t.Fatalf("get = %+v, %v", got, err)
+	}
+}

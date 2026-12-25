@@ -25,11 +25,15 @@ export type RolePlanStepState = "pending" | "creating" | "running" | "succeeded"
 export type RolePlanStep = {
 	id: string; state: RolePlanStepState; issueId: string; identifier: string; delegationRequestId: string;
 	attempts: number; retries: number; lastRunId: string; failureCode: string; firstAttemptAt: string;
+	/** The step a diff confirmation put in place of this failed or cancelled one; empty otherwise. */
+	replacedBy: string;
 };
 export type RolePlanState = "running" | "paused" | "stopping" | "stopped" | "completed";
 export type RolePlanPauseReason = "" | "breaker" | "step_failed" | "step_cancelled" | "target_changed" | "parent_failed";
 export type RolePlanEdit = { stepId: string; field: "assignee" | "status" | "deleted"; value: string; at: string };
 export type RolePlanApproval = { id: string; userId: string; at: string };
+/** One diff confirmation after the first: who confirmed it, when, and the intent hash it replaced. */
+export type RolePlanAmendment = { confirmationId: string; confirmedBy: string; confirmedAt: string; previousHash: string };
 export type RolePlanRecord = {
 	planId: string; projectId: string; sessionId: string;
 	confirmationId: string; confirmedBy: string; confirmedAt: string;
@@ -37,6 +41,7 @@ export type RolePlanRecord = {
 	state: RolePlanState; pauseReason: RolePlanPauseReason;
 	parent: RolePlanIssue; steps: RolePlanStep[]; failures: string[]; edits: RolePlanEdit[];
 	stop: RolePlanApproval | null;
+	amendments: RolePlanAmendment[];
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -81,4 +86,52 @@ export function rolePlanIntentProblem(intent: RolePlanIntent): string | null {
 }
 
 export const rolePlanStepEnded = (state: RolePlanStepState) => state === "succeeded" || state === "failed" || state === "cancelled";
+/** A failed or cancelled step that a diff confirmation replaced no longer holds its stage. */
+export const rolePlanStepReplaced = (step: RolePlanStep) => Boolean(step.replacedBy);
 export const rolePlanActive = (plan: RolePlanRecord) => plan.state === "running" || plan.state === "paused" || plan.state === "stopping";
+
+const pendingStep = (id: string): RolePlanStep => ({ id, state: "pending", issueId: "", identifier: "", delegationRequestId: "", attempts: 0, retries: 0, lastRunId: "", failureCode: "", firstAttemptAt: "", replacedBy: "" });
+/** A step record before anything was attempted, the shape a confirmation creates. */
+export const rolePlanPendingStep = pendingStep;
+
+const sameStepIntent = (a: RolePlanStepIntent, b: RolePlanStepIntent) =>
+	(Object.keys(a) as (keyof RolePlanStepIntent)[]).every((key) => a[key] === b[key]) && Object.keys(a).length === Object.keys(b).length;
+
+/**
+ * The plan after one diff confirmation, as the daemon's AmendsRolePlan accepts it: the binding,
+ * project, title, description and every started or ended step stay as they are; pending steps may
+ * change or go; `replaces` maps a failed or cancelled step to the new step that takes its place.
+ * A paused plan resumes with the change.
+ */
+export function amendedRolePlan(plan: RolePlanRecord, intent: RolePlanIntent, replaces: Readonly<Record<string, string>>, by: RolePlanApproval): RolePlanRecord {
+	if ((plan.state !== "running" && plan.state !== "paused") || plan.stop) throw new Error("plan_not_amendable");
+	const before = plan.intent;
+	const { serverKey, origin, workspaceId } = before.binding;
+	if (intent.binding.serverKey !== serverKey || intent.binding.origin !== origin || intent.binding.workspaceId !== workspaceId ||
+		intent.multicaProjectId !== before.multicaProjectId || intent.title !== before.title || intent.description !== before.description) throw new Error("plan_not_amendable");
+	const problem = rolePlanIntentProblem(intent);
+	if (problem) throw new Error(problem);
+	const next: RolePlanIntent = structuredClone({ ...intent, binding: { serverKey, origin, workspaceId } });
+	const hash = rolePlanIntentHash(next);
+	if (hash === plan.intentHash) throw new Error("plan_unchanged");
+	const old = new Map(plan.steps.map((step, n) => [step.id, { step, intent: before.steps[n], n }]));
+	const position = new Map(next.steps.map((s, n) => [s.id, n]));
+	for (const [from, to] of Object.entries(replaces)) {
+		const prior = old.get(from);
+		const at = position.get(to);
+		if (!prior || prior.step.replacedBy || (prior.step.state !== "failed" && prior.step.state !== "cancelled") || old.has(to) || at === undefined ||
+			(position.get(from) ?? -1) >= at || next.steps[at].stage < prior.intent.stage) throw new Error("invalid_replacement");
+	}
+	const steps = next.steps.map((s) => {
+		const prior = old.get(s.id);
+		if (!prior || prior.step.state === "pending") return pendingStep(s.id);
+		if (!sameStepIntent(prior.intent, s)) throw new Error("step_started");
+		return { ...prior.step, replacedBy: Object.hasOwn(replaces, s.id) ? replaces[s.id] : prior.step.replacedBy || "" };
+	});
+	for (const [id, prior] of old) if (!position.has(id) && prior.step.state !== "pending") throw new Error("step_started");
+	return {
+		...structuredClone(plan), intent: next, intentHash: hash, steps,
+		...(plan.state === "paused" ? { state: "running" as const, pauseReason: "" as const } : {}),
+		amendments: [...plan.amendments, { confirmationId: by.id, confirmedBy: by.userId, confirmedAt: by.at, previousHash: plan.intentHash }],
+	};
+}

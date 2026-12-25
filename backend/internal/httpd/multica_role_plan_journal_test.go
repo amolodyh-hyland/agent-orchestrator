@@ -96,6 +96,25 @@ func TestMulticaRolePlanJournalBoundary(t *testing.T) {
 	if w := send("role-plan-v1:", map[string]any{"operation": "save", "record": record}); w.Code != http.StatusConflict {
 		t.Fatalf("stale save = %d", w.Code)
 	}
+	amended := record
+	amended.Version = 1
+	amended.Intent.Steps = append([]domain.MulticaRolePlanStepIntent(nil), record.Intent.Steps...)
+	amended.Intent.Steps[2].TargetID = "99999999-9999-4999-8999-999999999999"
+	amended.IntentHash = domain.MulticaRolePlanIntentHash(amended.Intent)
+	amended.Amendments = []domain.MulticaRolePlanAmendment{{ConfirmationID: "amend-1", ConfirmedBy: "desktop-user", ConfirmedAt: "2026-12-24T10:00:00Z", PreviousHash: record.IntentHash}}
+	if w := send("role-plan-v1:", map[string]any{"operation": "save", "record": amended}); w.Code != http.StatusConflict {
+		t.Fatalf("changed target saved without a diff confirmation = %d", w.Code)
+	}
+	if w := send("role-plan-v1:", map[string]any{"operation": "amend", "record": amended, "confirmationProof": proof}); w.Code != http.StatusForbidden {
+		t.Fatalf("amend with the plan proof = %d", w.Code)
+	}
+	amendSubject := "role-plan-amendment-v1:"
+	for _, v := range []string{record.PlanID, record.ProjectID, record.SessionID, "amend-1", "desktop-user", "2026-12-24T10:00:00Z", record.Intent.Binding.ServerKey, record.Intent.Binding.Origin, record.Intent.Binding.WorkspaceID, record.IntentHash, amended.IntentHash} {
+		amendSubject += strconv.Itoa(len(v)) + ":" + v
+	}
+	if w := send("role-plan-v1:", map[string]any{"operation": "amend", "record": amended, "confirmationProof": rolePlanSign(key, amendSubject)}); w.Code != http.StatusOK {
+		t.Fatalf("amend = %d %s", w.Code, w.Body)
+	}
 	invalid := record
 	invalid.State = "unknown"
 	if w := send("role-plan-v1:", map[string]any{"operation": "save", "record": invalid}); w.Code != http.StatusBadRequest {

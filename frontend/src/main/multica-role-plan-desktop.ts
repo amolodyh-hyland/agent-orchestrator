@@ -43,7 +43,7 @@ export function rolePlanRolesOf(body: unknown): RolePlanRoleMapping[] | null {
 	}));
 }
 
-/** The journal, reporting each plan that a reserve or save actually wrote. A listener failure never fails the write. */
+/** The journal, reporting each plan that a reserve, save or amend actually wrote. A listener failure never fails the write. */
 export function rolePlanJournalWithChanges(journal: RolePlanJournal, onChanged: ((projectId: string, sessionId: string) => void) | undefined): RolePlanJournal {
 	if (!onChanged) return journal;
 	const written = (saved: RolePlanRecord) => {
@@ -55,6 +55,7 @@ export function rolePlanJournalWithChanges(journal: RolePlanJournal, onChanged: 
 		listActive: () => journal.listActive(),
 		reserve: async (record, proof) => written(await journal.reserve(record, proof)),
 		save: async (record) => written(await journal.save(record)),
+		amend: async (record, proof) => written(await journal.amend(record, proof)),
 	};
 }
 
