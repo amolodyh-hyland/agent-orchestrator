@@ -654,8 +654,12 @@ if (typeof window !== "undefined") {
 			onResult: () => () => undefined,
 		},
 		multicaRolePlans: {
+			status: async () => ({ ok: true, plans: [] }),
+			onChanged: () => () => undefined,
 			roles: async () => ({ ok: true, roles: [] }),
 			preview: async () => ({ ok: false, code: "role_runs_disabled" }),
+			changeDraft: async () => ({ ok: false, code: "role_runs_disabled" }),
+			previewChange: async () => ({ ok: false, code: "role_runs_disabled" }),
 			cancelPreview: async () => undefined,
 			onResult: () => () => undefined,
 			onActionResult: () => () => undefined,

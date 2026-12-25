@@ -36,6 +36,15 @@ describe("daemon role plan journal transport", () => {
 		expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).toMatchObject({ operation: "reserve", confirmationProof: "a".repeat(64), requestNonce: expect.any(String) });
 	});
 
+	it("lists a session's plans and refuses plans of another session", async () => {
+		const record = fixture();
+		const fetcher = daemon(() => [record]);
+		const journal = createDaemonRolePlanJournal(() => ORIGIN, authority, fetcher);
+		expect(await journal.listSession(record.projectId, record.sessionId)).toEqual([record]);
+		expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({ operation: "listSession", projectId: record.projectId, sessionId: record.sessionId });
+		await expect(journal.listSession(record.projectId, "other-session")).rejects.toThrow("journal_unavailable");
+	});
+
 	it("accepts a save only when the daemon stored exactly the sent record", async () => {
 		const record = fixture();
 		const exact = createDaemonRolePlanJournal(() => ORIGIN, authority, daemon((request) => ({ ...(request.record as RolePlanRecord), version: record.version + 1 })));

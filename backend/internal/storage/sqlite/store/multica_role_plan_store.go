@@ -36,7 +36,16 @@ func (s *Store) GetMulticaRolePlan(ctx context.Context, planID string) (domain.M
 // ListActiveMulticaRolePlans returns the plans the runner still has to carry
 // out, so it can resume them after a restart.
 func (s *Store) ListActiveMulticaRolePlans(ctx context.Context) ([]domain.MulticaRolePlanRecord, error) {
-	documents, err := s.qr.ListActiveMulticaRolePlans(ctx)
+	return decodeRolePlans(s.qr.ListActiveMulticaRolePlans(ctx))
+}
+
+// ListSessionMulticaRolePlans returns a session's newest plans, finished ones
+// included, for the session's role-run panel.
+func (s *Store) ListSessionMulticaRolePlans(ctx context.Context, projectID, sessionID string) ([]domain.MulticaRolePlanRecord, error) {
+	return decodeRolePlans(s.qr.ListSessionMulticaRolePlans(ctx, gen.ListSessionMulticaRolePlansParams{ProjectID: projectID, SessionID: sessionID}))
+}
+
+func decodeRolePlans(documents []string, err error) ([]domain.MulticaRolePlanRecord, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -106,6 +115,16 @@ func (s *Store) ReserveMulticaRolePlan(ctx context.Context, record domain.Multic
 // Confirmed intent, created issues and ended steps cannot change, and an
 // ended plan accepts no further writes.
 func (s *Store) SaveMulticaRolePlan(ctx context.Context, record domain.MulticaRolePlanRecord) (domain.MulticaRolePlanRecord, error) {
+	return s.writeMulticaRolePlan(ctx, record, domain.MulticaRolePlanRecord.FollowsRolePlan)
+}
+
+// AmendMulticaRolePlan records one diff confirmation: only steps that have not
+// started change, and the previous intent hash is kept in the amendment.
+func (s *Store) AmendMulticaRolePlan(ctx context.Context, record domain.MulticaRolePlanRecord) (domain.MulticaRolePlanRecord, error) {
+	return s.writeMulticaRolePlan(ctx, record, domain.MulticaRolePlanRecord.AmendsRolePlan)
+}
+
+func (s *Store) writeMulticaRolePlan(ctx context.Context, record domain.MulticaRolePlanRecord, allowed func(old, next domain.MulticaRolePlanRecord) bool) (domain.MulticaRolePlanRecord, error) {
 	normalized, err := record.Normalize()
 	if err != nil {
 		return record, err
@@ -125,7 +144,7 @@ func (s *Store) SaveMulticaRolePlan(ctx context.Context, record domain.MulticaRo
 	if err != nil {
 		return record, err
 	}
-	if old.Version != record.Version || !old.FollowsRolePlan(record) {
+	if old.Version != record.Version || !allowed(old, record) {
 		return record, domain.ErrDelegationConflict
 	}
 	record.Version++

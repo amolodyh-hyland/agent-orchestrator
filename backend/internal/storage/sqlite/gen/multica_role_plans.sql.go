@@ -160,6 +160,38 @@ func (q *Queries) ListMulticaRolePlanResults(ctx context.Context, planID string)
 	return items, nil
 }
 
+const listSessionMulticaRolePlans = `-- name: ListSessionMulticaRolePlans :many
+SELECT document FROM multica_role_plans WHERE project_id = ? AND session_id = ? ORDER BY rowid DESC LIMIT 20
+`
+
+type ListSessionMulticaRolePlansParams struct {
+	ProjectID string
+	SessionID string
+}
+
+func (q *Queries) ListSessionMulticaRolePlans(ctx context.Context, arg ListSessionMulticaRolePlansParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionMulticaRolePlans, arg.ProjectID, arg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var document string
+		if err := rows.Scan(&document); err != nil {
+			return nil, err
+		}
+		items = append(items, document)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateMulticaRolePlan = `-- name: UpdateMulticaRolePlan :execrows
 UPDATE multica_role_plans SET version = ?, active = ?, document = ? WHERE plan_id = ? AND version = ?
 `

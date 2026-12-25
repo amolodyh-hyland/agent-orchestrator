@@ -19,8 +19,10 @@ import (
 type MulticaRolePlanJournal interface {
 	GetMulticaRolePlan(context.Context, string) (domain.MulticaRolePlanRecord, error)
 	ListActiveMulticaRolePlans(context.Context) ([]domain.MulticaRolePlanRecord, error)
+	ListSessionMulticaRolePlans(context.Context, string, string) ([]domain.MulticaRolePlanRecord, error)
 	ReserveMulticaRolePlan(context.Context, domain.MulticaRolePlanRecord) (domain.MulticaRolePlanRecord, error)
 	SaveMulticaRolePlan(context.Context, domain.MulticaRolePlanRecord) (domain.MulticaRolePlanRecord, error)
+	AmendMulticaRolePlan(context.Context, domain.MulticaRolePlanRecord) (domain.MulticaRolePlanRecord, error)
 	ImportMulticaRolePlanResult(context.Context, domain.MulticaRolePlanResult) (domain.MulticaRolePlanResult, error)
 	ListMulticaRolePlanResults(context.Context, string) ([]domain.MulticaRolePlanResult, error)
 }
@@ -43,6 +45,8 @@ func mountMulticaRolePlanJournal(r chi.Router, journal MulticaRolePlanJournal, a
 			RequestNonce      string                       `json:"requestNonce"`
 			Operation         string                       `json:"operation"`
 			PlanID            string                       `json:"planId"`
+			ProjectID         string                       `json:"projectId"`
+			SessionID         string                       `json:"sessionId"`
 			Record            domain.MulticaRolePlanRecord `json:"record"`
 			Result            domain.MulticaRolePlanResult `json:"result"`
 			ConfirmationProof string                       `json:"confirmationProof,omitempty"`
@@ -55,6 +59,10 @@ func mountMulticaRolePlanJournal(r chi.Router, journal MulticaRolePlanJournal, a
 			envelope.WriteJSON(w, http.StatusForbidden, map[string]string{"status": "confirmation_required"})
 			return
 		}
+		if body.Operation == "amend" && !authority.ConfirmRolePlanAmendment(body.Record, body.ConfirmationProof) {
+			envelope.WriteJSON(w, http.StatusForbidden, map[string]string{"status": "confirmation_required"})
+			return
+		}
 		var result any
 		var err error
 		switch body.Operation {
@@ -62,10 +70,18 @@ func mountMulticaRolePlanJournal(r chi.Router, journal MulticaRolePlanJournal, a
 			result, err = journal.GetMulticaRolePlan(req.Context(), body.PlanID)
 		case "listActive":
 			result, err = journal.ListActiveMulticaRolePlans(req.Context())
+		case "listSession":
+			if body.ProjectID == "" || body.SessionID == "" {
+				err = domain.ErrDelegationInvalid
+				break
+			}
+			result, err = journal.ListSessionMulticaRolePlans(req.Context(), body.ProjectID, body.SessionID)
 		case "reserve":
 			result, err = journal.ReserveMulticaRolePlan(req.Context(), body.Record)
 		case "save":
 			result, err = journal.SaveMulticaRolePlan(req.Context(), body.Record)
+		case "amend":
+			result, err = journal.AmendMulticaRolePlan(req.Context(), body.Record)
 		case "importResult":
 			result, err = journal.ImportMulticaRolePlanResult(req.Context(), body.Result)
 		case "listResults":

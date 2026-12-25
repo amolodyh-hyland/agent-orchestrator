@@ -9,6 +9,13 @@ export interface RolePlanJournal {
 	listActive(): Promise<RolePlanRecord[]>;
 	reserve(record: RolePlanRecord, confirmationProof: string): Promise<RolePlanRecord>;
 	save(record: RolePlanRecord): Promise<RolePlanRecord>;
+	/** Records one diff confirmation; the proof covers the new intent and the hash it replaces. */
+	amend(record: RolePlanRecord, confirmationProof: string): Promise<RolePlanRecord>;
+}
+
+/** A session's newest plans, finished ones included, for its role-run panel. */
+export interface RolePlanSessionReader {
+	listSession(projectId: string, sessionId: string): Promise<RolePlanRecord[]>;
 }
 
 /** The imported results of a plan's ended issue steps. A step's first import wins and never changes. */
@@ -48,7 +55,7 @@ function stepResult(value: unknown, planId: string): RolePlanStepResult {
 }
 
 /** The desktop side of the daemon's role plan journal; requests and responses are authenticated like the delegation journal. */
-export function createDaemonRolePlanJournal(origin: () => string | null, authority: MainProcessDelegationAuthority, fetcher: typeof fetch = fetch): RolePlanJournal & RolePlanResultJournal {
+export function createDaemonRolePlanJournal(origin: () => string | null, authority: MainProcessDelegationAuthority, fetcher: typeof fetch = fetch): RolePlanJournal & RolePlanSessionReader & RolePlanResultJournal {
 	async function request(operation: string, body: object): Promise<unknown> {
 		const base = origin();
 		if (!base) throw new Error("journal_unavailable");
@@ -67,10 +74,10 @@ export function createDaemonRolePlanJournal(origin: () => string | null, authori
 		if (!value || typeof value !== "object" || !("result" in value)) throw new Error("journal_unavailable");
 		return value.result;
 	}
-	async function write(operation: "reserve" | "save", record: RolePlanRecord, confirmationProof?: string) {
+	async function write(operation: "reserve" | "save" | "amend", record: RolePlanRecord, confirmationProof?: string) {
 		const saved = plan(await request(operation, { record, ...(confirmationProof ? { confirmationProof } : {}) }));
 		if (saved.projectId !== record.projectId || saved.confirmationId !== record.confirmationId || saved.intentHash !== record.intentHash || !isDeepStrictEqual(saved.intent, record.intent)) throw new Error("journal_unavailable");
-		if (operation === "save" && !isDeepStrictEqual(saved, { ...record, version: record.version + 1 })) throw new Error("journal_unavailable");
+		if (operation !== "reserve" && !isDeepStrictEqual(saved, { ...record, version: record.version + 1 })) throw new Error("journal_unavailable");
 		return saved;
 	}
 	return {
@@ -86,8 +93,16 @@ export function createDaemonRolePlanJournal(origin: () => string | null, authori
 			if (!Array.isArray(result)) throw new Error("journal_unavailable");
 			return result.map(plan);
 		},
+		listSession: async (projectId, sessionId) => {
+			const result = await request("listSession", { projectId, sessionId });
+			if (!Array.isArray(result)) throw new Error("journal_unavailable");
+			const records = result.map(plan);
+			if (records.some((record) => record.projectId !== projectId || record.sessionId !== sessionId)) throw new Error("journal_unavailable");
+			return records;
+		},
 		reserve: (record, proof) => write("reserve", record, proof),
 		save: (record) => write("save", record),
+		amend: (record, proof) => write("amend", record, proof),
 		importResult: async (result) => {
 			const saved = stepResult(await request("importResult", { result }), result.planId);
 			if (saved.stepId !== result.stepId || saved.issueId !== result.issueId) throw new Error("journal_unavailable");

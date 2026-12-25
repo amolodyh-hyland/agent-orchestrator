@@ -497,8 +497,8 @@ completed plan accepts no further writes.
   id for delegation steps. A retry stays requested while role runs are off.
   Further failures, failed creates, cancelled or deleted issues, or the breaker
   pause the plan; failed creates and failed runs both count toward the breaker.
-  A paused plan resumes only through a confirmed Resume; any change to the
-  plan waits for the diff confirmation (U4b).
+  A paused plan resumes only through a confirmed Resume or a confirmed change;
+  any change to the plan needs the diff confirmation (TK-MA80, U4b).
 - A teammate's reassignment or status change is recorded and never reverted;
   a reassigned step gets no retries.
 - Stop works even with role runs off. It cancels only active runs on issues the
@@ -558,7 +558,7 @@ steps.
 - Resume continues a plan paused by the breaker or a manual pause, as
   confirmed. It is refused with `target_changed` when a role target moved,
   `step_failed` when a step in the open stage failed, and `parent_failed` when
-  the parent could not be updated; those wait for the diff confirmation (U4b)
+  the parent could not be updated; those wait for the diff confirmation below
   or Stop.
 - "Mark resolved" applies only to a `stop_unresolved` step of a stopping plan
   and records `resolved_by_user`.
@@ -569,13 +569,57 @@ the plan binding. It also wires the awareness read client: `listChildren` for
 Stop and adoption, and `actingMember` from `/api/me`. A ticker advances active
 plans every 15 seconds while the daemon is ready, starting with `resumeAll`.
 Its `onChanged(projectId, sessionId)` option is called after every journal
-reserve or save, so the role run panel can refetch. Only issue steps are drafted
+reserve, save or amend, so the role run panel can refetch. Only issue steps are drafted
 here: the desktop refuses delegation steps with
 `delegation_steps_unsupported`. Coverage is in
 `multica-role-plan-confirmation.test.ts`,
 `multica-role-plan-confirmation-ipc.test.ts`,
 `multica-role-plan-user-action.test.ts`, `multica-role-plan-desktop.test.ts`,
 `multica-role-plan-reads.test.ts` and `MulticaRolePlanDialog.test.tsx`.
+
+### Plan changes and the diff confirmation (TK-MA80, U4b)
+
+Any change to a confirmed plan beyond the free retry needs its own native
+confirmation of the exact diff. The role run panel mounts
+`MulticaRolePlanChangeButton` on a running or paused plan. It opens the
+session's `MulticaRolePlanDialog` in change mode through
+`stores/multica-role-plan-change-store.ts`.
+
+- `multicaRolePlan:changeDraft` returns the plan as the editor starts from it,
+  only for a running or paused plan of the same session. That includes the
+  intent hash the change is based on. Started steps are locked. A failed or
+  cancelled step that has not been replaced can be replaced by a new step in
+  the same or a later stage; the original keeps its outcome. Pending steps can
+  be edited, removed or added, and the limits can change. The plan title,
+  description, binding and project cannot change.
+- `multicaRolePlan:previewChange` rebuilds every pending step from the current
+  role map. It refuses `plan_changed` if the plan's hash moved since the draft,
+  `plan_unchanged` for no change, `step_started` for an edit or removal of a
+  started step and `invalid_replacement` for a bad replacement. The preview
+  marks each step added, changed, removed or unchanged, names the step a new
+  one replaces and flags changed limits.
+- The confirm button and trusted click are the same as for a new plan. The
+  native dialog is "Confirm Multica plan change" with the diff counts and every
+  remaining step. Main rebuilds the change after the dialog, refuses
+  `target_changed` if anything moved, then calls
+  `runner.human.amendFromUserAction`. The runner checks the plan hash again,
+  rechecks the role targets of every pending step and writes the change with
+  the daemon journal's `amend` operation and its own proof
+  (`role-plan-amendment-v1`). The daemon's `AmendsRolePlan` accepts only these
+  changes and appends the confirmation to the plan's amendments.
+- A paused plan resumes with the confirmed change. That covers `target_changed`
+  (pending steps are re-mapped to the moved targets) and replacing the failed
+  step behind `step_failed`. A plan paused with `parent_failed` cannot be
+  changed (`plan_not_amendable`): a change cannot fix the parent, so it can
+  only be stopped.
+- Only a proof-checked change can mark a step replaced: the daemon's plain
+  save keeps every step's `replacedBy` as it was.
+
+Coverage is in the domain, store, journal route and authority Go tests,
+`multica-role-plan.test.ts`, `multica-role-plan-runner.test.ts`,
+`multica-role-plan-confirmation.test.ts`,
+`multica-role-plan-confirmation-ipc.test.ts`,
+`multica-role-plan-desktop.test.ts` and `MulticaRolePlanDialog.test.tsx`.
 
 ### Role step results (TK-MA82, U6)
 
