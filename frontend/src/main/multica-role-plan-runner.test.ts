@@ -16,6 +16,7 @@ const SQUAD = "66666666-6666-4666-8666-666666666666";
 const MEMBER = "99999999-9999-4999-8999-999999999999";
 const APPROVAL = { id: "plan-approval-1", userId: "user-1", at: "2026-12-24T09:00:00.000Z" };
 const STOP = { id: "stop-1", userId: "user-1", at: "2026-12-24T10:00:00.000Z" };
+const RESUME = { id: "resume-1", userId: "user-1", at: "2026-12-24T09:30:00.000Z" };
 
 function intent(limits: Partial<RolePlanLimits> = {}): RolePlanIntent {
 	const value = fixture().intent;
@@ -165,7 +166,7 @@ describe("role plan runner", () => {
 		h.finishDelegation(next.steps[1].delegationRequestId, "completed");
 		next = await h.runner.advance(plan.planId);
 		expect(h.creates.at(-1)).toMatchObject({ title: "Build the export button", assignee: { type: "squad", id: SQUAD }, stage: 2 });
-		expect(h.targetsCurrent.mock.calls.at(-1)?.[1].map((s) => s.id)).toEqual(["build"]);
+		expect(h.targetsCurrent.mock.calls.at(-1)?.[2].map((s) => s.id)).toEqual(["build"]);
 
 		h.setIssue(h.stepIssue(next, "build"), { status: "done", statusCategory: "done" });
 		expect((await h.runner.advance(plan.planId)).state).toBe("completed");
@@ -209,6 +210,8 @@ describe("role plan runner", () => {
 		expect(next.steps[0]).toMatchObject({ state: "failed", failureCode: "agent_error" });
 		expect(h.comments).toHaveLength(1);
 		expect(next.failures).toHaveLength(2);
+		// The free retry ran under the plan confirmation alone.
+		expect(h.journal.journal.reserve).toHaveBeenCalledTimes(1);
 	});
 
 	it("trips the breaker and stops retrying", async () => {
@@ -427,6 +430,64 @@ describe("role plan runner", () => {
 		const p2 = await confirm(h2, { breakerFailures: 1 });
 		h2.createResults.push({ ok: false, kind: "forbidden" });
 		expect(await h2.runner.advance(p2.planId)).toMatchObject({ state: "paused", pauseReason: "breaker" });
+	});
+
+	it("resumes a paused plan once its role targets are current again", async () => {
+		const { h, plan } = await started();
+		h.setIssue(h.stepIssue(plan, "design"), { status: "done", statusCategory: "done" });
+		h.finishDelegation(plan.steps[1].delegationRequestId, "completed");
+		h.targetsCurrent.mockResolvedValueOnce(false);
+		await h.runner.advance(plan.planId);
+		h.targetsCurrent.mockResolvedValueOnce(false);
+		await expect(h.runner.human.resumeFromUserAction(plan.planId, RESUME)).rejects.toThrow("target_changed");
+		h.setEnabled(false);
+		await expect(h.runner.human.resumeFromUserAction(plan.planId, RESUME)).rejects.toThrow("role_runs_disabled");
+		h.setEnabled(true);
+		expect(h.creates.map((c) => c.title)).not.toContain("Build the export button");
+		const resumed = await h.runner.human.resumeFromUserAction(plan.planId, RESUME);
+		expect(resumed.state).toBe("running");
+		expect(h.creates.at(-1)).toMatchObject({ title: "Build the export button", assignee: { type: "squad", id: SQUAD } });
+		await expect(h.runner.human.resumeFromUserAction(plan.planId, RESUME)).rejects.toThrow("plan_not_paused");
+		await expect(h.runner.human.resolveFromUserAction(plan.planId, "build", RESUME)).rejects.toThrow("step_not_unresolved");
+	});
+
+	it("does not resume past a failed step", async () => {
+		const { h, plan } = await started({ freeRetries: 0 });
+		const design = h.stepIssue(plan, "design");
+		h.setIssue(design, {}, [run("run-1", design, "failed", "2026-12-24T09:02:00Z")]);
+		expect(await h.runner.advance(plan.planId)).toMatchObject({ state: "paused", pauseReason: "step_failed" });
+		await expect(h.runner.human.resumeFromUserAction(plan.planId, RESUME)).rejects.toThrow("step_failed");
+	});
+
+	it("does not resume a plan whose parent could not be created", async () => {
+		const h = harness();
+		const plan = await confirm(h);
+		h.createResults.push({ ok: false, kind: "forbidden" });
+		expect(await h.runner.advance(plan.planId)).toMatchObject({ state: "paused", pauseReason: "parent_failed" });
+		const creates = h.creates.length;
+		await expect(h.runner.human.resumeFromUserAction(plan.planId, RESUME)).rejects.toThrow("parent_failed");
+		expect(await h.journal.journal.get(plan.planId)).toMatchObject({ state: "paused", pauseReason: "parent_failed" });
+		expect(h.creates.length).toBe(creates);
+	});
+
+	it("lets the user resolve a step Stop could not, and only such a step", async () => {
+		const h = harness();
+		const plan = await confirm(h, { maxConcurrentRuns: 1 });
+		const parent = uuid();
+		h.issues.set(parent, { issue: issue(parent, { title: "Ship the export button" }), runs: [] });
+		h.createResults.push(created(parent), { ok: false, kind: "timeout" });
+		await h.runner.advance(plan.planId);
+		// A teammate reassigned the orphan, so it is no longer provably the plan's.
+		const orphan = uuid();
+		h.issues.set(orphan, { issue: issue(orphan, { title: "Design the export button", parentIssueId: parent, assigneeType: "member", assigneeId: "member-1" }), runs: [run("run-orphan", orphan, "running")] });
+		let stopped = await h.runner.human.stopFromUserAction(plan.planId, STOP);
+		stopped = await h.runner.advance(plan.planId);
+		expect(stopped).toMatchObject({ state: "stopping", steps: [expect.objectContaining({ failureCode: "stop_unresolved" }), expect.anything(), expect.anything()] });
+		await expect(h.runner.human.resolveFromUserAction(plan.planId, "build", RESUME)).rejects.toThrow("step_not_unresolved");
+		const resolved = await h.runner.human.resolveFromUserAction(plan.planId, "design", RESUME);
+		expect(resolved.state).toBe("stopped");
+		expect(resolved.steps[0]).toMatchObject({ state: "cancelled", failureCode: "resolved_by_user", issueId: "" });
+		expect(h.cancels).toEqual([]);
 	});
 
 	it("continues an unfinished plan after a restart from the journal alone", async () => {

@@ -126,9 +126,8 @@ function receiptState(evidence: RunEvidence): Pick<TimelineStep, "state" | "reas
 
 function currentStageState(detail: TimelineDetail, stage: (typeof STAGE_STEPS)[number], event: RunEvidence | undefined): Pick<TimelineStep, "state" | "reasons" | "recordedAt"> {
 	const recordedAt = event?.recordedAt;
-	if (event && event.kind !== "hold" && !event.confirmed) return { state: "claimed", reasons: [], recordedAt };
+	if (event && !event.confirmed) return { state: "claimed", reasons: [], recordedAt };
 	if ((detail.blockers ?? []).length > 0) return { state: "held", reasons: detail.blockers, recordedAt };
-	if (event?.kind === "hold") return { state: "held", reasons: event.blockers ?? [], recordedAt };
 	if (stage === "handoff") return { state: "awaiting", reasons: [], recordedAt };
 	return { state: event ? "verified" : "pending", reasons: [], recordedAt };
 }
@@ -142,7 +141,7 @@ export function runTimelineSteps(detail: TimelineDetail, label: (step: string) =
 		const base = { key: stage, label: label(stage), reasons: [], pass: stage === "review" && passes > 0 ? passes : undefined };
 		if (index < currentIndex) return { ...base, state: "verified" };
 		if (index > currentIndex) return { ...base, state: "pending" };
-		const event = latest((e) => e.stage === stage && (e.kind === STAGE_CLAIM[stage] || e.kind === "hold"));
+		const event = latest((e) => e.stage === stage && e.kind === STAGE_CLAIM[stage]);
 		return { ...base, current: true, ...currentStageState(detail, stage, event) };
 	});
 	const absent: StepState = detail.olderMissing ? "unloaded" : "pending";
@@ -165,7 +164,7 @@ function RunTimeline({ projectId, sessionId, runId, recorded }: { projectId: str
 	return <RunTimelineSection projectId={projectId} sessionId={sessionId} runId={runId} recorded={recorded} />;
 }
 
-function RunTimelineSection({ projectId, sessionId, runId, recorded }: { projectId: string; sessionId: string; runId: string; recorded: number }) {
+export function RunTimelineSection({ projectId, sessionId, runId, recorded }: { projectId: string; sessionId: string; runId: string; recorded: number }) {
 	const { t } = useTranslation();
 	const [settledRunId, setSettledRunId] = useState(runId.trim());
 	useEffect(() => {

@@ -1,14 +1,13 @@
 import { createHash } from "node:crypto";
 import type { PublicApiBinding } from "./multica-public-api";
+import { ROLE_PLAN_DEFAULT_LIMITS, ROLE_PLAN_LIMIT_BOUNDS } from "../shared/multica-role-plan-confirmation";
 
 export type RolePlanLimits = { maxSteps: number; maxConcurrentRuns: number; freeRetries: number; breakerFailures: number; breakerWindowMinutes: number };
 
 /** Defaults the plan settings start from; the user confirms the limits with each plan. */
-export const MULTICA_ROLE_PLAN_DEFAULT_LIMITS: Readonly<RolePlanLimits> = Object.freeze({ maxSteps: 6, maxConcurrentRuns: 3, freeRetries: 1, breakerFailures: 3, breakerWindowMinutes: 15 });
+export const MULTICA_ROLE_PLAN_DEFAULT_LIMITS: Readonly<RolePlanLimits> = ROLE_PLAN_DEFAULT_LIMITS;
 /** Bounds the daemon also enforces. */
-export const MULTICA_ROLE_PLAN_LIMIT_BOUNDS: Readonly<Record<keyof RolePlanLimits, readonly [number, number]>> = Object.freeze({
-	maxSteps: [1, 12], maxConcurrentRuns: [1, 6], freeRetries: [0, 3], breakerFailures: [1, 10], breakerWindowMinutes: [1, 1440],
-});
+export const MULTICA_ROLE_PLAN_LIMIT_BOUNDS: Readonly<Record<keyof RolePlanLimits, readonly [number, number]>> = ROLE_PLAN_LIMIT_BOUNDS;
 export const MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS = 3;
 
 export type RolePlanStepIntent = {

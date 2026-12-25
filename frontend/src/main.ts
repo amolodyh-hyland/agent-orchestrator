@@ -20,6 +20,7 @@ import { createMainProcessDelegationAuthority } from "./main/multica-delegation-
 import { registerDesktopDelegation } from "./main/multica-delegation-desktop";
 import { createDaemonRolePlanJournal } from "./main/multica-role-plan-journal";
 import { registerRolePlanViewIpc } from "./main/multica-role-plan-view-ipc";
+import { registerDesktopRolePlans } from "./main/multica-role-plan-desktop";
 import { registerProjectContextIpc } from "./main/project-context-ipc";
 import { SideLaunchRecovery } from "./main/side-launch-recovery";
 import { launchTriageInTerminal } from "./main/triage-launch";
@@ -625,6 +626,7 @@ let factoryRunConfirmation: ReturnType<typeof registerFactoryRunConfirmation> | 
 let outerNative: ReturnType<typeof registerOuterNative> | null = null;
 let multicaDelegation: ReturnType<typeof registerDesktopDelegation> | null = null;
 let multicaRolePlanView: ReturnType<typeof registerRolePlanViewIpc> | null = null;
+let multicaRolePlans: ReturnType<typeof registerDesktopRolePlans> | null = null;
 let multicaLocalServer: MulticaLocalServer | null = null;
 let multicaLocalServerIpc: { dispose: () => void } | null = null;
 let multicaAwareness: MulticaAwareness | null = null;
@@ -834,6 +836,8 @@ let soundNotificationsEnabled = DEFAULT_UI_SETTINGS.soundNotificationsEnabled;
 // Live mirror of `notificationsEnabled`. The renderer already drops notifications
 // while it is off; main checks too so no alert, sound or bounce slips through.
 let notificationsEnabled = DEFAULT_UI_SETTINGS.notificationsEnabled;
+// Live mirror of `multicaRoleRunsEnabled`: confirmed role plans start and advance only while it is on.
+let multicaRoleRunsEnabled = DEFAULT_UI_SETTINGS.multicaRoleRunsEnabled;
 
 // Plays the bundled notification sound through the renderer (main has no
 // audio output). `shell.beep()` is only the fallback for when no shell is
@@ -1962,6 +1966,29 @@ async function createWindowInternal(): Promise<void> {
 		ipcMain, shellWebContents,
 		journal: createDaemonRolePlanJournal(() => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null, delegationConfirmation.authority, globalThis.fetch),
 	});
+	const ROLE_PLAN_DIALOGS = {
+		create: { title: "Confirm Multica role plan", message: "Start this exact plan in Multica?", button: "Confirm plan" },
+		stop: { title: "Stop Multica role plan", message: "Stop this plan and cancel its runs?", button: "Stop plan" },
+		resume: { title: "Resume Multica role plan", message: "Resume this plan?", button: "Resume plan" },
+		resolve: { title: "Resolve Multica plan step", message: "Mark this step resolved?", button: "Mark resolved" },
+	} as const;
+	multicaRolePlans = registerDesktopRolePlans({
+		ipcMain, shellWebContents, authority: delegationConfirmation.authority, credentials: multicaCredentials,
+		watchStore: createMulticaWatchConfigStore(browserProfileStateDir()),
+		actionLog: getMulticaActionLog(browserProfileStateDir()),
+		daemonOrigin: () => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null,
+		daemonFetch: globalThis.fetch,
+		fetch: (url, init) => net.fetch(url instanceof URL ? url.href : url, init),
+		enabled: () => multicaRoleRunsEnabled,
+		onChanged: (projectId, sessionId) => multicaRolePlanView?.changed(projectId, sessionId),
+		confirm: async (kind, detail) => {
+			if (!mainWindow || mainWindow.isDestroyed()) return false;
+			const text = ROLE_PLAN_DIALOGS[kind];
+			const result = await dialog.showMessageBox(mainWindow, { type: "question", title: text.title, message: text.message, detail,
+				buttons: ["Cancel", text.button], defaultId: 0, cancelId: 0, noLink: true });
+			return result.response === 1;
+		},
+	});
 	// Start, stop and restart the self-hosted Multica server (Docker Compose). Nothing runs until
 	// the Settings block is shown; the Multica view host is not involved.
 	multicaLocalServer = createMulticaLocalServer({
@@ -2291,6 +2318,8 @@ async function createWindowInternal(): Promise<void> {
 		multicaDelegation = null;
 		multicaRolePlanView?.dispose();
 		multicaRolePlanView = null;
+		multicaRolePlans?.dispose();
+		multicaRolePlans = null;
 		multicaLocalServerIpc?.dispose();
 		multicaLocalServerIpc = null;
 		multicaLocalServer?.dispose();
@@ -5430,6 +5459,7 @@ ipcMain.handle("uiSettings:get", async (): Promise<UiSettings> => {
 	trayController?.setLocale(result.locale);
 	cachedUiLocale = result.locale;
 	notificationsEnabled = result.notificationsEnabled;
+	multicaRoleRunsEnabled = result.multicaRoleRunsEnabled;
 	soundNotificationsEnabled = result.soundNotificationsEnabled;
 	terminalShellPreference = result.terminalShell;
 	shellEnvPromise = null;
@@ -6291,6 +6321,7 @@ app.whenReady().then(async () => {
 		? await readUiSettings(path.dirname(keybindingRunFile))
 		: { ...DEFAULT_UI_SETTINGS };
 	notificationsEnabled = initialUiSettings.notificationsEnabled;
+	multicaRoleRunsEnabled = initialUiSettings.multicaRoleRunsEnabled;
 	soundNotificationsEnabled = initialUiSettings.soundNotificationsEnabled;
 	terminalShellPreference = initialUiSettings.terminalShell;
 	cachedUiLocale = initialUiSettings.locale;

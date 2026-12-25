@@ -104,6 +104,17 @@ describe("run timeline",()=>{
   expectStates({Review:"Verified",Handoff:"Held"});
  });
 
+ it.each([
+  {name:"implementation",events:[...toImplementation,...claim("completion","implementation","human_evidence_confirmation_required")],nextAction:"advance_to_review",states:{Implementation:"Verified"} as Record<string,string>},
+  {name:"handoff",events:toHandoff,nextAction:"human_release_decision",states:{Review:"Verified",Handoff:"Awaiting release decision"}},
+ ])("follows live readiness once a $name hold has cleared",async({name,events,nextAction,states})=>{
+  serve(detail(name,[...events,{kind:"hold",stage:name,confirmed:true,blockers:["__root__:dirty_source"]}],{nextAction}));
+  mount();
+  await screen.findByText("Cleanup",{selector:"span"});
+  expectStates(states);
+  expect(within(region()).queryByText("__root__:dirty_source")).toBeNull();
+ });
+
  it("pages older events so earlier receipts are not reported missing",async()=>{
   const older=ledger([...toHandoff,{kind:"ship",stage:"handoff",ship:{verified:true}}]);
   const recent=Array.from({length:100},()=>({kind:"hold",stage:"handoff",confirmed:true,blockers:["handoff_decision_stale"]}));

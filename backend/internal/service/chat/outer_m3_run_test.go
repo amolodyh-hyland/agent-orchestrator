@@ -23,6 +23,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/factoryrun"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/outer"
+	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 )
 
 type m3RunReader struct {
@@ -259,5 +261,66 @@ func TestOuterM3RunNativeRoutesKeepClaimsAndDecisionsSeparate(t *testing.T) {
 	}
 	if f.providers[spec.SessionID].sendCalls != 0 {
 		t.Fatal("native evidence decision launched work")
+	}
+}
+
+func TestOuterM3RunRecordsDaemonVerifiedShipAndBuildReceiptsOnly(t *testing.T) {
+	f, svc, _, spec := m3RunFixture(t)
+	approveM3(t, f, spec)
+	repo := domain.RootWorkspaceRepoName
+	record := func(version int64, in factoryrun.RecordInput) domain.OuterActionSpec {
+		in.ExpectedVersion, in.Actor = version, "outer-orchestrator"
+		s := spec
+		s.Operation = "run.evidence"
+		s.Run = &domain.OuterRunSpec{ID: spec.Run.ID, ExpectedVersion: version}
+		s.Run.Payload, _ = json.Marshal(in)
+		return s
+	}
+	propose := func(s domain.OuterActionSpec) error {
+		_, err := f.outer.ProposePlan(domain.WithOuterNativeAction(context.Background(), domain.OuterNativeAction{Operation: "outer.read"}), domain.OuterPlanProposal{RequestID: f.request(), SourceProjects: []string{"a"}, Actions: []domain.OuterActionSpec{s}})
+		return err
+	}
+	shipReceipt := &domain.RunShipReceipt{RepoName: repo, PRURL: "https://github.com/acme/app/pull/7", ReviewReceiptID: "review-1", ApprovedHeadSHA: strings.Repeat("b", 40), MergeSHA: strings.Repeat("c", 40), MergeMethod: "squash"}
+	ship := record(0, factoryrun.RecordInput{Decision: "shipped", Ship: shipReceipt})
+	approveM3(t, f, ship)
+	build := record(1, factoryrun.RecordInput{Decision: "built", Build: &domain.RunBuildReceipt{RepoName: repo, SessionID: spec.SessionID, MergeSHA: strings.Repeat("c", 40), Version: "0.16.1-noetaxis.f7d3481", Signing: "adhoc", Artifacts: []domain.RunBuildArtifact{{Path: "AO.dmg", Digest: strings.Repeat("e", 64)}}, Readiness: domain.RunBuildReadiness{Command: "make readiness", Passed: 3}}})
+	approveM3(t, f, build)
+	detail, err := svc.Get(context.Background(), spec.Run.ID)
+	if err != nil || detail.Run.Version != 2 {
+		t.Fatal(detail.Run, err)
+	}
+	kinds := map[string]domain.RunEvidence{}
+	for _, e := range detail.Evidence {
+		kinds[e.Kind] = e
+	}
+	if e := kinds["ship"]; e.Ship == nil || e.Ship.Verified || e.Confirmed || e.Actor != "outer-orchestrator" || len(e.Blockers) == 0 {
+		t.Fatal("outer ship receipt skipped daemon verification", e)
+	}
+	if e := kinds["build"]; e.Build == nil || e.Build.Verified || e.Confirmed || e.Actor != "outer-orchestrator" || len(e.Blockers) == 0 {
+		t.Fatal("outer build receipt skipped daemon verification", e)
+	}
+	install := record(2, factoryrun.RecordInput{Decision: "installed", Install: &domain.RunInstallReceipt{RepoName: repo, BuildReceiptID: kinds["build"].ID, Version: "0.16.1-noetaxis.f7d3481"}})
+	if err := propose(install); !errors.Is(err, domain.ErrOuterHeld) {
+		t.Fatal("outer install receipt was not held", err)
+	}
+	for _, op := range []string{"run.release", "run.restore", "run.steer", "release", "restore", "steer"} {
+		s := record(2, factoryrun.RecordInput{Decision: "held"})
+		s.Operation = op
+		if err := propose(s); !errors.Is(err, domain.ErrOuterHeld) {
+			t.Fatal("held adapter admitted", op, err)
+		}
+	}
+	request := f.request()
+	disabled := outer.New(f.st, projectsvc.New(f.st), f, outer.WithClock(f.now))
+	disabled.SetTransport(f.chat)
+	disabled.SetRuns(svc)
+	if _, err := disabled.ProposePlan(domain.WithOuterNativeAction(context.Background(), domain.OuterNativeAction{Operation: "outer.read"}), domain.OuterPlanProposal{RequestID: request, SourceProjects: []string{"a"}, Actions: []domain.OuterActionSpec{record(2, factoryrun.RecordInput{Decision: "shipped", Ship: shipReceipt})}}); !errors.Is(err, domain.ErrOuterHeld) {
+		t.Fatal("receipt admitted without AO_OUTER_M2_ACTIONS", err)
+	}
+	if _, err := f.outer.ProposePlan(domain.WithOuterNativeAction(context.Background(), domain.OuterNativeAction{Operation: "outer.read"}), domain.OuterPlanProposal{RequestID: request, SourceProjects: []string{"a"}, Actions: []domain.OuterActionSpec{record(2, factoryrun.RecordInput{Decision: "shipped", Ship: shipReceipt})}}); err != nil {
+		t.Fatal("enabled receipt proposal held", err)
+	}
+	if f.spawned != 0 || f.providers[spec.SessionID].sendCalls != 0 {
+		t.Fatal("receipt adapter launched work")
 	}
 }

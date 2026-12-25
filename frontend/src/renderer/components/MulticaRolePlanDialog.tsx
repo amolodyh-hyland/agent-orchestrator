@@ -1,0 +1,189 @@
+import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+	ROLE_PLAN_DEFAULT_LIMITS, ROLE_PLAN_FAILURE_CODES, ROLE_PLAN_LIMIT_BOUNDS,
+	type RolePlanBridge, type RolePlanConfirmResult, type RolePlanFailureCode, type RolePlanLimitsInput, type RolePlanPreview,
+	type RolePlanRoleOption, type RolePlanStepDraft,
+} from "../../shared/multica-role-plan-confirmation";
+import type { MessageKey } from "../i18n/messages";
+import { useMulticaRoleRunsStore } from "../stores/multica-role-runs-store";
+import { Button } from "./ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
+import { Input } from "./ui/input";
+import { Label } from "./ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { Textarea } from "./ui/textarea";
+
+const FAILURE_LABELS: Record<RolePlanFailureCode, MessageKey> = {
+	cancelled: "multica.rolePlans.failure.cancelled",
+	confirmation_required: "multica.rolePlans.failure.confirmationRequired",
+	role_runs_disabled: "multica.rolePlans.failure.roleRunsDisabled",
+	role_unmapped: "multica.rolePlans.failure.roleUnmapped",
+	mixed_targets: "multica.rolePlans.failure.mixedTargets",
+	target_changed: "multica.rolePlans.failure.targetChanged",
+	no_credential: "multica.rolePlans.failure.noCredential",
+	connection_changed: "multica.rolePlans.failure.connectionChanged",
+	invalid_limits: "multica.rolePlans.failure.invalidLimits",
+	no_steps: "multica.rolePlans.failure.noSteps",
+	too_many_steps: "multica.rolePlans.failure.tooManySteps",
+	invalid_plan: "multica.rolePlans.failure.invalidPlan",
+	invalid_step: "multica.rolePlans.failure.invalidStep",
+	invalid_stage: "multica.rolePlans.failure.invalidStage",
+	duplicate_step: "multica.rolePlans.failure.duplicateStep",
+	plan_changed: "multica.rolePlans.failure.planChanged",
+	plan_not_paused: "multica.rolePlans.failure.planNotPaused",
+	parent_failed: "multica.rolePlans.failure.parentFailed",
+	step_failed: "multica.rolePlans.failure.stepFailed",
+	step_not_unresolved: "multica.rolePlans.failure.stepNotUnresolved",
+	plan_not_found: "multica.rolePlans.failure.planNotFound",
+	journal_unavailable: "multica.rolePlans.failure.journalUnavailable",
+	journal_conflict: "multica.rolePlans.failure.journalConflict",
+	session_mismatch: "multica.rolePlans.failure.sessionMismatch",
+};
+const LIMIT_LABELS: Record<keyof RolePlanLimitsInput, MessageKey> = {
+	maxSteps: "multica.rolePlans.limits.maxSteps",
+	maxConcurrentRuns: "multica.rolePlans.limits.maxConcurrentRuns",
+	freeRetries: "multica.rolePlans.limits.freeRetries",
+	breakerFailures: "multica.rolePlans.limits.breakerFailures",
+	breakerWindowMinutes: "multica.rolePlans.limits.breakerWindowMinutes",
+};
+const LIMIT_KEYS = Object.keys(LIMIT_LABELS) as (keyof RolePlanLimitsInput)[];
+const isFailureCode = (code: string): code is RolePlanFailureCode => (ROLE_PLAN_FAILURE_CODES as readonly string[]).includes(code);
+
+function nextStepId(rows: readonly { id: string }[]): string {
+	let n = rows.length + 1;
+	while (rows.some((row) => row.id === `step-${n}`)) n++;
+	return `step-${n}`;
+}
+
+export function MulticaRolePlanDialog({ projectId, sessionId, bridge = window.ao?.multicaRolePlans }: { projectId: string; sessionId: string; bridge?: RolePlanBridge }) {
+	const { t } = useTranslation();
+	const enabled = useMulticaRoleRunsStore((state) => state.enabled);
+	const failure = (code: string) => t(isFailureCode(code) ? FAILURE_LABELS[code] : "multica.rolePlans.failure.generic");
+	const [open, setOpen] = useState(false);
+	const [roles, setRoles] = useState<RolePlanRoleOption[]>([]);
+	const [rolesError, setRolesError] = useState("");
+	const [title, setTitle] = useState("");
+	const [description, setDescription] = useState("");
+	const [steps, setSteps] = useState<RolePlanStepDraft[]>([]);
+	const [limits, setLimits] = useState<RolePlanLimitsInput>({ ...ROLE_PLAN_DEFAULT_LIMITS });
+	const [preview, setPreview] = useState<RolePlanPreview | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [message, setMessage] = useState("");
+	const active = useRef<RolePlanPreview | null>(null);
+	const generation = useRef(0);
+	function invalidate() {
+		generation.current++;
+		if (active.current) void bridge?.cancelPreview(active.current.id);
+		active.current = null;
+		setPreview(null);
+	}
+	function resetDraft() {
+		invalidate();
+		setTitle(""); setDescription(""); setSteps([]); setLimits({ ...ROLE_PLAN_DEFAULT_LIMITS }); setBusy(false);
+	}
+	useEffect(() => () => { generation.current++; if (active.current) void bridge?.cancelPreview(active.current.id); active.current = null; }, [bridge]);
+	useEffect(() => bridge?.onResult(({ key, result }: { key: string; result: RolePlanConfirmResult }) => {
+		if (!active.current || key !== active.current.id) return;
+		active.current = null;
+		setPreview(null);
+		setBusy(false);
+		if (result.ok) { resetDraft(); setMessage(t("multica.rolePlans.confirmed")); } else setMessage(failure(result.code));
+	}), [bridge]);
+	useEffect(() => {
+		if (!preview) return;
+		const timer = setTimeout(() => { invalidate(); setMessage(failure("confirmation_required")); }, Math.max(0, preview.expiresAt - Date.now()));
+		return () => clearTimeout(timer);
+	}, [preview]);
+	useEffect(() => {
+		if (!open || !bridge) return;
+		let cancelled = false;
+		bridge.roles(projectId).then((result) => {
+			if (cancelled) return;
+			if (result.ok) { setRoles(result.roles); setRolesError(""); } else setRolesError(result.code);
+		}, () => { if (!cancelled) setRolesError("journal_unavailable"); });
+		return () => { cancelled = true; };
+	}, [open, bridge, projectId]);
+	function edit(next: () => void) { invalidate(); setMessage(""); next(); }
+	function updateStep(id: string, patch: Partial<RolePlanStepDraft>) {
+		edit(() => setSteps((rows) => rows.map((row) => (row.id === id ? { ...row, ...patch } : row))));
+	}
+	function addStep() {
+		edit(() => setSteps((rows) => [...rows, { id: nextStepId(rows), stage: rows.at(-1)?.stage ?? 1, role: roles[0]?.role ?? "", title: "", brief: "" }]));
+	}
+	function removeStep(id: string) {
+		edit(() => setSteps((rows) => rows.filter((row) => row.id !== id)));
+	}
+	async function buildPreview() {
+		invalidate();
+		const version = generation.current;
+		setBusy(true); setMessage("");
+		try {
+			const result = await bridge!.preview({ projectId, sessionId, title, description, steps, limits });
+			if (generation.current !== version) { if (result.ok) void bridge?.cancelPreview(result.preview.id); return; }
+			if (result.ok) { active.current = result.preview; setPreview(result.preview); } else setMessage(failure(result.code));
+		} catch { setMessage(t("multica.rolePlans.previewFailed")); }
+		finally { if (generation.current === version) setBusy(false); }
+	}
+	if (!bridge || !enabled) return null;
+	return <>
+		<Button variant="ghost" size="sm" onClick={() => setOpen(true)}>{t("multica.rolePlans.open")}</Button>
+		<Dialog open={open} onOpenChange={(value) => { if (!value) { resetDraft(); setMessage(""); } setOpen(value); }}>
+			<DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl" showCloseButton={false}>
+				<DialogHeader>
+					<DialogTitle>{t("multica.rolePlans.title")}</DialogTitle>
+					<DialogDescription>{t("multica.rolePlans.description")}</DialogDescription>
+				</DialogHeader>
+				<div className="grid gap-4">
+					{rolesError ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{failure(rolesError)}</p> : null}
+					<section className="grid gap-3" aria-label={t("multica.rolePlans.newPlan")}>
+						<Label className="grid gap-1">{t("multica.rolePlans.planTitle")}<Input value={title} disabled={busy} onChange={(event) => { const value = event.target.value; edit(() => setTitle(value)); }} /></Label>
+						<Label className="grid gap-1">{t("multica.rolePlans.planDescription")}<Textarea value={description} disabled={busy} onChange={(event) => { const value = event.target.value; edit(() => setDescription(value)); }} /></Label>
+						{roles.length === 0 ? <p role="status" className="text-xs text-muted-foreground">{t("multica.rolePlans.noRoles")}</p> : null}
+						{steps.map((row, n) => <fieldset key={row.id} className="grid gap-2 rounded-md border border-border p-3" aria-label={t("multica.rolePlans.stepLabel", { number: n + 1 })}>
+							<span className="font-mono text-caption text-muted-foreground">{row.id}</span>
+							<div className="grid grid-cols-2 gap-2">
+								<Label className="grid gap-1">{t("multica.rolePlans.stage")}<Input type="number" min={1} value={row.stage} disabled={busy} onChange={(event) => updateStep(row.id, { stage: Number(event.target.value) })} /></Label>
+								<Label className="grid gap-1">{t("multica.rolePlans.role")}
+									<Select value={row.role} onValueChange={(role) => updateStep(row.id, { role })} disabled={busy || roles.length === 0}>
+										<SelectTrigger aria-label={t("multica.rolePlans.role")}><SelectValue placeholder={t("multica.rolePlans.chooseRole")} /></SelectTrigger>
+										<SelectContent position="popper" side="bottom" align="start" sideOffset={4}>
+											{roles.map((role) => <SelectItem key={role.role} value={role.role}>{t("multica.rolePlans.roleOption", { role: role.role, target: role.targetLabel })}</SelectItem>)}
+										</SelectContent>
+									</Select>
+								</Label>
+							</div>
+							<Label className="grid gap-1">{t("multica.rolePlans.stepTitle")}<Input value={row.title} disabled={busy} onChange={(event) => updateStep(row.id, { title: event.target.value })} /></Label>
+							<Label className="grid gap-1">{t("multica.rolePlans.brief")}<Textarea value={row.brief} disabled={busy} onChange={(event) => updateStep(row.id, { brief: event.target.value })} /></Label>
+							<Button variant="ghost" size="sm" className="justify-self-start" disabled={busy} onClick={() => removeStep(row.id)}>{t("multica.rolePlans.removeStep")}</Button>
+						</fieldset>)}
+						<Button variant="outline" size="sm" className="justify-self-start" disabled={busy || roles.length === 0} onClick={addStep}>{t("multica.rolePlans.addStep")}</Button>
+						<div className="grid grid-cols-2 gap-2">
+							{LIMIT_KEYS.map((key) => <Label key={key} className="grid gap-1">{t(LIMIT_LABELS[key])}
+								<Input type="number" min={ROLE_PLAN_LIMIT_BOUNDS[key][0]} max={ROLE_PLAN_LIMIT_BOUNDS[key][1]} value={limits[key]} disabled={busy}
+									onChange={(event) => { const value = Number(event.target.value); edit(() => setLimits((current) => ({ ...current, [key]: value }))); }} />
+							</Label>)}
+						</div>
+					</section>
+					{preview ? <section className="grid gap-2 text-sm" aria-label={t("multica.rolePlans.preview")}>
+						<dl className="grid gap-1">
+							<dt className="text-xs text-muted-foreground">{t("multica.rolePlans.destination")}</dt><dd className="break-all">{preview.serverOrigin} ({preview.serverKey}) / {preview.workspaceId}</dd>
+							<dt className="text-xs text-muted-foreground">{t("multica.rolePlans.planTitle")}</dt><dd>{preview.title}</dd>
+							<dt className="text-xs text-muted-foreground">{t("multica.rolePlans.limitsHeading")}</dt>
+							<dd>{LIMIT_KEYS.map((key) => `${t(LIMIT_LABELS[key])}: ${preview.limits[key]}`).join(", ")}</dd>
+						</dl>
+						<ul className="grid gap-2">
+							{preview.steps.map((step) => <li key={step.id} className="grid gap-1 rounded-md border border-border p-2">
+								<span>{t("multica.rolePlans.stepSummary", { stage: step.stage, title: step.title, role: step.role, target: step.targetLabel })}</span>
+								<p className="whitespace-pre-wrap break-words text-xs text-muted-foreground">{step.brief}</p>
+							</li>)}
+						</ul>
+						<Button data-role-plan-preview-id={preview.id} data-role-plan-preview-hash={preview.hash}>{t("multica.rolePlans.confirm")}</Button>
+					</section> : <Button disabled={busy || steps.length === 0} onClick={() => void buildPreview()}>{busy ? t("multica.rolePlans.preparing") : t("multica.rolePlans.previewAction")}</Button>}
+					{message ? <p role="status" className="text-xs text-muted-foreground">{message}</p> : null}
+					<Button variant="secondary" onClick={() => { resetDraft(); setMessage(""); setOpen(false); }}>{t("multica.rolePlans.cancel")}</Button>
+				</div>
+			</DialogContent>
+		</Dialog>
+	</>;
+}

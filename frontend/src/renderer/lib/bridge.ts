@@ -540,6 +540,11 @@ export const aoBridge: AoBridge =
 		multicaRolePlans: {
 			status: async () => ({ ok: true, plans: [] }),
 			onChanged: () => () => undefined,
+			roles: async () => ({ ok: true, roles: [] }),
+			preview: async () => ({ ok: false, code: "role_runs_disabled" }),
+			cancelPreview: async () => undefined,
+			onResult: () => () => undefined,
+			onActionResult: () => () => undefined,
 		},
 		multica: {
 			getState: async () => ({ active: false, status: "unconfigured", url: "" }),
