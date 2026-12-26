@@ -71,6 +71,7 @@ func newMulticaCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newMulticaActionCommand(ctx, "start"))
 	cmd.AddCommand(newMulticaActionCommand(ctx, "stop"))
 	cmd.AddCommand(newMulticaActionCommand(ctx, "restart"))
+	cmd.AddCommand(newMulticaPlanCommand(ctx))
 	return cmd
 }
 

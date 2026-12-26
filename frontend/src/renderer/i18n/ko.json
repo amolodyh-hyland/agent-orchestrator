@@ -7361,6 +7361,7 @@
 	"multica.rolePlans.open": "역할 계획",
 	"multica.rolePlans.title": "Multica 역할 계획",
 	"multica.rolePlans.description": "매핑된 Multica 역할의 단계를 작성합니다. 시스템 대화 상자에서 정확한 계획을 확인하기 전에는 아무것도 실행되지 않습니다.",
+	"multica.rolePlans.proposed": "에이전트가 이 계획을 제안했습니다. 직접 검토하고 미리 본 뒤 확인하세요. 확인하기 전에는 아무것도 실행되지 않습니다.",
 	"multica.rolePlans.newPlan": "새 계획",
 	"multica.rolePlans.planTitle": "계획 제목",
 	"multica.rolePlans.planDescription": "계획 설명",

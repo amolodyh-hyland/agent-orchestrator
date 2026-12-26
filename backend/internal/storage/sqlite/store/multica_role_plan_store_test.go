@@ -102,6 +102,56 @@ func TestMulticaRolePlanReserveSaveAndRestart(t *testing.T) {
 	}
 }
 
+func rolePlanProposal(record domain.MulticaRolePlanRecord) domain.MulticaRolePlanProposal {
+	return domain.MulticaRolePlanProposal{
+		ProjectID: record.ProjectID, SessionID: record.SessionID, Title: "Ship the feature", Description: "Why",
+		Steps: []domain.MulticaRolePlanProposalStep{
+			{ID: "build", Stage: 1, Role: "Builder", Title: "Build it", Brief: "Build the feature."},
+			{ID: "review", Stage: 2, Role: "Reviewer", Title: "Review it", Brief: "Review the feature."},
+		},
+		Limits: domain.DefaultMulticaRolePlanLimits, ProposedAt: "2026-12-26T09:00:00Z",
+	}
+}
+
+func TestMulticaRolePlanProposalStaysPendingUntilAPlanIsConfirmed(t *testing.T) {
+	ctx := context.Background()
+	s, err := sqlite.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := rolePlanRecord(t)
+	if _, found, err := s.GetMulticaRolePlanProposal(ctx, record.ProjectID, record.SessionID); found || err != nil {
+		t.Fatalf("no proposal = %v, %v", found, err)
+	}
+	invalid := rolePlanProposal(record)
+	invalid.Steps[1].Stage = 3
+	if err := s.ProposeMulticaRolePlan(ctx, invalid); !errors.Is(err, domain.ErrInvalidMulticaRolePlanProposal) {
+		t.Fatalf("skipped stage = %v", err)
+	}
+	proposal := rolePlanProposal(record)
+	if err := s.ProposeMulticaRolePlan(ctx, proposal); err != nil {
+		t.Fatal(err)
+	}
+	replacement := rolePlanProposal(record)
+	replacement.Title = "A better plan"
+	if err := s.ProposeMulticaRolePlan(ctx, replacement); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := s.GetMulticaRolePlanProposal(ctx, record.ProjectID, record.SessionID)
+	if err != nil || !found || got.Title != "A better plan" {
+		t.Fatalf("pending proposal = %+v, %v, %v", got, found, err)
+	}
+	if plans, err := s.ListSessionMulticaRolePlans(ctx, record.ProjectID, record.SessionID); err != nil || len(plans) != 0 {
+		t.Fatalf("a proposal confirmed a plan: %+v, %v", plans, err)
+	}
+	if _, err := s.ReserveMulticaRolePlan(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := s.GetMulticaRolePlanProposal(ctx, record.ProjectID, record.SessionID); found || err != nil {
+		t.Fatalf("confirmation left the proposal pending: %v, %v", found, err)
+	}
+}
+
 func TestMulticaRolePlanAmendKeepsWhatStarted(t *testing.T) {
 	ctx := context.Background()
 	s, err := sqlite.Open(t.TempDir())
@@ -142,5 +192,52 @@ func TestMulticaRolePlanAmendKeepsWhatStarted(t *testing.T) {
 	}
 	if got, err := s.GetMulticaRolePlan(ctx, record.PlanID); err != nil || got.Intent.Steps[2].Brief != "A new brief" || got.Amendments[0].PreviousHash != record.IntentHash {
 		t.Fatalf("get = %+v, %v", got, err)
+	}
+}
+
+func TestMulticaRolePlanResultImportedOnce(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s, err := sqlite.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := s.ReserveMulticaRolePlan(ctx, rolePlanRecord(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := domain.MulticaRolePlanResult{PlanID: record.PlanID, StepID: "design", IssueID: "88888888-8888-4888-8888-888888888888", Status: domain.MulticaRolePlanResultAbsent, ReadAt: "2026-12-24T10:00:00Z", Untrusted: true, PullRequests: []domain.MulticaRolePlanPullRequest{{URL: "https://github.com/acme/app/pull/7", State: "open"}}}
+	if _, err := s.ImportMulticaRolePlanResult(ctx, result); !errors.Is(err, domain.ErrDelegationInvalid) {
+		t.Fatalf("result for a pending step = %v", err)
+	}
+	record.Parent = domain.MulticaRolePlanIssue{State: "created", IssueID: "77777777-7777-4777-8777-777777777777", Identifier: "MUL-1", Attempts: 1, FirstAttemptAt: "2026-12-24T09:00:00Z"}
+	record.Steps[0] = domain.MulticaRolePlanStep{ID: "design", State: "running", IssueID: result.IssueID, Identifier: "MUL-2", Attempts: 1, FirstAttemptAt: "2026-12-24T09:01:00Z"}
+	if record, err = s.SaveMulticaRolePlan(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	other := result
+	other.IssueID = "99999999-9999-4999-8999-999999999999"
+	if _, err := s.ImportMulticaRolePlanResult(ctx, other); !errors.Is(err, domain.ErrDelegationInvalid) {
+		t.Fatalf("result for another issue = %v", err)
+	}
+	if got, err := s.ImportMulticaRolePlanResult(ctx, result); err != nil || got.Status != domain.MulticaRolePlanResultAbsent {
+		t.Fatalf("import = %+v, %v", got, err)
+	}
+	later := result
+	later.ReadAt = "2026-12-24T11:00:00Z"
+	if got, err := s.ImportMulticaRolePlanResult(ctx, later); err != nil || got.ReadAt != result.ReadAt {
+		t.Fatalf("repeated import = %+v, %v", got, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = sqlite.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	results, err := s.ListMulticaRolePlanResults(ctx, record.PlanID)
+	if err != nil || len(results) != 1 || results[0].StepID != "design" || len(results[0].PullRequests) != 1 {
+		t.Fatalf("after restart = %+v, %v", results, err)
 	}
 }

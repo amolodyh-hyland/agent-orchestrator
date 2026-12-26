@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { MainProcessDelegationAuthority } from "./multica-delegation-authority";
 import { rolePlanIntentHash, type RolePlanRecord } from "./multica-role-plan";
+import type { RolePlanStepResult } from "./multica-role-plan-results";
 
 export interface RolePlanJournal {
 	get(planId: string): Promise<RolePlanRecord | null>;
@@ -15,6 +16,12 @@ export interface RolePlanJournal {
 /** A session's newest plans, finished ones included, for its role-run panel. */
 export interface RolePlanSessionReader {
 	listSession(projectId: string, sessionId: string): Promise<RolePlanRecord[]>;
+}
+
+/** The imported results of a plan's ended issue steps. A step's first import wins and never changes. */
+export interface RolePlanResultJournal {
+	importResult(result: RolePlanStepResult): Promise<RolePlanStepResult>;
+	listResults(planId: string): Promise<RolePlanStepResult[]>;
 }
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -40,8 +47,15 @@ function plan(value: unknown): RolePlanRecord {
 	return record;
 }
 
+function stepResult(value: unknown, planId: string): RolePlanStepResult {
+	if (!value || typeof value !== "object") throw new Error("journal_unavailable");
+	const result = value as RolePlanStepResult;
+	if (result.planId !== planId || typeof result.stepId !== "string" || result.untrusted !== true || typeof result.text !== "string" || !Array.isArray(result.pullRequests) || !["imported", "withheld", "absent"].includes(result.status)) throw new Error("journal_unavailable");
+	return result;
+}
+
 /** The desktop side of the daemon's role plan journal; requests and responses are authenticated like the delegation journal. */
-export function createDaemonRolePlanJournal(origin: () => string | null, authority: MainProcessDelegationAuthority, fetcher: typeof fetch = fetch): RolePlanJournal & RolePlanSessionReader {
+export function createDaemonRolePlanJournal(origin: () => string | null, authority: MainProcessDelegationAuthority, fetcher: typeof fetch = fetch): RolePlanJournal & RolePlanSessionReader & RolePlanResultJournal {
 	async function request(operation: string, body: object): Promise<unknown> {
 		const base = origin();
 		if (!base) throw new Error("journal_unavailable");
@@ -89,5 +103,15 @@ export function createDaemonRolePlanJournal(origin: () => string | null, authori
 		reserve: (record, proof) => write("reserve", record, proof),
 		save: (record) => write("save", record),
 		amend: (record, proof) => write("amend", record, proof),
+		importResult: async (result) => {
+			const saved = stepResult(await request("importResult", { result }), result.planId);
+			if (saved.stepId !== result.stepId || saved.issueId !== result.issueId) throw new Error("journal_unavailable");
+			return saved;
+		},
+		listResults: async (planId) => {
+			const result = await request("listResults", { planId });
+			if (!Array.isArray(result)) throw new Error("journal_unavailable");
+			return result.map((item) => stepResult(item, planId));
+		},
 	};
 }

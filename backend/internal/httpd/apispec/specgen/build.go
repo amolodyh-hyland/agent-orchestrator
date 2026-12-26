@@ -4317,6 +4317,30 @@ func devOperations() []operation {
 func multicaOperations() []operation {
 	return []operation{
 		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/multica-role-plans/proposal", id: "proposeMulticaRolePlan", tag: "multica",
+			summary:    "Propose a role plan for the human to confirm; it stays pending and never runs by itself",
+			pathParams: []any{controllers.SessionIDParam{}}, reqBody: controllers.ProposeMulticaRolePlanRequest{},
+			resps: []respUnit{
+				{http.StatusCreated, controllers.MulticaRolePlanProposalResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/multica-role-plans", id: "getMulticaRolePlans", tag: "multica",
+			summary:    "Read a session's pending role plan proposal and its confirmed plans' status",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MulticaRolePlansStatusResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/multica/status", id: "getMulticaStatus", tag: "multica",
 			summary: "Get the hosted Multica daemon status",
 			resps: []respUnit{

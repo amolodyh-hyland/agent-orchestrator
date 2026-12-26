@@ -75,10 +75,6 @@
     "mode": "held",
     "operation": "native_only"
   },
-  "DELETE /api/v1/mobile/devices/{installId}": {
-    "mode": "confirm",
-    "operation": "native_only"
-  },
   "DELETE /api/v1/notifications": {
     "mode": "confirm",
     "operation": "native_only"
@@ -196,10 +192,6 @@
     "operation": "native_only"
   },
   "PATCH /api/v1/cues/{cueId}": {
-    "mode": "confirm",
-    "operation": "native_only"
-  },
-  "PATCH /api/v1/mobile/devices/{installId}": {
     "mode": "confirm",
     "operation": "native_only"
   },
@@ -1218,6 +1210,10 @@
   "POST /api/v1/sessions/{sessionId}/move/export": {
     "mode": "held",
     "operation": "native_only"
+  },
+  "POST /api/v1/sessions/{sessionId}/multica-role-plans/proposal": {
+    "mode": "held",
+    "operation": "session.scoped"
   },
   "POST /api/v1/sessions/{sessionId}/panes": {
     "mode": "held",

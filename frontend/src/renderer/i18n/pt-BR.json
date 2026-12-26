@@ -7571,6 +7571,7 @@
 	"multica.rolePlans.open": "Plano de funções",
 	"multica.rolePlans.title": "Plano de funções do Multica",
 	"multica.rolePlans.description": "Rascunhe etapas para as funções mapeadas do Multica. Nada é executado até você confirmar o plano exato em uma caixa de diálogo do sistema.",
+	"multica.rolePlans.proposed": "Um agente propôs este plano. Revise, visualize e confirme você mesmo; nada é executado antes disso.",
 	"multica.rolePlans.newPlan": "Novo plano",
 	"multica.rolePlans.planTitle": "Título do plano",
 	"multica.rolePlans.planDescription": "Descrição do plano",

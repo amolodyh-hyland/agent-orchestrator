@@ -7343,6 +7343,7 @@
 	"multica.rolePlans.open": "角色计划",
 	"multica.rolePlans.title": "Multica 角色计划",
 	"multica.rolePlans.description": "为已映射的 Multica 角色起草步骤。在系统对话框中确认确切的计划之前，不会运行任何内容。",
+	"multica.rolePlans.proposed": "此计划由代理提出。请自行审查、预览并确认；确认之前不会运行任何内容。",
 	"multica.rolePlans.newPlan": "新计划",
 	"multica.rolePlans.planTitle": "计划标题",
 	"multica.rolePlans.planDescription": "计划描述",

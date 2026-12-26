@@ -399,6 +399,8 @@ var shippedMigrations = map[int64]string{
 	20261222100000000: "20261222100000000_factory_run_ship_evidence.sql",
 	20261224073100000: "20261224073100000_factory_run_build_install_evidence.sql",
 	20261224090000000: "20261224090000000_multica_role_plans.sql",
+	20261226090000000: "20261226090000000_multica_role_plan_proposals.sql",
+	20261227090000000: "20261227090000000_multica_role_plan_results.sql",
 }
 
 // reservedLegacyMigrations is empty now that M3's final sequential exception

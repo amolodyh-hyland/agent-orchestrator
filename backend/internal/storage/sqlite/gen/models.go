@@ -646,6 +646,19 @@ type MulticaRolePlan struct {
 	Document       string
 }
 
+type MulticaRolePlanProposal struct {
+	ProjectID string
+	SessionID string
+	Document  string
+}
+
+type MulticaRolePlanResult struct {
+	PlanID     string
+	StepID     string
+	RecordedAt string
+	Document   string
+}
+
 type MulticaRolePlanTransition struct {
 	PlanID     string
 	Version    int64

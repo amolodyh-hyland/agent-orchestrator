@@ -1,0 +1,19 @@
+{
+  "planId": "8d0f5d8e-3c1a-4c55-9a43-0b7f4e2a9c11",
+  "stepId": "design",
+  "issueId": "d0000000-0000-4000-8000-000000000001",
+  "status": "imported",
+  "reason": "",
+  "commentId": "c0000000-0000-4000-8000-000000000001",
+  "text": "Design done.\nThe export button in src/app/export.ts has three states: idle, busy and/or done (12/24).\n\tSee https://github.com/acme/app/pull/12 and keep the menu short.\nFixed the auth flow; the cache keys are rebuilt and format_date handles the disk-full case.",
+  "digest": "4ea885ef15cc8641d1675d3afe45129ee3d38bc3265ea61ed6de42f36d51b527",
+  "byteCount": 259,
+  "pullRequests": [
+    {
+      "url": "https://github.com/acme/app/pull/12",
+      "state": "merged"
+    }
+  ],
+  "readAt": "2026-12-24T09:10:00.000Z",
+  "untrusted": true
+}

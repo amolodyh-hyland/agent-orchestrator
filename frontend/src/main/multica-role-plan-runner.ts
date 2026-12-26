@@ -4,7 +4,9 @@ import type { MainProcessDelegationAuthority } from "./multica-delegation-author
 import type { DelegationIntent, DelegationJournal, DelegationRecord, MainProcessDelegationActions, MulticaDelegationCoordinator } from "./multica-delegation-coordinator";
 import type { PublicApiBinding } from "./multica-public-api";
 import type { MulticaPlanTarget, MulticaWriteClient, MulticaWriteFailure } from "./multica-write-client";
-import type { RolePlanJournal } from "./multica-role-plan-journal";
+import type { RolePlanJournal, RolePlanResultJournal } from "./multica-role-plan-journal";
+import type { RolePlanResultStep } from "./multica-role-plan-reads";
+import { rolePlanStepBrief, rolePlanStepResult, type RolePlanResultRead } from "./multica-role-plan-results";
 import {
 	MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS, amendedRolePlan, rolePlanActive, rolePlanIntentHash, rolePlanIntentProblem, rolePlanPendingStep, rolePlanStepEnded, rolePlanStepReplaced,
 	type RolePlanApproval, type RolePlanIntent, type RolePlanPauseReason, type RolePlanRecord, type RolePlanStepIntent,
@@ -34,6 +36,15 @@ export type RolePlanRunnerOptions = {
 	actingMember: (binding: PublicApiBinding) => Promise<string | null>;
 	/** Whether each step's role still maps to the confirmed target; null while that cannot be checked. */
 	targetsCurrent: (projectId: string, intent: RolePlanIntent, steps: readonly RolePlanStepIntent[]) => Promise<boolean | null>;
+	/**
+	 * Ended issue steps' results. When set, a done step is marked succeeded only after its final comment and pull
+	 * requests were read and imported as untrusted text, and each later step's brief carries the handoff block.
+	 */
+	results?: {
+		journal: RolePlanResultJournal;
+		/** Null while the result cannot be read. */
+		read: (binding: PublicApiBinding, issueId: string, step: RolePlanResultStep) => Promise<RolePlanResultRead | null>;
+	};
 	delegations: { human: MainProcessDelegationActions; coordinator: Pick<MulticaDelegationCoordinator, "process">; journal: Pick<DelegationJournal, "find"> };
 	/** Called once a hand-over parent exists, to link it to the session as an observer. Best effort. */
 	onHandoverParent?: (plan: RolePlanRecord) => Promise<void> | void;
@@ -116,6 +127,25 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 		return result;
 	}
 	const intentOf = (plan: RolePlanRecord, n: number) => plan.intent.steps[n];
+	// The confirmed brief plus the handoff block; imported results never change, so every attempt sends the same text.
+	async function briefOf(plan: RolePlanRecord, n: number): Promise<string> {
+		return options.results ? rolePlanStepBrief(plan, n, await options.results.journal.listResults(plan.planId)) : intentOf(plan, n).brief;
+	}
+	// The plan confirmation covers the import; it is read only while role runs are on. False keeps the step running.
+	async function importResult(plan: RolePlanRecord, n: number): Promise<boolean> {
+		if (!options.results) return true;
+		if (!options.enabled()) return false;
+		const step = plan.steps[n];
+		const s = intentOf(plan, n);
+		const read = await options.results.read(plan.intent.binding, step.issueId, { targetType: s.targetType, targetId: s.targetId, since: step.firstAttemptAt });
+		if (!read) return false;
+		try {
+			await options.results.journal.importResult(rolePlanStepResult(plan, step.id, read, now()));
+			return true;
+		} catch {
+			return false;
+		}
+	}
 
 	function recordFailure(next: RolePlanRecord): boolean {
 		next.failures.push(now());
@@ -196,10 +226,11 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 		const step = plan.steps[n];
 		if (step.attempts >= MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS) return update(plan, (next) => failCreate(next, n, "create_unknown"));
 		const retry = step.state === "creating";
+		const description = await briefOf(plan, n);
 		plan = await update(plan, (next) => { next.steps[n] = startAttempt(step); });
 		const s = intentOf(plan, n);
 		const result = await client(plan).createIssue({
-			title: s.title, description: s.brief, assignee: { type: s.targetType, id: s.targetId },
+			title: s.title, description, assignee: { type: s.targetType, id: s.targetId },
 			parentIssueId: plan.parent.issueId, stage: s.stage, ...(plan.intent.multicaProjectId ? { projectId: plan.intent.multicaProjectId } : {}),
 		});
 		const created = result.ok ? { id: result.data.id, identifier: result.data.identifier }
@@ -209,12 +240,12 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 		return update(plan, (next) => failCreate(next, n, result.ok ? "duplicate" : result.kind));
 	}
 
-	function delegationIntent(plan: RolePlanRecord, n: number): DelegationIntent {
+	function delegationIntent(plan: RolePlanRecord, n: number, instructions = intentOf(plan, n).brief): DelegationIntent {
 		const s = intentOf(plan, n);
 		const { serverKey, origin, workspaceId } = plan.intent.binding;
 		return {
 			binding: { serverKey, origin, workspaceId },
-			payload: { agent_id: s.targetId, expected_runtime_id: s.runtimeId, source: { system: "ao", project_id: plan.projectId, task_id: `role-plan:${plan.planId}:${s.id}` }, task: { title: s.title, instructions: s.brief } },
+			payload: { agent_id: s.targetId, expected_runtime_id: s.runtimeId, source: { system: "ao", project_id: plan.projectId, task_id: `role-plan:${plan.planId}:${s.id}` }, task: { title: s.title, instructions } },
 		};
 	}
 	// Each delegation step is confirmed by the plan confirmation; its approval id is derived from it so a replay reuses the same request.
@@ -225,10 +256,11 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 	async function startDelegation(plan: RolePlanRecord, n: number): Promise<RolePlanRecord> {
 		const step = plan.steps[n];
 		if (step.attempts >= MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS) return update(plan, (next) => failCreate(next, n, "delegation_unavailable"));
+		const instructions = await briefOf(plan, n);
 		plan = await update(plan, (next) => { next.steps[n] = startAttempt(step); });
 		let record: DelegationRecord;
 		try {
-			record = await options.delegations.human.confirmFromUserAction(delegationIntent(plan, n), delegationApproval(plan, n, 0));
+			record = await options.delegations.human.confirmFromUserAction(delegationIntent(plan, n, instructions), delegationApproval(plan, n, 0));
 		} catch (error) {
 			if (TRANSIENT_DELEGATION_ERRORS.includes(message(error))) return plan;
 			return update(plan, (next) => failCreate(next, n, message(error) || "delegation_refused"));
@@ -261,9 +293,10 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 			if (!result.ok && RETRYABLE_CREATE.includes(result.kind)) return plan;
 			return update(plan, (next) => { if (result.ok) next.steps[n].failureCode = ""; else failStep(next, n, `retry_${result.kind}`); });
 		}
+		const instructions = await briefOf(plan, n);
 		let record: DelegationRecord;
 		try {
-			record = await options.delegations.human.confirmFromUserAction(delegationIntent(plan, n), delegationApproval(plan, n, step.retries), step.delegationRequestId);
+			record = await options.delegations.human.confirmFromUserAction(delegationIntent(plan, n, instructions), delegationApproval(plan, n, step.retries), step.delegationRequestId);
 		} catch (error) {
 			if (TRANSIENT_DELEGATION_ERRORS.includes(message(error))) return plan;
 			return update(plan, (next) => failStep(next, n, message(error) || "delegation_refused"));
@@ -283,7 +316,11 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 		const editedAway = !assigned && plan.edits.every((e) => !(e.stepId === step.id && e.field === "assignee" && e.value === assignee));
 		const done = issue.statusCategory === "done" || issue.status === "done";
 		const cancelled = issue.statusCategory === "cancelled" || issue.status === "cancelled";
+		const runs = seen.runs.filter((r) => r.issueId === step.issueId);
+		const running = runs.some((r) => MULTICA_ACTIVE_TASK_STATUSES.includes(r.status) || r.retryPending || r.outcomeUnknown);
 		if (done || cancelled || editedAway) {
+			// Multica posts an agent's final output when its run ends, so a step done mid-run is read once the run is over.
+			if (done && (running || !(await importResult(plan, n)))) return plan;
 			plan = await update(plan, (next) => {
 				// A teammate's change is recorded and respected, never reverted.
 				if (!assigned) edit(next, step.id, "assignee", assignee);
@@ -294,8 +331,7 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 		}
 		if (!assigned) return plan;
 		if (step.failureCode === RETRY_REQUESTED) return retryOrFail(plan, n);
-		const runs = seen.runs.filter((r) => r.issueId === step.issueId);
-		if (runs.some((r) => MULTICA_ACTIVE_TASK_STATUSES.includes(r.status) || r.retryPending || r.outcomeUnknown)) return plan;
+		if (running) return plan;
 		const latest = [...runs].sort((a, b) => (a.endedAt ?? a.startedAt ?? "").localeCompare(b.endedAt ?? b.startedAt ?? "")).at(-1);
 		if (!latest || latest.status !== "failed" || latest.id === step.lastRunId) return plan;
 		plan = await stepFailed(plan, n, latest.id, latest.failureReason ?? "run_failed");

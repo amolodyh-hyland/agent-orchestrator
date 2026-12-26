@@ -7361,6 +7361,7 @@
 	"multica.rolePlans.open": "Rollenplan",
 	"multica.rolePlans.title": "Multica-Rollenplan",
 	"multica.rolePlans.description": "Entwirf Schritte für die zugeordneten Multica-Rollen. Nichts läuft, bevor du den genauen Plan in einem Systemdialog bestätigst.",
+	"multica.rolePlans.proposed": "Ein Agent hat diesen Plan vorgeschlagen. Prüfe ihn, sieh dir die Vorschau an und bestätige ihn selbst; vorher läuft nichts.",
 	"multica.rolePlans.newPlan": "Neuer Plan",
 	"multica.rolePlans.planTitle": "Plantitel",
 	"multica.rolePlans.planDescription": "Planbeschreibung",
