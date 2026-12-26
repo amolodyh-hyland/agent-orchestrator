@@ -93,6 +93,19 @@ describe("role plan step results", () => {
 			["password prose", "Added a password reset link; the password policy needs symbols like @ and !.", false],
 			["masked password", "Set password: ******** in the form.", false],
 			["password placeholder", "password: <redacted> and secret: ${DB_SECRET}", false],
+			["placeholder url password word", "Set DATABASE_URL=postgres://user:password@localhost:5432/app", false],
+			["placeholder url variables", "DATABASE_URL=postgres://${DB_USER}:${DB_PASS}@db:5432/app", false],
+			["placeholder url angle brackets", "postgres://<user>:<password>@host/db", false],
+			["placeholder url mask", "https://user:***@example.com and redis://admin:xxxx@cache:6379", false],
+			["url same user and password", "postgres://postgres:postgres@localhost/db", true],
+			["url empty user", "redis://:p4ss@cache:6379", true],
+			["url empty user placeholder", "redis://:${REDIS_PASSWORD}@cache:6379", false],
+			["password prose with comma", "password: updated, see the vault", false],
+			["password parenthetical", "password: (required)", false],
+			["secret prose with period", "Secret: rotated. Admin password: rotated.", false],
+			["password with digits and period", "password: hunter22.", true],
+			["password after non-breaking spaces", "password:\u00a0abc\u00a0defghij", true],
+			["data link after non-breaking space", "See data:\u00a0text", true],
 		];
 		for (const [name, text, withheld] of cases) {
 			expect([name, rolePlanStepResult(plan(), "design", read(text), AT).status]).toEqual([name, withheld ? "withheld" : "imported"]);
