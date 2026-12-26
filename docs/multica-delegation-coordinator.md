@@ -761,7 +761,9 @@ dialog names the Chief of Staff and says that AO only observes the issue.
 - Once the parent exists, it is added to the session as an observer link. An
   observer link is shown and opened like any link, but status sync never
   writes its status, so AO never moves the Chief of Staff's ticket. A failing
-  link store never holds the plan back.
+  link never holds the plan back; it is tried again on later passes, at most
+  as many times as a step create, and again after a restart (adding a link
+  the store already has does nothing).
 - Stop cancels only the Chief of Staff's runs on the parent. Issues the Chief
   of Staff created stay theirs. A parent whose create outcome is unknown is left
   `stop_unresolved` for the user to resolve.

@@ -46,8 +46,8 @@ export type RolePlanRunnerOptions = {
 		read: (binding: PublicApiBinding, issueId: string, step: RolePlanResultStep) => Promise<RolePlanResultRead | null>;
 	};
 	delegations: { human: MainProcessDelegationActions; coordinator: Pick<MulticaDelegationCoordinator, "process">; journal: Pick<DelegationJournal, "find"> };
-	/** Called once a hand-over parent exists, to link it to the session as an observer. Best effort. */
-	onHandoverParent?: (plan: RolePlanRecord) => Promise<void> | void;
+	/** Links a hand-over parent to the session as an observer; false or a throw is retried on later passes, a bounded number of times. */
+	onHandoverParent?: (plan: RolePlanRecord) => Promise<boolean> | boolean;
 	now?: () => Date;
 };
 
@@ -99,6 +99,8 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 	const { journal } = options;
 	const now = () => (options.now?.() ?? new Date()).toISOString();
 	const queues = new Map<string, Promise<unknown>>();
+	// Observer link attempts per plan in this process; the link store ignores a link it already has.
+	const observerLinks = new Map<string, { linked: boolean; attempts: number }>();
 	function serial<T>(id: string, fn: () => Promise<T>): Promise<T> {
 		const next = (queues.get(id) ?? Promise.resolve()).catch(() => undefined).then(fn);
 		queues.set(id, next);
@@ -391,6 +393,15 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 		return plan;
 	}
 
+	// A failing observer link never holds the plan back.
+	async function linkObserver(plan: RolePlanRecord): Promise<void> {
+		const link = observerLinks.get(plan.planId) ?? { linked: false, attempts: 0 };
+		if (!options.onHandoverParent || link.linked || link.attempts >= MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS) return;
+		link.attempts++;
+		observerLinks.set(plan.planId, link);
+		link.linked = await Promise.resolve(options.onHandoverParent(structuredClone(plan))).catch(() => false) === true;
+	}
+
 	async function pass(planId: string): Promise<RolePlanRecord> {
 		let plan = await load(planId);
 		if (plan.state === "stopping") return stopPass(plan);
@@ -400,8 +411,8 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 			if (!running()) return plan;
 			plan = await createParent(plan);
 			if (plan.parent.state !== "created") return plan;
-			if (isRolePlanHandover(plan)) await Promise.resolve(options.onHandoverParent?.(structuredClone(plan))).catch(() => undefined);
 		}
+		if (isRolePlanHandover(plan)) await linkObserver(plan);
 		for (let n = 0; n < plan.steps.length; n++) {
 			const step = plan.steps[n];
 			if (step.state === "creating") {
