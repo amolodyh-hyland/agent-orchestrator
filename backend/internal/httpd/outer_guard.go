@@ -271,7 +271,7 @@ var outerMutationManifest = map[string]string{
 	"PATCH /api/v1/settings/computer-use":                                                              "native_only",
 	"POST /api/v1/outer/plans":                                                                         "outer.plan.propose",
 	"POST /api/v1/awake/resume":                                                                        "native_only",
-	"POST /api/v1/awake/sessions":                                                                      "session.scoped",
+	"POST /api/v1/awake/sessions":                                                                      "native_only",
 	"POST /api/v1/awake/stop":                                                                          "native_only",
 	"POST /api/v1/agents/accounts/login":                                                               "native_only",
 	"POST /api/v1/agents/accounts/login/{operationId}/cancel":                                          "native_only",

@@ -477,7 +477,7 @@
   },
   "POST /api/v1/awake/sessions": {
     "mode": "confirm",
-    "operation": "session.scoped"
+    "operation": "native_only"
   },
   "POST /api/v1/awake/stop": {
     "mode": "confirm",
