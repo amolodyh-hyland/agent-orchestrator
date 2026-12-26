@@ -5,7 +5,7 @@ import type { AwarenessRun } from "../shared/multica-awareness";
 import type { DelegationIntent, DelegationRecord } from "./multica-delegation-coordinator";
 import type { RolePlanJournal, RolePlanResultJournal } from "./multica-role-plan-journal";
 import type { RolePlanResultRead, RolePlanStepResult } from "./multica-role-plan-results";
-import type { RolePlanIntent, RolePlanLimits, RolePlanRecord } from "./multica-role-plan";
+import { MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS, type RolePlanIntent, type RolePlanLimits, type RolePlanRecord } from "./multica-role-plan";
 import { createMulticaRolePlanRunner, type RolePlanIssueObservation, type RolePlanObservedIssue, type RolePlanRunnerOptions, type RolePlanWriteAccess } from "./multica-role-plan-runner";
 import type { CreateCommentInput, CreateIssueInput, MulticaWriteClient, MulticaWriteResult, CreatedIssue } from "./multica-write-client";
 
@@ -586,15 +586,28 @@ describe("role plan runner", () => {
 		expect(plan.state).toBe("running");
 		expect(plan.steps[0]).toMatchObject({ state: "running", issueId: plan.parent.issueId, identifier: plan.parent.identifier, attempts: 1 });
 		expect(h.accesses.every((a) => JSON.stringify(a.confirmedTargets) === JSON.stringify([{ type: "agent", id: CHIEF }]))).toBe(true);
-		// A failing observer link never holds the plan back, and the parent is linked once.
+		// A failing observer link never holds the plan back, and is retried on later passes a bounded number of times.
 		expect(onHandoverParent).toHaveBeenCalledTimes(1);
 		expect(onHandoverParent.mock.calls[0]).toEqual([expect.objectContaining({ planId: plan.planId, parent: expect.objectContaining({ state: "created", issueId: plan.parent.issueId }) })]);
 
-		expect((await h.runner.advance(plan.planId)).state).toBe("running");
+		for (let i = 0; i < 4; i++) expect((await h.runner.advance(plan.planId)).state).toBe("running");
+		expect(onHandoverParent).toHaveBeenCalledTimes(MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS);
 		h.setIssue(plan.parent.issueId, { status: "done", statusCategory: "done" });
 		expect((await h.runner.advance(plan.planId)).state).toBe("completed");
 		expect(h.creates).toHaveLength(1);
+		expect(onHandoverParent).toHaveBeenCalledTimes(MULTICA_ROLE_PLAN_MAX_CREATE_ATTEMPTS);
+	});
+
+	it("links a hand-over parent again on the next pass until the link lands, then stops", async () => {
+		const onHandoverParent = vi.fn(async () => true).mockResolvedValueOnce(false);
+		const h = harness({ onHandoverParent });
+		const plan = await h.runner.advance((await confirmHandover(h)).planId);
 		expect(onHandoverParent).toHaveBeenCalledTimes(1);
+		await h.runner.advance(plan.planId);
+		await h.runner.advance(plan.planId);
+		await h.runner.advance(plan.planId);
+		expect(onHandoverParent).toHaveBeenCalledTimes(2);
+		expect(onHandoverParent.mock.calls[1]).toEqual([expect.objectContaining({ planId: plan.planId, parent: expect.objectContaining({ issueId: plan.parent.issueId }) })]);
 	});
 
 	it("stops a hand-over by cancelling the Chief of Staff's run on the parent only", async () => {

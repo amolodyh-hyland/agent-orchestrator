@@ -127,7 +127,7 @@ export function registerDesktopRolePlans(options: {
 		targetsCurrent: async (projectId, intent, steps) => rolePlanTargetsMatch(await roles(projectId), intent.binding, steps),
 		onHandoverParent: async (plan) => {
 			const link = rolePlanObserverLink(plan, await refresh());
-			if (link) await options.addObserverLink?.(link);
+			return !!link && (await options.addObserverLink?.(link)) === true;
 		},
 		delegations: { human: { confirmFromUserAction: refused, cancelFromUserAction: refused }, coordinator: { process: refused }, journal: { find: async () => null } },
 	});
