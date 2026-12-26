@@ -356,6 +356,21 @@ describe("multica status sync", () => {
 			expect(fake.issues.get(second.id)?.status).toBe("todo");
 			expect(view(engine, "s-1", "MUL-2")).toMatchObject({ state: "refused", reason: "secondary_link" });
 		});
+
+		it("never writes an observer link, and a later normal link of the same session still writes", async () => {
+			const handover = fake.addIssue({ identifier: "MUL-1", status: "todo" });
+			const other = fake.addIssue({ identifier: "MUL-2", status: "todo" });
+			const sync = start();
+			sync.setFacts({ stale: false, sessions: [working()] });
+			await turnOn(sync, [link({ observer: true }), link({ issueIdentifier: "MUL-2", createdAt: "2026-10-10T09:30:00.000Z" })]);
+			await settled(engine, "s-1", "MUL-2");
+			await sleep(60);
+
+			expect(fake.issues.get(handover.id)?.status).toBe("todo");
+			expect(fake.issues.get(other.id)?.status).toBe("in_progress");
+			expect(view()).toMatchObject({ state: "refused", reason: "observer" });
+			expect(put().every((request) => !request.path.includes(handover.id))).toBe(true);
+		});
 	});
 
 	describe("forward only, done is sticky, reopen", () => {

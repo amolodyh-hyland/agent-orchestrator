@@ -57,6 +57,8 @@ export type MulticaIssueLinkService = {
 	handleAoSessionLink: (url: string) => boolean;
 	/** The awareness read model changed: rebuild the executor line in the open page's menu, only if it differs from what the page shows. */
 	refreshExecutor: () => void;
+	/** Records the parent issue of a Chief of Staff hand-over as an observer link of its session, on the plan's server. */
+	addObserverLink: (link: Omit<MulticaIssueLink, "createdAt" | "observer"> & { serverKey: string }) => Promise<boolean>;
 	dispose: () => void;
 };
 
@@ -273,6 +275,21 @@ export function createMulticaIssueLinkService(options: MulticaIssueLinkServiceOp
 	for (const [channel, handler] of handlers) options.ipcMain.handle(channel, handler);
 
 	return {
+		addObserverLink: async (link) => {
+			if (disposed) return false;
+			try {
+				const all = await options.store.add({ ...link, observer: true });
+				if (!disposed && link.serverKey === serverKey) {
+					replaceLinks(visible(all));
+					syncLinks();
+					pushChanged(links);
+					refreshOpenWithAo();
+				}
+				return true;
+			} catch {
+				return false;
+			}
+		},
 		refreshExecutor: () => {
 			if (!disposed) openWithAo.refreshIfChanged();
 		},

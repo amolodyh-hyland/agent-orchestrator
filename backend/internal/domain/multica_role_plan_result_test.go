@@ -137,4 +137,10 @@ func TestMulticaRolePlanResultOnlyForRunningStep(t *testing.T) {
 	if err := result.ValidateFor(plan); err != nil {
 		t.Fatalf("running step = %v", err)
 	}
+	handover := handoverRolePlan(t)
+	handover.Parent = MulticaRolePlanIssue{State: "created", IssueID: result.IssueID, Identifier: "MUL-1", Attempts: 1, FirstAttemptAt: "2026-12-24T09:00:00Z"}
+	handover.Steps[0] = MulticaRolePlanStep{ID: handover.Steps[0].ID, State: "running", IssueID: result.IssueID, Identifier: "MUL-1"}
+	if err := result.ValidateFor(handover); err != nil {
+		t.Fatalf("running hand-over step = %v", err)
+	}
 }

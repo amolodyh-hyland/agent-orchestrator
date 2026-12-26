@@ -152,6 +152,55 @@ func TestMulticaRolePlanSuccessorKeepsCreatedIssuesAndEndedSteps(t *testing.T) {
 	}
 }
 
+func handoverRolePlan(t *testing.T) MulticaRolePlanRecord {
+	r := cloneRolePlan(t, rolePlanFixture(t))
+	step := r.Intent.Steps[0]
+	step.Kind, step.Role, step.Title, step.TargetType = "handover", "Chief of Staff", r.Intent.Title, "agent"
+	r.Intent.Description, r.Intent.Steps = "", []MulticaRolePlanStepIntent{step}
+	r.IntentHash = MulticaRolePlanIntentHash(r.Intent)
+	r.Steps = []MulticaRolePlanStep{{ID: step.ID, State: "pending"}}
+	return r
+}
+
+func TestMulticaRolePlanHandover(t *testing.T) {
+	r := handoverRolePlan(t)
+	if err := r.Validate(); err != nil {
+		t.Fatalf("hand-over plan: %v", err)
+	}
+	parent := "77777777-7777-4777-8777-777777777777"
+	r.Parent = MulticaRolePlanIssue{State: "created", IssueID: parent, Identifier: "MUL-1", Attempts: 1, FirstAttemptAt: "2026-12-24T09:00:00Z"}
+	r.Steps[0] = MulticaRolePlanStep{ID: r.Steps[0].ID, State: "running", IssueID: parent, Identifier: "MUL-1"}
+	if err := r.Validate(); err != nil {
+		t.Fatalf("hand-over step on the parent: %v", err)
+	}
+	cases := map[string]func(*MulticaRolePlanRecord){
+		"second step":        func(r *MulticaRolePlanRecord) { r.Intent.Steps = append(r.Intent.Steps, r.Intent.Steps[0]) },
+		"squad target":       func(r *MulticaRolePlanRecord) { r.Intent.Steps[0].TargetType = "squad" },
+		"runtime":            func(r *MulticaRolePlanRecord) { r.Intent.Steps[0].RuntimeID = "99999999-9999-4999-8999-999999999999" },
+		"own title":          func(r *MulticaRolePlanRecord) { r.Intent.Steps[0].Title = "Something else" },
+		"parent description": func(r *MulticaRolePlanRecord) { r.Intent.Description = "More" },
+		"empty brief":        func(r *MulticaRolePlanRecord) { r.Intent.Steps[0].Brief = " " },
+		"other issue":        func(r *MulticaRolePlanRecord) { r.Steps[0].IssueID = "88888888-8888-4888-8888-888888888888" },
+	}
+	base := r
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := cloneRolePlan(t, base)
+			mutate(&r)
+			r.IntentHash = MulticaRolePlanIntentHash(r.Intent)
+			if r.Validate() == nil {
+				t.Fatal("accepted")
+			}
+		})
+	}
+	issueStep := cloneRolePlan(t, base)
+	issueStep.Intent.Steps[0].Kind = "issue"
+	issueStep.IntentHash = MulticaRolePlanIntentHash(issueStep.Intent)
+	if issueStep.Validate() == nil {
+		t.Fatal("an issue step reused the parent title")
+	}
+}
+
 func amendedRolePlan(t *testing.T, r MulticaRolePlanRecord, change func(*MulticaRolePlanRecord)) MulticaRolePlanRecord {
 	t.Helper()
 	next := cloneRolePlan(t, r)
@@ -230,11 +279,17 @@ func TestMulticaRolePlanAmendChangesOnlyWhatHasNotStarted(t *testing.T) {
 	}
 	paused := cloneRolePlan(t, r)
 	paused.State, paused.PauseReason = "paused", "step_failed"
-	if !paused.AmendsRolePlan(amendedRolePlan(t, paused, func(n *MulticaRolePlanRecord) { n.Intent.Limits.FreeRetries = 0; n.State, n.PauseReason = "running", "" })) {
+	if !paused.AmendsRolePlan(amendedRolePlan(t, paused, func(n *MulticaRolePlanRecord) {
+		n.Intent.Limits.FreeRetries = 0
+		n.State, n.PauseReason = "running", ""
+	})) {
 		t.Fatal("paused plan not amended")
 	}
 	paused.PauseReason = "parent_failed"
-	if paused.AmendsRolePlan(amendedRolePlan(t, paused, func(n *MulticaRolePlanRecord) { n.Intent.Limits.FreeRetries = 0; n.State, n.PauseReason = "running", "" })) {
+	if paused.AmendsRolePlan(amendedRolePlan(t, paused, func(n *MulticaRolePlanRecord) {
+		n.Intent.Limits.FreeRetries = 0
+		n.State, n.PauseReason = "running", ""
+	})) {
 		t.Fatal("plan whose parent failed resumed by an amendment")
 	}
 }
@@ -297,5 +352,14 @@ func TestMulticaRolePlanAmendReplacesEndedStep(t *testing.T) {
 	}
 	if err := done.Validate(); err != nil {
 		t.Fatalf("plan with a replaced failed step cannot complete: %v", err)
+	}
+}
+
+func TestMulticaRolePlanHandoverIsNotAmended(t *testing.T) {
+	r := handoverRolePlan(t)
+	r.State = "running"
+	next := amendedRolePlan(t, r, func(n *MulticaRolePlanRecord) { n.Intent.Limits.FreeRetries = 0 })
+	if r.AmendsRolePlan(next) {
+		t.Fatal("hand-over amended")
 	}
 }

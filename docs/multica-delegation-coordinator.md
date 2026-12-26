@@ -738,3 +738,49 @@ in the domain, store and journal route Go tests and in
 `multica-role-plan-results.test.ts`, `multica-role-plan-reads.test.ts`,
 `multica-role-plan-journal.test.ts`, `multica-role-plan-runner.test.ts` and
 `multica-read-client.test.ts`.
+
+### Chief of Staff hand-over (TK-MA84, U8)
+
+The Role plan dialog has a second mode, "Hand to the Chief of Staff". Instead of
+drafting steps, the user writes an objective and picks a role mapped to the
+Chief of Staff in the project's role map. The plan then has one `handover` step,
+and that step is the plan itself: the parent issue carries the objective as its
+description and is assigned to the Chief of Staff, who plans and runs the work
+in Multica. It needs the same single native confirmation as any plan; the
+dialog names the Chief of Staff and says that AO only observes the issue.
+
+- Go and TypeScript accept a hand-over only as exactly one `handover` step with
+  an agent target, a title equal to the plan title, a brief and an empty plan
+  description. The confirmation refuses a role that is not mapped to the Chief
+  of Staff (`role_unmapped`).
+- The parent create sets the step's issue, identifier and first attempt from
+  the parent. After an ambiguous create, the duplicate issue is adopted only if
+  the consented user created it after the first attempt and it is still
+  assigned to the Chief of Staff. A free retry mentions the Chief of Staff on
+  the parent.
+- Once the parent exists, it is added to the session as an observer link. An
+  observer link is shown and opened like any link, but status sync never
+  writes its status, so AO never moves the Chief of Staff's ticket. A failing
+  link store never holds the plan back.
+- Stop cancels only the Chief of Staff's runs on the parent. Issues the Chief
+  of Staff created stay theirs. A parent whose create outcome is unknown is left
+  `stop_unresolved` for the user to resolve.
+- Hand-over plans cannot be changed (`plan_not_amendable` in
+  `amendedRolePlan`, Go `AmendsRolePlan` and the change draft), and the role
+  run panel shows no Change button for them. To change direction, steer the
+  Chief of Staff or stop and plan again.
+- Steering: while the hand-over is running and role runs are on, the role run
+  panel offers a comment for the Chief of Staff. Main holds the reviewed text
+  (at most 8 KiB, 2 minutes) bound to the plan, its version and the session.
+  A trusted click on `data-role-plan-action="steer"` shows the exact text in a
+  native confirmation, then posts it as the user on the parent, mentioning the
+  Chief of Staff. The comment's idempotency key is the steer id, so a replay
+  after a restart does not post twice. Anything but a running or paused
+  hand-over is refused with `plan_not_steerable`.
+- The Chief of Staff's final comment on the parent is imported like any
+  issue step's result (U6), with the parent as the step's issue.
+
+Coverage is in the domain Go tests and in `multica-role-plan.test.ts`,
+`multica-role-plan-runner.test.ts`, `multica-role-plan-confirmation.test.ts`,
+`multica-role-plan-desktop.test.ts`, `multica-status-sync.test.ts`, `multica-issue-links.test.ts`,
+`MulticaRolePlanDialog.test.tsx` and `MulticaRoleRunPanel.test.tsx`.
