@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { resolveMulticaServer } from "../shared/multica";
 import type { RolePlanRecord } from "./multica-role-plan";
-import { rolePlanConnection, rolePlanJournalWithChanges, rolePlanRolesOf } from "./multica-role-plan-desktop";
+import { rolePlanConnection, rolePlanJournalWithChanges, rolePlanObserverLink, rolePlanRolesOf } from "./multica-role-plan-desktop";
 import type { RolePlanJournal } from "./multica-role-plan-journal";
 import type { WatchServer } from "./multica-watch-config";
 
@@ -19,6 +19,16 @@ describe("role plan desktop wiring", () => {
 		expect(rolePlanConnection(servers, { serverKey: key, origin: "http://127.0.0.1:9090" })).toBeNull();
 		expect(rolePlanConnection([server({ serverKey: "other" })], { serverKey: "other", origin: "http://127.0.0.1:8080" })).toBeNull();
 		expect(rolePlanConnection([], { serverKey: key, origin: "http://127.0.0.1:8080" })).toBeNull();
+	});
+
+	it("links a hand-over's parent to its session on the plan's server and workspace", () => {
+		const workspaceId = "11111111-1111-4111-8111-111111111111";
+		const issueId = "a0000000-0000-4000-8000-000000000001";
+		const plan = { projectId: "project-1", sessionId: "session-1", intent: { binding: { serverKey: "local", origin: "", workspaceId } }, parent: { state: "created", issueId, identifier: "mul-7" } } as RolePlanRecord;
+		const servers = [server({ serverKey: "local", workspaces: [{ workspaceId, slug: "Acme", name: "Acme", watch: false }] })];
+		expect(rolePlanObserverLink(plan, servers)).toEqual({ sessionId: "session-1", projectId: "project-1", serverKey: "local", workspaceSlug: "acme", issueIdentifier: "MUL-7", workspaceId, issueId });
+		expect(rolePlanObserverLink(plan, [server({ serverKey: "other", workspaces: servers[0].workspaces })])).toBeNull();
+		expect(rolePlanObserverLink({ ...plan, parent: { ...plan.parent, issueId: "", identifier: "" } }, servers)).toBeNull();
 	});
 
 	it("reads the project role map and drops malformed rows", () => {

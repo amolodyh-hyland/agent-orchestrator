@@ -28,6 +28,8 @@ export type MulticaIssueLink = {
 	 */
 	workspaceId?: string;
 	issueId?: string;
+	/** A Chief of Staff hand-over: AO follows the issue but never writes its status. */
+	observer?: true;
 };
 
 export type MulticaIssueRef = { workspaceSlug: string; issueIdentifier: string };
@@ -139,6 +141,7 @@ export function isMulticaIssueLink(value: unknown): value is MulticaIssueLink {
 	if (link.serverKey !== undefined && !isServerKey(link.serverKey)) return false;
 	if ((link.workspaceId === undefined) !== (link.issueId === undefined)) return false;
 	if (link.workspaceId !== undefined && (!isMulticaUuid(link.workspaceId) || !isMulticaUuid(link.issueId))) return false;
+	if (link.observer !== undefined && link.observer !== true) return false;
 	return typeof link.createdAt === "string" && !Number.isNaN(Date.parse(link.createdAt));
 }
 
@@ -170,6 +173,7 @@ export function coerceMulticaIssueLinks(raw: unknown): MulticaIssueLink[] {
 			createdAt: value.createdAt,
 			...(value.serverKey !== undefined ? { serverKey: value.serverKey } : {}),
 			...(value.workspaceId !== undefined && value.issueId !== undefined ? { workspaceId: value.workspaceId, issueId: value.issueId } : {}),
+			...(value.observer ? { observer: true as const } : {}),
 		});
 	}
 	return links.length > MAX_MULTICA_ISSUE_LINKS ? links.slice(-MAX_MULTICA_ISSUE_LINKS) : links;

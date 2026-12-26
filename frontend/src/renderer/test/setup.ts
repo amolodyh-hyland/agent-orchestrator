@@ -661,6 +661,7 @@ if (typeof window !== "undefined") {
 			changeDraft: async () => ({ ok: false, code: "role_runs_disabled" }),
 			previewChange: async () => ({ ok: false, code: "role_runs_disabled" }),
 			cancelPreview: async () => undefined,
+			steerPreview: async () => ({ ok: false, code: "role_runs_disabled" }),
 			onResult: () => () => undefined,
 			onActionResult: () => () => undefined,
 		},

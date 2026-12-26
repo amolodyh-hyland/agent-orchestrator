@@ -21,5 +21,6 @@ export function installRolePlanUserAction(doc: Document, invoke: (channel: strin
 		const action = button.dataset.rolePlanAction;
 		if (action === "stop" || action === "resume") void invoke(ROLE_PLAN_ACTION_CLICK, { action, planId, version });
 		else if (action === "resolve" && button.dataset.rolePlanStepId) void invoke(ROLE_PLAN_ACTION_CLICK, { action, planId, version, stepId: button.dataset.rolePlanStepId });
+		else if (action === "steer" && button.dataset.rolePlanSteerId) void invoke(ROLE_PLAN_ACTION_CLICK, { action, planId, version, steerId: button.dataset.rolePlanSteerId });
 	}, true);
 }

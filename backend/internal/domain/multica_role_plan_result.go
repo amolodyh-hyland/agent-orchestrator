@@ -152,7 +152,7 @@ func (r MulticaRolePlanResult) ValidateFor(plan MulticaRolePlanRecord) error {
 	}
 	for n, step := range plan.Steps {
 		if step.ID == r.StepID {
-			if plan.Intent.Steps[n].Kind != "issue" || step.IssueID != r.IssueID || step.State != "running" {
+			if kind := plan.Intent.Steps[n].Kind; (kind != "issue" && kind != "handover") || step.IssueID != r.IssueID || step.State != "running" {
 				return ErrDelegationInvalid
 			}
 			return nil

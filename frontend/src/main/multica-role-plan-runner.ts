@@ -46,6 +46,8 @@ export type RolePlanRunnerOptions = {
 		read: (binding: PublicApiBinding, issueId: string, step: RolePlanResultStep) => Promise<RolePlanResultRead | null>;
 	};
 	delegations: { human: MainProcessDelegationActions; coordinator: Pick<MulticaDelegationCoordinator, "process">; journal: Pick<DelegationJournal, "find"> };
+	/** Called once a hand-over parent exists, to link it to the session as an observer. Best effort. */
+	onHandoverParent?: (plan: RolePlanRecord) => Promise<void> | void;
 	now?: () => Date;
 };
 
@@ -60,6 +62,8 @@ export type MulticaRolePlanRunner = {
 		resumeFromUserAction(planId: string, approved: RolePlanApproval): Promise<RolePlanRecord>;
 		/** Ends a step Stop could not resolve, after the user dealt with it in Multica. */
 		resolveFromUserAction(planId: string, stepId: string, approved: RolePlanApproval): Promise<RolePlanRecord>;
+		/** Posts the user's comment, mentioning the Chief of Staff, on a running or paused hand-over's issue. */
+		steerFromUserAction(planId: string, steer: { id: string; text: string }, approved: RolePlanApproval): Promise<RolePlanRecord>;
 	};
 	advance(planId: string): Promise<RolePlanRecord>;
 	/** Continues every unfinished plan, for example after a restart. */
@@ -88,6 +92,8 @@ function verify(plan: RolePlanRecord): RolePlanRecord {
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : "");
+/** A hand-over plan has one step: the parent issue itself, assigned to the Chief of Staff. */
+export const isRolePlanHandover = (plan: Pick<RolePlanRecord, "intent">) => plan.intent.steps[0]?.kind === "handover";
 
 export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): MulticaRolePlanRunner {
 	const { journal } = options;
@@ -114,7 +120,7 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 	};
 	// The assignees and mention targets come only from the confirmed plan the daemon accepted with its proof.
 	function client(plan: RolePlanRecord): MulticaWriteClient {
-		const confirmedTargets = plan.intent.steps.filter((s) => s.kind === "issue").map((s) => ({ type: s.targetType, id: s.targetId }));
+		const confirmedTargets = plan.intent.steps.filter((s) => s.kind !== "delegation").map((s) => ({ type: s.targetType, id: s.targetId }));
 		const planIssueIds = [plan.parent.issueId, ...plan.steps.map((s) => s.issueId)].filter((id) => id !== "");
 		const result = options.writeClient(plan.intent.binding, { actor: "user_confirmed", confirmedTargets, planIssueIds });
 		if (!result) throw new Error("connection_unavailable");
@@ -153,7 +159,8 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 	}
 
 	type Expected = { title: string; parentIssueId: string | null; assignee: { type: string; id: string } | null; firstAttemptAt: string };
-	const parentExpected = (plan: RolePlanRecord): Expected => ({ title: plan.intent.title, parentIssueId: null, assignee: null, firstAttemptAt: plan.parent.firstAttemptAt });
+	const handoverAssignee = (plan: RolePlanRecord) => (isRolePlanHandover(plan) ? { type: plan.intent.steps[0].targetType, id: plan.intent.steps[0].targetId } : null);
+	const parentExpected = (plan: RolePlanRecord): Expected => ({ title: plan.intent.title, parentIssueId: null, assignee: handoverAssignee(plan), firstAttemptAt: plan.parent.firstAttemptAt });
 	function stepExpected(plan: RolePlanRecord, n: number): Expected {
 		const s = intentOf(plan, n);
 		return { title: s.title, parentIssueId: plan.parent.issueId, assignee: { type: s.targetType, id: s.targetId }, firstAttemptAt: plan.steps[n].firstAttemptAt };
@@ -186,11 +193,19 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 		const retry = plan.parent.state === "creating";
 		plan = await update(plan, (next) => { next.parent = { ...next.parent, state: "creating", attempts: next.parent.attempts + 1, firstAttemptAt: next.parent.firstAttemptAt || now() }; });
 		const { intent } = plan;
-		const result = await client(plan).createIssue({ title: intent.title, description: intent.description, ...(intent.multicaProjectId ? { projectId: intent.multicaProjectId } : {}) });
-		if (result.ok) return update(plan, (next) => { next.parent = { ...next.parent, state: "created", issueId: result.data.id, identifier: result.data.identifier }; });
-		const adopted = retry && result.kind === "duplicate" ? await adoptable(plan, result.duplicateIssueId, parentExpected(plan)) : null;
-		if (adopted) return update(plan, (next) => { next.parent = { ...next.parent, state: "created", issueId: adopted.id, identifier: adopted.identifier }; });
-		if (RETRYABLE_CREATE.includes(result.kind)) return plan;
+		const assignee = handoverAssignee(plan);
+		// A hand-over's parent is its only step: it carries the brief and is assigned to the Chief of Staff.
+		const result = await client(plan).createIssue({
+			title: intent.title, description: assignee ? intent.steps[0].brief : intent.description,
+			...(assignee ? { assignee } : {}), ...(intent.multicaProjectId ? { projectId: intent.multicaProjectId } : {}),
+		});
+		const created = result.ok ? { id: result.data.id, identifier: result.data.identifier }
+			: retry && result.kind === "duplicate" ? await adoptable(plan, result.duplicateIssueId, parentExpected(plan)) : null;
+		if (created) return update(plan, (next) => {
+			next.parent = { ...next.parent, state: "created", issueId: created.id, identifier: created.identifier };
+			if (assignee) next.steps[0] = { ...next.steps[0], state: "running", issueId: created.id, identifier: created.identifier, attempts: next.parent.attempts, firstAttemptAt: next.parent.firstAttemptAt };
+		});
+		if (!result.ok && RETRYABLE_CREATE.includes(result.kind)) return plan;
 		return update(plan, failParent);
 	}
 
@@ -270,7 +285,7 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 	async function sendRetry(plan: RolePlanRecord, n: number): Promise<RolePlanRecord> {
 		const step = plan.steps[n];
 		const s = intentOf(plan, n);
-		if (s.kind === "issue") {
+		if (s.kind !== "delegation") {
 			const result = await client(plan).createComment({
 				kind: "mention", issueId: step.issueId, target: { type: s.targetType, id: s.targetId, label: s.targetLabel },
 				content: "Please try this step again.", idempotencyKey: `role-plan-${plan.planId}-${step.id}-retry-${step.retries}`,
@@ -368,7 +383,8 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 			if (!current) return update(plan, (next) => pause(next, "target_changed"));
 		}
 		for (const { s, n } of members) {
-			if (plan.state !== "running" || plan.steps[n].state !== "pending") continue;
+			// A hand-over step starts with its parent issue.
+			if (plan.state !== "running" || plan.steps[n].state !== "pending" || s.kind === "handover") continue;
 			if (plan.steps.filter((x) => x.state === "creating" || x.state === "running").length >= plan.intent.limits.maxConcurrentRuns) break;
 			plan = s.kind === "issue" ? await createStepIssue(plan, n) : await startDelegation(plan, n);
 		}
@@ -384,6 +400,7 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 			if (!running()) return plan;
 			plan = await createParent(plan);
 			if (plan.parent.state !== "created") return plan;
+			if (isRolePlanHandover(plan)) await Promise.resolve(options.onHandoverParent?.(structuredClone(plan))).catch(() => undefined);
 		}
 		for (let n = 0; n < plan.steps.length; n++) {
 			const step = plan.steps[n];
@@ -391,7 +408,7 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 				if (!running()) continue;
 				plan = intentOf(plan, n).kind === "issue" ? await createStepIssue(plan, n) : await startDelegation(plan, n);
 			} else if (step.state === "running") {
-				plan = intentOf(plan, n).kind === "issue" ? await observeIssueStep(plan, n) : await observeDelegationStep(plan, n);
+				plan = intentOf(plan, n).kind !== "delegation" ? await observeIssueStep(plan, n) : await observeDelegationStep(plan, n);
 			}
 		}
 		return running() ? startSteps(plan) : plan;
@@ -449,12 +466,17 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 	async function stopPass(plan: RolePlanRecord): Promise<RolePlanRecord> {
 		const stop = plan.stop;
 		if (!stop) throw new Error("confirmation_required");
-		// The parent has no assignee, so an unknown parent create starts no run.
+		// A role plan's parent has no assignee, so an unknown parent create starts no run.
 		const parentStopped = plan.parent.issueId ? await cancelRuns(plan, plan.parent.issueId).catch(() => false) : true;
 		for (let n = 0; n < plan.steps.length; n++) {
 			if (rolePlanStepEnded(plan.steps[n].state)) continue;
 			let ended = false;
-			if (intentOf(plan, n).kind === "issue") {
+			const kind = intentOf(plan, n).kind;
+			if (kind === "handover") {
+				// A hand-over parent of unknown outcome may exist and run, so the user resolves it in Multica.
+				// Issues the Chief of Staff created stay theirs.
+				ended = plan.parent.issueId ? parentStopped : plan.parent.state !== "creating";
+			} else if (kind === "issue") {
 				const result = await stopIssueStep(plan, n).catch(() => null);
 				if (result) [plan, ended] = result;
 			} else {
@@ -528,6 +550,20 @@ export function createMulticaRolePlanRunner(options: RolePlanRunnerOptions): Mul
 				if (plan.state !== "stopping" || n < 0 || rolePlanStepEnded(plan.steps[n].state) || plan.steps[n].failureCode !== STOP_UNRESOLVED) throw new Error("step_not_unresolved");
 				plan = await update(plan, (next) => { next.steps[n] = { ...next.steps[n], state: "cancelled", failureCode: RESOLVED_BY_USER }; });
 				return stopPass(plan);
+			}),
+			steerFromUserAction: (planId, steer, approved) => serial(planId, async () => {
+				if (!options.enabled()) throw new Error("role_runs_disabled");
+				approval(approved);
+				const plan = await load(planId);
+				const step = plan.steps[0];
+				if (!isRolePlanHandover(plan) || (plan.state !== "running" && plan.state !== "paused") || step.state !== "running" || !plan.parent.issueId) throw new Error("plan_not_steerable");
+				const s = intentOf(plan, 0);
+				const result = await client(plan).createComment({
+					kind: "mention", issueId: plan.parent.issueId, target: { type: s.targetType, id: s.targetId, label: s.targetLabel },
+					content: steer.text, idempotencyKey: `role-plan-${plan.planId}-steer-${steer.id}`,
+				});
+				if (!result.ok) throw new Error("steer_failed");
+				return plan;
 			}),
 		},
 		advance: (planId) => serial(planId, () => pass(planId)),

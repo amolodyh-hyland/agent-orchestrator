@@ -57,6 +57,7 @@ export type MulticaSyncReason =
 	| "identity_changed"
 	| "would_start_run"
 	| "secondary_link"
+	| "observer"
 	| "sub_issue_parent"
 	// error
 	| "signed_out"

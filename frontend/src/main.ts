@@ -1972,6 +1972,8 @@ async function createWindowInternal(): Promise<void> {
 		stop: { title: "Stop Multica role plan", message: "Stop this plan and cancel its runs?", button: "Stop plan" },
 		resume: { title: "Resume Multica role plan", message: "Resume this plan?", button: "Resume plan" },
 		resolve: { title: "Resolve Multica plan step", message: "Mark this step resolved?", button: "Mark resolved" },
+		handover: { title: "Hand over to the Chief of Staff", message: "Hand this exact objective to the Chief of Staff in Multica?", button: "Hand over" },
+		steer: { title: "Steer the Chief of Staff", message: "Post this comment for the Chief of Staff?", button: "Post comment" },
 	} as const;
 	multicaRolePlans = registerDesktopRolePlans({
 		ipcMain, shellWebContents, authority: delegationConfirmation.authority, credentials: multicaCredentials,
@@ -1982,6 +1984,8 @@ async function createWindowInternal(): Promise<void> {
 		fetch: (url, init) => net.fetch(url instanceof URL ? url.href : url, init),
 		enabled: () => multicaRoleRunsEnabled,
 		onChanged: (projectId, sessionId) => multicaRolePlanView?.changed(projectId, sessionId),
+		// The link service is created later in startup; a hand-over only reaches this after the user confirmed it.
+		addObserverLink: async (link) => multicaIssueLinkService?.addObserverLink(link),
 		confirm: async (kind, detail) => {
 			if (!mainWindow || mainWindow.isDestroyed()) return false;
 			const text = ROLE_PLAN_DIALOGS[kind];

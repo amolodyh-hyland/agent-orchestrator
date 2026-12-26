@@ -194,6 +194,15 @@ func (i MulticaRolePlanIntent) validate() bool {
 	if !i.Limits.valid() || len(i.Steps) == 0 || len(i.Steps) > i.Limits.MaxSteps {
 		return false
 	}
+	// A hand-over gives the whole plan to one agent: its only step is the parent issue itself,
+	// so the step carries the parent's title and the brief is the parent's description.
+	if i.Steps[0].Kind == "handover" {
+		s := i.Steps[0]
+		return len(i.Steps) == 1 && i.Description == "" && s.Title == i.Title && s.Stage == 1 && s.TargetType == "agent" && s.RuntimeID == "" &&
+			rolePlanStepID.MatchString(s.ID) && rolePlanText(s.Role, MaxMulticaRoleNameCharacters, true) &&
+			rolePlanText(s.TargetLabel, maxMulticaRolePlanLabelRunes, true) && !strings.ContainsAny(s.TargetLabel, "[]()\r\n") &&
+			strings.TrimSpace(s.Brief) != "" && len(s.Brief) <= maxMulticaRolePlanTextBytes && utf8.ValidString(s.Brief) && rolePlanUUID.MatchString(s.TargetID)
+	}
 	ids := map[string]bool{}
 	titles := map[string]bool{strings.ToLower(i.Title): true}
 	stage := 1
@@ -278,7 +287,7 @@ func (r MulticaRolePlanRecord) Validate() error {
 		if s.ID != intent.ID || s.Attempts < 0 || s.Attempts > MaxMulticaRolePlanCreateAttempts || s.Retries < 0 || s.Retries > limits.FreeRetries || len(s.LastRunID) > 256 || len(s.FailureCode) > 64 || !rolePlanFirstAttempt(s.Attempts, s.FirstAttemptAt) {
 			return ErrDelegationInvalid
 		}
-		if (s.IssueID != "" && (intent.Kind != "issue" || !rolePlanUUID.MatchString(s.IssueID))) || (s.DelegationRequestID != "" && (intent.Kind != "delegation" || len(s.DelegationRequestID) > 256)) || len(s.Identifier) > 40 || (s.Identifier != "" && s.IssueID == "") {
+		if (s.IssueID != "" && (intent.Kind != "issue" || !rolePlanUUID.MatchString(s.IssueID)) && (intent.Kind != "handover" || s.IssueID != p.IssueID)) || (s.DelegationRequestID != "" && (intent.Kind != "delegation" || len(s.DelegationRequestID) > 256)) || len(s.Identifier) > 40 || (s.Identifier != "" && s.IssueID == "") {
 			return ErrDelegationInvalid
 		}
 		started := s.IssueID != "" || s.DelegationRequestID != ""
@@ -463,9 +472,10 @@ func (r MulticaRolePlanRecord) FollowsRolePlan(next MulticaRolePlanRecord) bool 
 // pending, limits stay in bounds, and a failed or cancelled step may be
 // replaced by a new one. A paused plan may resume with the change, except one
 // whose parent could not be created: a change cannot fix the parent, so that
-// plan can only be stopped.
+// plan can only be stopped. A hand-over is never changed: the Chief of Staff
+// owns its plan.
 func (r MulticaRolePlanRecord) AmendsRolePlan(next MulticaRolePlanRecord) bool {
-	if (r.State != "running" && r.State != "paused") || r.PauseReason == "parent_failed" || (next.State != r.State && next.State != "running") || r.Stop != nil || next.Stop != nil {
+	if (r.State != "running" && r.State != "paused") || r.PauseReason == "parent_failed" || (len(r.Intent.Steps) > 0 && r.Intent.Steps[0].Kind == "handover") || (next.State != r.State && next.State != "running") || r.Stop != nil || next.Stop != nil {
 		return false
 	}
 	if r.PlanID != next.PlanID || r.ProjectID != next.ProjectID || r.SessionID != next.SessionID || r.ConfirmationID != next.ConfirmationID ||
