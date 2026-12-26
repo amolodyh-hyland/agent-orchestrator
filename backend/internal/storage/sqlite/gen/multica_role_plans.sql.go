@@ -61,6 +61,22 @@ func (q *Queries) GetMulticaRolePlanProposal(ctx context.Context, arg GetMultica
 	return document, err
 }
 
+const getMulticaRolePlanResult = `-- name: GetMulticaRolePlanResult :one
+SELECT document FROM multica_role_plan_results WHERE plan_id = ? AND step_id = ?
+`
+
+type GetMulticaRolePlanResultParams struct {
+	PlanID string
+	StepID string
+}
+
+func (q *Queries) GetMulticaRolePlanResult(ctx context.Context, arg GetMulticaRolePlanResultParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, getMulticaRolePlanResult, arg.PlanID, arg.StepID)
+	var document string
+	err := row.Scan(&document)
+	return document, err
+}
+
 const insertMulticaRolePlan = `-- name: InsertMulticaRolePlan :exec
 INSERT INTO multica_role_plans(plan_id, project_id, session_id, confirmation_id, active, version, document) VALUES (?, ?, ?, ?, 1, 0, ?)
 `
@@ -81,6 +97,21 @@ func (q *Queries) InsertMulticaRolePlan(ctx context.Context, arg InsertMulticaRo
 		arg.ConfirmationID,
 		arg.Document,
 	)
+	return err
+}
+
+const insertMulticaRolePlanResult = `-- name: InsertMulticaRolePlanResult :exec
+INSERT INTO multica_role_plan_results(plan_id, step_id, document) VALUES (?, ?, ?)
+`
+
+type InsertMulticaRolePlanResultParams struct {
+	PlanID   string
+	StepID   string
+	Document string
+}
+
+func (q *Queries) InsertMulticaRolePlanResult(ctx context.Context, arg InsertMulticaRolePlanResultParams) error {
+	_, err := q.db.ExecContext(ctx, insertMulticaRolePlanResult, arg.PlanID, arg.StepID, arg.Document)
 	return err
 }
 
@@ -111,6 +142,33 @@ SELECT document FROM multica_role_plans WHERE active = 1 ORDER BY plan_id
 
 func (q *Queries) ListActiveMulticaRolePlans(ctx context.Context) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listActiveMulticaRolePlans)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var document string
+		if err := rows.Scan(&document); err != nil {
+			return nil, err
+		}
+		items = append(items, document)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMulticaRolePlanResults = `-- name: ListMulticaRolePlanResults :many
+SELECT document FROM multica_role_plan_results WHERE plan_id = ? ORDER BY recorded_at, step_id
+`
+
+func (q *Queries) ListMulticaRolePlanResults(ctx context.Context, planID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listMulticaRolePlanResults, planID)
 	if err != nil {
 		return nil, err
 	}

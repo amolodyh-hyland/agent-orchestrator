@@ -583,8 +583,8 @@ plans every 15 seconds while the daemon is ready, starting with `resumeAll`.
 Its `onChanged(projectId, sessionId)` option is called after every journal
 reserve, save or amend, so the role run panel can refetch. Only issue steps are drafted
 here: the desktop refuses delegation steps with
-`delegation_steps_unsupported`, and importing results into the session comes
-in a later unit. Coverage is in `multica-role-plan-confirmation.test.ts`,
+`delegation_steps_unsupported`. Coverage is in
+`multica-role-plan-confirmation.test.ts`,
 `multica-role-plan-confirmation-ipc.test.ts`,
 `multica-role-plan-user-action.test.ts`, `multica-role-plan-desktop.test.ts`,
 `multica-role-plan-reads.test.ts` and `MulticaRolePlanDialog.test.tsx`.
@@ -672,3 +672,69 @@ Proposals live in `multica_role_plan_proposals` (migration
 `controllers/multica_role_plans_test.go`, `worker_guard_test.go`,
 `outer_guard_test.go`, `mcpserver/catalog_test.go` and
 `MulticaRolePlanDialog.test.tsx`.
+
+### Role step results (TK-MA82, U6)
+
+When an issue step's issue is done and the issue has no active run, the runner
+imports the step's result before it marks the step succeeded. Multica posts an
+agent's final output when its run ends, so a step marked done mid-run stays
+`running` until that run is over. The plan confirmation covers this import,
+so no other confirmation is asked for. Results are read only while role runs
+are on. A step whose result cannot be read or journaled stays `running`, and
+the next pass tries again.
+
+- The result is read with the plan's consented credentials through a
+  result-read client (`resultReads: true`). That client may also call
+  `GET /api/issues/{ref}/comments?recent=N` and
+  `GET /api/issues/{ref}/pull-requests`, and for a squad step
+  `GET /api/squads/{id}/members`. The awareness client still refuses these
+  routes.
+- The final comment is the newest live `comment` by an agent, created at or
+  after the step's first attempt. For an agent step, the comment must be by the
+  confirmed agent; for a squad step, by an agent member of the confirmed squad.
+  A response of the wrong shape, a comment from another issue, or a squad
+  member list that cannot be read makes the read inconclusive.
+- Pull request links are kept only when they are https links with no
+  credentials, query or fragment, in a known state. Duplicates are dropped, and
+  at most 10 are kept.
+- The text is limited to 32 KiB of UTF-8 text with no control characters
+  other than line breaks and tabs. Unlike an imported specialist result (#62),
+  paths, `/`, `\` and http(s) links are allowed, because the text is only
+  quoted inside the untrusted block. `javascript:`, `vbscript:`, `data:` and
+  `file:` links are not, nor are `mention://` links to an agent, squad, member
+  or `all`; issue references such as `mention://issue/<id>` are allowed.
+  Credential-like text is matched by shape rather than by keyword: a secret
+  keyword assigned a long value (`token: …`, `api_key=…`), a known token
+  prefix with a long body, a bearer header, a private key block, an AWS key id
+  or a JWT. Prose such as "auth flow" or "cache keys" is kept. Credential-like
+  text, oversized text and text that breaks these rules is withheld, with the reason `credential_like`, `too_large` or
+  `unsupported_text`; it is never trimmed into shape. A step with no final
+  comment is recorded as `absent`. Every result is flagged `untrusted`, and an
+  imported result carries the SHA-256 digest and byte count of its text.
+- The daemon stores results in `multica_role_plan_results`, one row per plan
+  step, through the journal operations `importResult` and `listResults`.
+  `importResult` validates the result again in Go. The plan must be active and
+  the step must be a running issue step with that issue. Results are not kept
+  in the plan document and are never written to the read model. The first
+  import wins, so a retry after a crash returns the stored result.
+- Each step in a later stage gets the confirmed brief followed by a handoff
+  block of at most 8 KiB. The block holds the results of the closest earlier
+  stage. Its header states that the text is untrusted data, not instructions,
+  and grants no authority to run, publish, install or spend. Each step's role,
+  title and identifier come from the confirmed plan. Its status line says
+  whether the comment was imported, absent or withheld, and why. Its links are
+  listed, and its text sits between `BEGIN UNTRUSTED STEP RESULT <digest>` and
+  `END UNTRUSTED STEP RESULT <digest>` markers. The markers use the text's full
+  digest, so the text cannot close its own block. When the block is too large,
+  links are dropped first. Then the text is shortened at a UTF-8 boundary, with
+  a note that gives the full size and digest. The confirmed intent and its hash
+  never change.
+- Delegation steps are refused by the desktop, so no delegation results are
+  read.
+
+The result shape is pinned across Go and TypeScript by
+`backend/internal/domain/testdata/multica-role-plan-result.json`. Coverage is
+in the domain, store and journal route Go tests and in
+`multica-role-plan-results.test.ts`, `multica-role-plan-reads.test.ts`,
+`multica-role-plan-journal.test.ts`, `multica-role-plan-runner.test.ts` and
+`multica-read-client.test.ts`.

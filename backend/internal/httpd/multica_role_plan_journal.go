@@ -23,6 +23,8 @@ type MulticaRolePlanJournal interface {
 	ReserveMulticaRolePlan(context.Context, domain.MulticaRolePlanRecord) (domain.MulticaRolePlanRecord, error)
 	SaveMulticaRolePlan(context.Context, domain.MulticaRolePlanRecord) (domain.MulticaRolePlanRecord, error)
 	AmendMulticaRolePlan(context.Context, domain.MulticaRolePlanRecord) (domain.MulticaRolePlanRecord, error)
+	ImportMulticaRolePlanResult(context.Context, domain.MulticaRolePlanResult) (domain.MulticaRolePlanResult, error)
+	ListMulticaRolePlanResults(context.Context, string) ([]domain.MulticaRolePlanResult, error)
 }
 
 func mountMulticaRolePlanJournal(r chi.Router, journal MulticaRolePlanJournal, authority *delegationauth.Authority) {
@@ -46,6 +48,7 @@ func mountMulticaRolePlanJournal(r chi.Router, journal MulticaRolePlanJournal, a
 			ProjectID         string                       `json:"projectId"`
 			SessionID         string                       `json:"sessionId"`
 			Record            domain.MulticaRolePlanRecord `json:"record"`
+			Result            domain.MulticaRolePlanResult `json:"result"`
 			ConfirmationProof string                       `json:"confirmationProof,omitempty"`
 		}
 		if domain.StrictDelegationJSON(raw, &body) != nil || body.RequestNonce == "" {
@@ -79,6 +82,10 @@ func mountMulticaRolePlanJournal(r chi.Router, journal MulticaRolePlanJournal, a
 			result, err = journal.SaveMulticaRolePlan(req.Context(), body.Record)
 		case "amend":
 			result, err = journal.AmendMulticaRolePlan(req.Context(), body.Record)
+		case "importResult":
+			result, err = journal.ImportMulticaRolePlanResult(req.Context(), body.Result)
+		case "listResults":
+			result, err = journal.ListMulticaRolePlanResults(req.Context(), body.PlanID)
 		default:
 			err = domain.ErrDelegationInvalid
 		}

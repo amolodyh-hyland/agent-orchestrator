@@ -53,6 +53,21 @@ export const ALLOWED_READ_PATHS: readonly RegExp[] = [
 	new RegExp(`^/api/issues/${MULTICA_ISSUE_REF_SOURCE}/(?:task-runs|active-task|children)$`),
 ];
 
+const SQUAD_ID_SOURCE = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const SQUAD_ID = new RegExp(`^${SQUAD_ID_SOURCE}$`, "i");
+
+/**
+ * The GETs a role plan makes to read an ended step's result: the step agent's final comment, the step
+ * issue's pull requests and, for a squad step, the squad's members. Only a client created with `resultReads`
+ * may send them; awareness never does, and their answers are never kept in the read model.
+ */
+export const RESULT_READ_PATHS: readonly RegExp[] = [
+	new RegExp(`^/api/issues/${MULTICA_ISSUE_REF_SOURCE}/(?:comments|pull-requests)$`),
+	new RegExp(`^/api/squads/${SQUAD_ID_SOURCE}/members$`, "i"),
+];
+
+const RESULT_READ_QUERY = /^(?:\?recent=[1-9][0-9]{0,2})?$/;
+
 export const ALLOWED_QUERY_NAMES: readonly string[] = [
 	"limit",
 	"offset",
@@ -83,8 +98,9 @@ export function isAllowedReadQuery(query: string): boolean {
 	return true;
 }
 
-export function isAllowedReadRequest(request: ReadRequest): boolean {
-	if (!isAllowedReadPath(request.path) || !isAllowedReadQuery(request.query)) return false;
+export function isAllowedReadRequest(request: ReadRequest, resultReads = false): boolean {
+	const resultRead = resultReads && RESULT_READ_PATHS.some((pattern) => pattern.test(request.path)) && RESULT_READ_QUERY.test(request.query);
+	if (!resultRead && (!isAllowedReadPath(request.path) || !isAllowedReadQuery(request.query))) return false;
 	if (request.workspace === null) return request.path === "/api/me" || request.path === "/api/workspaces";
 	const reference = "id" in request.workspace ? request.workspace.id : request.workspace.slug;
 	return typeof reference === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(reference);
@@ -224,11 +240,12 @@ export function createFetchTransport(options: {
 	fetch: FetchLike;
 	timeoutMs?: number;
 	now?: () => number;
+	resultReads?: boolean;
 }): ReadTransport {
 	const origin = new URL(options.apiOrigin).origin;
 	const now = options.now ?? (() => Date.now());
 	return async (request) => {
-		if (!isAllowedReadRequest(request)) throw new Error("request is not on the read allow-list");
+		if (!isAllowedReadRequest(request, options.resultReads)) throw new Error("request is not on the read allow-list");
 		const url = new URL(`${request.path}${request.query}`, origin);
 		if (url.origin !== origin || url.pathname !== request.path) throw new Error("request does not stay on the server origin");
 		const token = options.getToken();
@@ -285,6 +302,12 @@ export type MulticaReadClient = {
 	activeTask: (workspace: WorkspaceRef, issueId: string) => Promise<ReadResult>;
 	/** The sub-issues of a parent issue. */
 	children: (workspace: WorkspaceRef, issueId: string) => Promise<ReadResult>;
+	/** The newest comment threads of an issue; refused unless the client was created for result reads. */
+	issueComments: (workspace: WorkspaceRef, issueId: string, recent: number) => Promise<ReadResult>;
+	/** The pull requests linked to an issue; refused unless the client was created for result reads. */
+	issuePullRequests: (workspace: WorkspaceRef, issueId: string) => Promise<ReadResult>;
+	/** The members of a squad; refused unless the client was created for result reads. */
+	squadMembers: (workspace: WorkspaceRef, squadId: string) => Promise<ReadResult>;
 	/** Cancels queued reads; used when the server is turned off or its credential changes. */
 	dispose: () => void;
 };
@@ -301,6 +324,9 @@ export const READ_CLIENT_METHODS = [
 	"taskRuns",
 	"activeTask",
 	"children",
+	"issueComments",
+	"issuePullRequests",
+	"squadMembers",
 	"dispose",
 ] as const;
 
@@ -311,7 +337,7 @@ function buildQuery(entries: Array<[string, string | number | boolean | undefine
 	return text === "" ? "" : `?${text}`;
 }
 
-export function createMulticaReadClient(options: { transport: ReadTransport; budget?: ReadBudget; scheduler?: Scheduler }): MulticaReadClient {
+export function createMulticaReadClient(options: { transport: ReadTransport; budget?: ReadBudget; scheduler?: Scheduler; resultReads?: boolean }): MulticaReadClient {
 	const budget = options.budget ?? createReadBudget({ scheduler: options.scheduler });
 	let failures = 0;
 
@@ -334,7 +360,7 @@ export function createMulticaReadClient(options: { transport: ReadTransport; bud
 	};
 
 	const get = (request: ReadRequest): Promise<ReadResult> => {
-		if (!isAllowedReadRequest(request)) return Promise.resolve({ ok: false, kind: "bad_response" });
+		if (!isAllowedReadRequest(request, options.resultReads)) return Promise.resolve({ ok: false, kind: "bad_response" });
 		const scheduled = budget.schedule(async (): Promise<ReadResult> => {
 			let response: RawResponse;
 			try {
@@ -404,6 +430,15 @@ export function createMulticaReadClient(options: { transport: ReadTransport; bud
 			const request = issueRequest(workspace, issueId, "/children");
 			return request ? get(request) : refuse();
 		},
+		issueComments: (workspace, issueId, recent) => {
+			const request = issueRequest(workspace, issueId, "/comments", buildQuery([["recent", recent]]));
+			return request ? get(request) : refuse();
+		},
+		issuePullRequests: (workspace, issueId) => {
+			const request = issueRequest(workspace, issueId, "/pull-requests");
+			return request ? get(request) : refuse();
+		},
+		squadMembers: (workspace, squadId) => (SQUAD_ID.test(squadId) ? get({ path: `/api/squads/${squadId}/members`, query: "", workspace }) : refuse()),
 		dispose: () => budget.cancel(),
 	};
 }

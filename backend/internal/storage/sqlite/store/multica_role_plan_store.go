@@ -203,3 +203,74 @@ func (s *Store) writeMulticaRolePlan(ctx context.Context, record domain.MulticaR
 	}
 	return record, tx.Commit()
 }
+
+func decodeRolePlanResult(document string, err error) (domain.MulticaRolePlanResult, error) {
+	var result domain.MulticaRolePlanResult
+	if err != nil {
+		return result, err
+	}
+	if err := domain.StrictDelegationJSON([]byte(document), &result); err != nil {
+		return result, err
+	}
+	return result.Normalize()
+}
+
+// ImportMulticaRolePlanResult records the result of a running issue step once.
+// A repeated import returns the result already recorded, so a retried import
+// after a crash keeps the first result.
+func (s *Store) ImportMulticaRolePlanResult(ctx context.Context, result domain.MulticaRolePlanResult) (domain.MulticaRolePlanResult, error) {
+	normalized, err := result.Normalize()
+	if err != nil {
+		return result, err
+	}
+	result = normalized
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return result, err
+	}
+	defer s.writeMu.Unlock()
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return result, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.txQueries(tx)
+	existing, err := decodeRolePlanResult(q.GetMulticaRolePlanResult(ctx, gen.GetMulticaRolePlanResultParams{PlanID: result.PlanID, StepID: result.StepID}))
+	if err == nil {
+		return existing, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return result, err
+	}
+	plan, err := decodeRolePlan(q.GetMulticaRolePlan(ctx, result.PlanID))
+	if err != nil {
+		return result, err
+	}
+	if err := result.ValidateFor(plan); err != nil {
+		return result, err
+	}
+	data, err := json.Marshal(result)
+	if err != nil {
+		return result, err
+	}
+	if err := q.InsertMulticaRolePlanResult(ctx, gen.InsertMulticaRolePlanResultParams{PlanID: result.PlanID, StepID: result.StepID, Document: string(data)}); err != nil {
+		return result, err
+	}
+	return result, tx.Commit()
+}
+
+// ListMulticaRolePlanResults returns the imported results of a plan.
+func (s *Store) ListMulticaRolePlanResults(ctx context.Context, planID string) ([]domain.MulticaRolePlanResult, error) {
+	documents, err := s.qr.ListMulticaRolePlanResults(ctx, planID)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]domain.MulticaRolePlanResult, 0, len(documents))
+	for _, document := range documents {
+		result, err := decodeRolePlanResult(document, nil)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, result)
+	}
+	return results, nil
+}
