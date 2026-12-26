@@ -92,23 +92,36 @@ var rolePlanURLCredential = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/:
 
 var rolePlanPlaceholderPassword = regexp.MustCompile(`(?i)^(?:[<${*].*|x+|password|pass|pwd|secret|changeme)$`)
 
+// rolePlanFold maps the only non-ASCII letters that (?i) folds onto ASCII
+// letters (long s and the Kelvin sign) to those letters before the rules run,
+// so word boundaries and case folding agree with the desktop app's rule.
+var rolePlanFold = strings.NewReplacer("\u017f", "s", "\u212a", "k")
+
 // rolePlanCredentialLike reports whether a step result carries a credential:
 // one of the rolePlanResultUnsafe shapes, a secret keyword assigned a long
 // value, a password or secret assigned a value with a digit or symbol, or a
 // link with a password. Placeholders (<…>, ${…}, {…}, *…, x… masks) and
 // parenthetical values are not credentials, and trailing punctuation does not
-// count towards a value. The desktop app's rolePlanCredentialLike matches the
-// same.
+// count towards a value. The scan resumes after each keyword, so a second
+// assignment inside a value (key=x;secret=…) is still checked. The desktop
+// app's rolePlanCredentialLike matches the same.
 func rolePlanCredentialLike(text string) bool {
+	text = rolePlanFold.Replace(text)
 	if rolePlanResultUnsafe.MatchString(text) {
 		return true
 	}
-	for _, m := range rolePlanSecretAssignment.FindAllStringSubmatch(text, -1) {
-		value := strings.TrimRight(m[2], ".,;:!?)")
-		if len(value) < 8 || strings.ContainsAny(value[:1], "*<{$(") {
+	for pos := 0; pos < len(text); {
+		loc := rolePlanSecretAssignment.FindStringSubmatchIndex(text[pos:])
+		if loc == nil {
+			break
+		}
+		keyword, raw := text[pos+loc[2]:pos+loc[3]], text[pos+loc[4]:pos+loc[5]]
+		pos += loc[3]
+		if len(raw) < 8 || strings.ContainsAny(raw[:1], "*<{$(") {
 			continue
 		}
-		if rolePlanLongValue.MatchString(value) || rolePlanPasswordKeyword.MatchString(m[1]) && strings.ContainsFunc(value, rolePlanNotLetter) {
+		value := strings.TrimRight(raw, ".,;:!?)")
+		if rolePlanLongValue.MatchString(value) || rolePlanPasswordKeyword.MatchString(keyword) && strings.ContainsFunc(value, rolePlanNotLetter) {
 			return true
 		}
 	}

@@ -46,7 +46,7 @@ export const ROLE_PLAN_CREDENTIAL = new RegExp(
 
 const SECRET_ASSIGNMENT = new RegExp(
 	String.raw`\b(?:[a-z0-9]+[_.-])*(password|passwd|pwd|passphrase|secrets?|tokens?|keys?|auth|authorization|credentials?|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|connection[_ -]?string)["']?${WS}*[:=]${WS}*["']?([^ \t\n\f\r"']+)`,
-	"gi",
+	"di",
 );
 const PASSWORD_KEYWORD = /^(?:password|passwd|pwd|passphrase|secrets?|client[_ -]?secret)$/i;
 const LONG_VALUE = /^[a-z0-9+/_.-]{8,}/i;
@@ -54,16 +54,30 @@ const URL_CREDENTIAL = new RegExp(String.raw`\b[a-z][a-z0-9+.-]*://[^ \t\n\f\r/:
 const PLACEHOLDER_PASSWORD = /^(?:[<${*][^]*|x+|password|pass|pwd|secret|changeme)$/i;
 
 /**
+ * Maps the only non-ASCII letters that Go's (?i) folds onto ASCII letters (long s and the Kelvin sign) to those
+ * letters, so the rules see the same text as the daemon's rolePlanFold and agree on case and word boundaries.
+ */
+export function rolePlanFold(text: string): string {
+	return text.replace(/\u017f/g, "s").replace(/\u212a/g, "k");
+}
+
+/**
  * Whether a step result carries a credential: one of the ROLE_PLAN_CREDENTIAL shapes, a secret keyword assigned a
  * long value, a password or secret assigned a value with a digit or symbol, or a link with a password.
  * Placeholders (<…>, ${…}, {…}, *…, x… masks) and parenthetical values are not credentials, and trailing
- * punctuation does not count towards a value. Matches the daemon's rolePlanCredentialLike.
+ * punctuation does not count towards a value. The scan resumes after each keyword, so a second assignment inside a
+ * value (key=x;secret=…) is still checked. Matches the daemon's rolePlanCredentialLike.
  */
 export function rolePlanCredentialLike(text: string): boolean {
+	text = rolePlanFold(text);
 	if (ROLE_PLAN_CREDENTIAL.test(text)) return true;
-	for (const [, keyword, raw] of text.matchAll(SECRET_ASSIGNMENT)) {
+	for (let rest = text; ; ) {
+		const m = SECRET_ASSIGNMENT.exec(rest);
+		if (!m?.indices) break;
+		const [, keyword, raw] = m;
+		rest = rest.slice(m.indices[1][1]);
+		if (Buffer.byteLength(raw) < 8 || "*<{$(".includes(raw[0])) continue;
 		const value = raw.replace(/[.,;:!?)]+$/, "");
-		if (Buffer.byteLength(value) < 8 || "*<{$(".includes(value[0])) continue;
 		if (LONG_VALUE.test(value) || (PASSWORD_KEYWORD.test(keyword) && /[^a-zA-Z]/.test(value))) return true;
 	}
 	for (const [, password] of text.matchAll(URL_CREDENTIAL)) {
@@ -81,7 +95,7 @@ export const ROLE_PLAN_UNSAFE_LINK = new RegExp(String.raw`\b(?:javascript|vbscr
  * paths and http(s) links are allowed. Size and credential-like text are checked separately.
  */
 export function rolePlanResultText(value: string): boolean {
-	return value.trim() !== "" && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(value) && !ROLE_PLAN_UNSAFE_LINK.test(value) && Buffer.from(value).toString("utf8") === value;
+	return value.trim() !== "" && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(value) && !ROLE_PLAN_UNSAFE_LINK.test(rolePlanFold(value)) && Buffer.from(value).toString("utf8") === value;
 }
 
 /** A pull request link worth carrying: https, no credentials, query or fragment, and nothing token-like. */

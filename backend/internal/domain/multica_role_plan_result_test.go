@@ -149,6 +149,13 @@ func TestMulticaRolePlanResultCredentialShapes(t *testing.T) {
 		{"password with digits and period", "password: hunter22.", true},
 		{"password after non-breaking spaces", "password:\u00a0abc\u00a0defghij", true},
 		{"data link after non-breaking space", "See data:\u00a0text", true},
+		{"second assignment after a short value", "key=x;secret=abcdefghijkl", true},
+		{"password after a basic auth value", "auth=basic;password=Abcdef1!", true},
+		{"client secret after an api key", "api_key=foo&client_secret=Zx9Qw8Er7Ty6", true},
+		{"password after an empty token", "token=,password=Hunter22!", true},
+		{"password spelled with long s", "pa\u017f\u017fword: abcdefghij", true},
+		{"key spelled with the Kelvin sign", "\u212aey: abcdefghijkl", true},
+		{"script link spelled with long s", "java\u017fcript:alert(1)", true},
 	} {
 		if got := !RolePlanResultTextSafe(tc.text); got != tc.withheld {
 			t.Errorf("%s: withheld = %v, want %v", tc.name, got, tc.withheld)

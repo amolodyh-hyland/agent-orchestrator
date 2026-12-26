@@ -716,9 +716,11 @@ the next pass tries again.
   without a password, and masked or placeholder values (`<password>`,
   `${DB_PASS}`, `***`, `xxxx`, `(required)`, or the word `password` in
   `user:password@localhost`) are kept. Trailing punctuation does not count
-  towards a value. Both sides treat only ASCII space, tab, line feed, form feed
-  and carriage return as whitespace, so the desktop app and the daemon agree on
-  every text. Credential-like
+  towards a value. Every assignment is checked, including one inside another
+  value (`key=x;secret=…`). Both sides treat only ASCII space, tab, line feed,
+  form feed and carriage return as whitespace, and both map the long s and the
+  Kelvin sign to `s` and `k` before checking, so the desktop app and the daemon
+  agree on every text. Credential-like
   text, oversized text and text that breaks these rules is withheld, with the reason `credential_like`, `too_large` or
   `unsupported_text`; it is never trimmed into shape. A step with no final
   comment is recorded as `absent`. Every result is flagged `untrusted`, and an
