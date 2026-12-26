@@ -66,6 +66,39 @@ describe("role plan step results", () => {
 		}
 	});
 
+	it("matches credential shapes the same way the daemon does", () => {
+		const cases: [string, string, boolean][] = [
+			["azure account key", "DefaultEndpointsProtocol=https;AccountName=acme;AccountKey=Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA==;EndpointSuffix=core.windows.net", true],
+			["azure shared access key", "Endpoint=sb://acme.servicebus.windows.net/;SharedAccessKeyName=root;SharedAccessKey=Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA=", true],
+			["azure placeholder", "AccountKey=<redacted> stays in Key Vault; SharedAccessKeyName=root is set.", false],
+			["url credentials", "Connect with postgres://app:s3cr3t@db.internal:5432/orders.", true],
+			["url short credentials", "postgres://u:p@localhost/db", true],
+			["git url credentials", "Pushed to https://deploy:hunter2@github.com/acme/app.git", true],
+			["url user only", "Connect with postgres://app@localhost:5432/orders or git@github.com:acme/app.git.", false],
+			["url with port", "See http://localhost:3000/export and https://github.com/acme/app/pull/12.", false],
+			["slack webhook", "Posted to https://hooks.slack.com/services/" + "T0123ABCD/B0123ABCDE/" + "abcdefghijklmnopqrstuvwx", true],
+			["slack docs", "See https://api.slack.com/messaging/webhooks and hooks.slack.com/services for setup.", false],
+			["stripe live key", "Use sk_" + "live_" + "abcdefghijklmnopqrstuvwx1234 in prod.", true],
+			["stripe restricted key", "rk_" + "live_" + "abcdefghijklmnopqrstuvwx1234", true],
+			["stripe prose", "Live keys start with sk_live_ in Stripe.", false],
+			["google api key", "key AI" + "za" + "SyA1234567890abcdefghijklmnopqrstuv", true],
+			["google prose", "Google API keys begin with AIza.", false],
+			["gitlab token", "gl" + "pat-" + "abcdefghij1234567890", true],
+			["gitlab prose", "Rotate the glpat- token in the vault.", false],
+			["slack app token", "xa" + "pp-1-A0123ABCD-1234567890123-abcdef0123456789", true],
+			["slack app prose", "Slack app tokens use the xapp- prefix.", false],
+			["password with symbols", "password: P@ssw0rd!", true],
+			["env password with symbols", "DB_PASSWORD=\"S3cr3t#2024\"", true],
+			["client secret with symbols", "client_secret: a$B9!kQ2zz", true],
+			["password prose", "Added a password reset link; the password policy needs symbols like @ and !.", false],
+			["masked password", "Set password: ******** in the form.", false],
+			["password placeholder", "password: <redacted> and secret: ${DB_SECRET}", false],
+		];
+		for (const [name, text, withheld] of cases) {
+			expect([name, rolePlanStepResult(plan(), "design", read(text), AT).status]).toEqual([name, withheld ? "withheld" : "imported"]);
+		}
+	});
+
 	it("builds exactly the result the daemon's shared fixture holds", () => {
 		const shared = JSON.parse(readFileSync(new URL("../../../backend/internal/domain/testdata/multica-role-plan-result.json", import.meta.url), "utf8"));
 		expect(rolePlanStepResult(plan(), "design", { comment: { id: shared.commentId, content: shared.text }, pullRequests: shared.pullRequests }, shared.readAt)).toEqual(shared);

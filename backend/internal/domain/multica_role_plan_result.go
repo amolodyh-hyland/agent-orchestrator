@@ -59,14 +59,22 @@ func rolePlanPullRequestURL(value string) bool {
 
 // rolePlanResultUnsafe matches the credential-like values and link schemes a
 // step result may not carry. Credentials are matched by shape: a secret
-// keyword assigned a long value, a known token prefix with a long body, a
-// bearer header, a private key block, an AWS key id or a JWT. Links to scripts,
+// keyword assigned a long value, a password or secret assigned a value with
+// symbols, an Azure account or shared access key, a link with a user name and
+// password, a Slack webhook, a known token prefix with a long body, a Google API
+// key, a bearer header, a private key block, an AWS key id or a JWT. The token
+// shapes follow the repository's gitleaks rules. Links to scripts,
 // inline data, local files and Multica mentions that act (agent, squad, member,
 // all) are refused. Paths, http(s) links and prose such as "auth flow" stay.
 // The desktop app's ROLE_PLAN_CREDENTIAL and ROLE_PLAN_UNSAFE_LINK match the same.
 var rolePlanResultUnsafe = regexp.MustCompile(`(?i)(` +
 	`\b(?:[a-z0-9]+[_.-])*(?:password|passwd|pwd|passphrase|secrets?|tokens?|keys?|auth|authorization|credentials?|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|connection[_ -]?string)["']?\s*[:=]\s*["']?[a-z0-9+/_.-]{8,}` +
-	`|\b(?:mul_|mat_|mcn_|mpi_|mpc_|gh[pousr]_|github_pat_|npm_|sk-)[a-z0-9_-]{16,}` +
+	`|\b(?:[a-z0-9]+[_.-])*(?:password|passwd|pwd|passphrase|secrets?|client[_ -]?secret)["']?\s*[:=]\s*["']?[^\s"'*<{$][^\s"']{7,}` +
+	`|\b(?:AccountKey|SharedAccessKey)\s*=\s*[a-z0-9+/]{20,}` +
+	`|\b[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@` +
+	`|\bhooks\.slack\.com/services/T[a-z0-9_]{8,}/B[a-z0-9_]{8,}/[a-z0-9_]{20,}` +
+	`|\b(?:mul_|mat_|mcn_|mpi_|mpc_|gh[pousr]_|github_pat_|npm_|sk-|[sr]k_live_|glpat-|xapp-)[a-z0-9_-]{16,}` +
+	`|\bAIza[a-z0-9_-]{35}` +
 	`|\bxox[baprs]-[a-z0-9-]{10,}` +
 	`|\bbearer\s+[a-z0-9+/_.=-]{16,}` +
 	`|-----BEGIN` +
