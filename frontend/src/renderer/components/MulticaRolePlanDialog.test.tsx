@@ -163,6 +163,31 @@ describe("role plan dialog", () => {
 		});
 	});
 
+	it("never prefills a late proposal over a hand-over draft", async () => {
+		const f = fixture();
+		vi.mocked(f.bridge.roles).mockResolvedValue({ ok: true, roles: [{ role: "Chief", targetLabel: "Mika", chiefOfStaff: true }] });
+		let arrive: (value: unknown) => void = () => undefined;
+		api.get.mockReturnValue(new Promise((resolve) => { arrive = resolve; }));
+		render(<MulticaRolePlanDialog projectId="project" sessionId="session" bridge={f.bridge} />);
+		fireEvent.click(screen.getByRole("button", { name: "Role plan" }));
+		await userEvent.click(await screen.findByRole("combobox", { name: "Plan type" }));
+		await userEvent.click(await screen.findByRole("option", { name: "Hand to Chief of Staff" }));
+		fireEvent.change(screen.getByLabelText("Objective title"), { target: { value: "Ship export" } });
+		fireEvent.change(screen.getByLabelText("Objective"), { target: { value: "CSV and JSON." } });
+		await act(async () => { arrive({ data: { plans: [], proposal: {
+			projectId: "project", sessionId: "session", title: "Agent plan", proposedAt: "2026-12-25T00:00:00Z", limits: LIMITS,
+			steps: [{ id: "build", stage: 1, role: "Builder", title: "Agent step", brief: "Do the work." }],
+		} } }); });
+		expect(screen.queryByText(/An agent proposed this plan/)).not.toBeInTheDocument();
+		expect(screen.getByLabelText("Objective title")).toHaveValue("Ship export");
+		fireEvent.click(screen.getByRole("button", { name: "Preview plan" }));
+		await screen.findByRole("button", { name: "Confirm hand-over" });
+		expect(f.bridge.preview).toHaveBeenCalledWith({
+			projectId: "project", sessionId: "session", title: "Ship export", description: "", mode: "handover",
+			steps: [{ id: "handover", stage: 1, role: "Chief", title: "Ship export", brief: "CSV and JSON." }], limits: LIMITS,
+		});
+	});
+
 	it("explains how to map a Chief of Staff when none is mapped", async () => {
 		render(<MulticaRolePlanDialog projectId="project" sessionId="session" bridge={fixture().bridge} />);
 		fireEvent.click(screen.getByRole("button", { name: "Role plan" }));
