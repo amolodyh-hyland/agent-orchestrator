@@ -50,7 +50,7 @@ var outerNativeControls = map[string]outerControlRoute{
 	"session.restore":     {"POST", "/sessions/%s/restore", "restore", "session"},
 	"session.resume":      {"POST", "/sessions/%s/resume-agent", "resume", "session"},
 	"session.kill":        {"POST", "/sessions/%s/kill", "kill", "session"},
-	"session.switch":      {"POST", "/sessions/%s/switch-agent", "switch", "session"},
+	"session.switch":      {"POST", "/sessions/%s/provider-switch", "switch", "session"},
 	"chat.send":           {"POST", "/sessions/%s/conversation/messages", "send", "session"},
 	"chat.settings":       {"PATCH", "/sessions/%s/conversation/settings", "settings", "session"},
 	"chat.approval":       {"POST", "/sessions/%s/conversation/approvals/%s/resolve", "outer.reply.approval", "session"},

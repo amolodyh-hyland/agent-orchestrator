@@ -85,7 +85,10 @@ standalone tasks and Project Settings) use the shared native confirmation after
 an explicit router hold. The dialog previews the frozen route, target and body;
 only its trusted preload gesture submits it. `httpd/outer_desktop_routes.json` is
 the finite catalog shared by the renderer, main process and daemon, checked
-against every protected route. URL ownership still comes from stored resources.
+against every protected route. Every catalog key and native control must also
+resolve to a live route under the same pattern, so a route that upstream retires
+or renames fails the tests instead of lending its mode to whatever later reuses
+that URL. URL ownership still comes from stored resources.
 Only the attachment-upload flag can cross as a header. Native HTTP receipts
 preserve controller validation errors and status; closing, aborting or expiring
 the confirmation never resends or claims that an uncertain attempt was canceled.
