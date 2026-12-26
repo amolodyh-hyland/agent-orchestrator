@@ -27,24 +27,12 @@
     "mode": "held",
     "operation": "native_only"
   },
-  "DELETE /api/v1/approvals/sites": {
-    "mode": "held",
-    "operation": "native_only"
-  },
   "DELETE /api/v1/attention/{clientId}": {
     "mode": "held",
     "operation": "native_only"
   },
   "DELETE /api/v1/automations/{automationId}": {
     "mode": "confirm",
-    "operation": "native_only"
-  },
-  "DELETE /api/v1/awake/history": {
-    "mode": "confirm",
-    "operation": "native_only"
-  },
-  "DELETE /api/v1/bots/{botId}": {
-    "mode": "held",
     "operation": "native_only"
   },
   "DELETE /api/v1/browser/chrome": {
@@ -57,10 +45,6 @@
   },
   "DELETE /api/v1/connectors/{connectorId}": {
     "mode": "held",
-    "operation": "native_only"
-  },
-  "DELETE /api/v1/cues/{cueId}": {
-    "mode": "confirm",
     "operation": "native_only"
   },
   "DELETE /api/v1/devices/wireless-pairings/{pairingId}": {
@@ -179,20 +163,12 @@
     "mode": "confirm",
     "operation": "native_only"
   },
-  "PATCH /api/v1/bots/{botId}": {
-    "mode": "held",
-    "operation": "native_only"
-  },
   "PATCH /api/v1/computer-use/remote/target": {
     "mode": "held",
     "operation": "native_only"
   },
   "PATCH /api/v1/connectors/{connectorId}": {
     "mode": "held",
-    "operation": "native_only"
-  },
-  "PATCH /api/v1/cues/{cueId}": {
-    "mode": "confirm",
     "operation": "native_only"
   },
   "PATCH /api/v1/notifications/{id}": {
@@ -272,10 +248,6 @@
     "operation": "native_only"
   },
   "PATCH /api/v1/settings/archive-on-merge": {
-    "mode": "held",
-    "operation": "native_only"
-  },
-  "PATCH /api/v1/settings/bots-experience": {
     "mode": "held",
     "operation": "native_only"
   },
@@ -487,10 +459,6 @@
     "mode": "confirm",
     "operation": "native_only"
   },
-  "POST /api/v1/approvals/{id}/decision": {
-    "mode": "held",
-    "operation": "native_only"
-  },
   "POST /api/v1/attachment-uploads": {
     "mode": "held",
     "operation": "native_only"
@@ -503,22 +471,6 @@
     "mode": "held",
     "operation": "native_only"
   },
-  "POST /api/v1/awake/downloads": {
-    "mode": "confirm",
-    "operation": "native_only"
-  },
-  "POST /api/v1/awake/low-power/authorize": {
-    "mode": "confirm",
-    "operation": "native_only"
-  },
-  "POST /api/v1/awake/low-power/revoke": {
-    "mode": "confirm",
-    "operation": "native_only"
-  },
-  "POST /api/v1/awake/recover": {
-    "mode": "confirm",
-    "operation": "native_only"
-  },
   "POST /api/v1/awake/resume": {
     "mode": "confirm",
     "operation": "native_only"
@@ -527,48 +479,8 @@
     "mode": "confirm",
     "operation": "session.scoped"
   },
-  "POST /api/v1/awake/sessions/{awakeId}/end": {
-    "mode": "confirm",
-    "operation": "session.scoped"
-  },
-  "POST /api/v1/awake/sessions/{awakeId}/extend": {
-    "mode": "confirm",
-    "operation": "session.scoped"
-  },
   "POST /api/v1/awake/stop": {
     "mode": "confirm",
-    "operation": "native_only"
-  },
-  "POST /api/v1/bots": {
-    "mode": "held",
-    "operation": "native_only"
-  },
-  "POST /api/v1/bots/folders/init": {
-    "mode": "held",
-    "operation": "native_only"
-  },
-  "POST /api/v1/bots/folders/inspect": {
-    "mode": "held",
-    "operation": "native_only"
-  },
-  "POST /api/v1/bots/folders/remote": {
-    "mode": "held",
-    "operation": "native_only"
-  },
-  "POST /api/v1/bots/repos/apply": {
-    "mode": "held",
-    "operation": "native_only"
-  },
-  "POST /api/v1/bots/repos/apply/stream": {
-    "mode": "held",
-    "operation": "native_only"
-  },
-  "POST /api/v1/bots/repos/check": {
-    "mode": "held",
-    "operation": "native_only"
-  },
-  "POST /api/v1/bots/repos/plan": {
-    "mode": "held",
     "operation": "native_only"
   },
   "POST /api/v1/browser/chrome": {
@@ -637,10 +549,6 @@
   },
   "POST /api/v1/connectors/{connectorId}/test": {
     "mode": "held",
-    "operation": "native_only"
-  },
-  "POST /api/v1/cues/{cueId}/invoke": {
-    "mode": "confirm",
     "operation": "native_only"
   },
   "POST /api/v1/desktop/cloud-suggestions/requests/{requestId}/outcome": {
@@ -765,10 +673,6 @@
   },
   "POST /api/v1/projects/{id}/tasks/prepare": {
     "mode": "held",
-    "operation": "project.scoped"
-  },
-  "POST /api/v1/projects/{projectId}/cues": {
-    "mode": "confirm",
     "operation": "project.scoped"
   },
   "POST /api/v1/prs/{id}/comments": {
@@ -922,14 +826,6 @@
   "POST /api/v1/sessions/{sessionId}/agent-browser/*": {
     "mode": "held",
     "operation": "session.scoped"
-  },
-  "POST /api/v1/sessions/{sessionId}/agent-switches/{switchId}/handoff": {
-    "mode": "confirm",
-    "operation": "session.scoped"
-  },
-  "POST /api/v1/sessions/{sessionId}/agent-switches/{switchId}/recover": {
-    "mode": "confirm",
-    "operation": "switch.recover"
   },
   "POST /api/v1/sessions/{sessionId}/artifact-registrations": {
     "mode": "held",
@@ -1315,10 +1211,6 @@
     "mode": "held",
     "operation": "native_only"
   },
-  "POST /api/v1/sessions/{sessionId}/switch-agent": {
-    "mode": "confirm",
-    "operation": "switch"
-  },
   "POST /api/v1/sessions/{sessionId}/transfer/cancel": {
     "mode": "held",
     "operation": "native_only"
@@ -1328,10 +1220,6 @@
     "operation": "native_only"
   },
   "POST /api/v1/sessions/{sessionId}/transfer/prepare": {
-    "mode": "held",
-    "operation": "native_only"
-  },
-  "POST /api/v1/sessions/{sessionId}/wake/done": {
     "mode": "held",
     "operation": "native_only"
   },
@@ -1411,39 +1299,11 @@
     "mode": "held",
     "operation": "native_only"
   },
-  "PUT /api/v1/approvals/policy": {
-    "mode": "held",
-    "operation": "native_only"
-  },
   "PUT /api/v1/attention/{clientId}": {
     "mode": "held",
     "operation": "native_only"
   },
-  "PUT /api/v1/awake/rules": {
-    "mode": "confirm",
-    "operation": "native_only"
-  },
-  "PUT /api/v1/awake/settings": {
-    "mode": "confirm",
-    "operation": "native_only"
-  },
-  "PUT /api/v1/bots/{botId}/objective": {
-    "mode": "held",
-    "operation": "native_only"
-  },
-  "PUT /api/v1/bots/{botId}/repos": {
-    "mode": "held",
-    "operation": "native_only"
-  },
-  "PUT /api/v1/computer-use/remote/allow": {
-    "mode": "held",
-    "operation": "native_only"
-  },
   "PUT /api/v1/computer-use/remote/devices/{deviceId}": {
-    "mode": "held",
-    "operation": "native_only"
-  },
-  "PUT /api/v1/computer-use/remote/target": {
     "mode": "held",
     "operation": "native_only"
   },
