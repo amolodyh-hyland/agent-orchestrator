@@ -19,14 +19,12 @@ import (
 var outerResourceRoutes = []struct{ Prefix, Parameter, Kind string }{
 	{"/api/v1/sessions/{sessionId}", "sessionId", "session"},
 	{"/api/v1/projects/{id}", "id", "project"},
-	{"/api/v1/projects/{projectId}", "projectId", "project"},
 	{"/api/v1/prs/{id}", "id", "pr"},
 	{"/api/v1/runs/{runId}", "runId", "run"},
 	{"/api/v1/reviews/{reviewId}", "reviewId", "review"},
 	{"/api/v1/reviews/{reviewSessionID}", "reviewSessionID", "review"},
 	{"/api/v1/reports/{reportId}", "reportId", "report"},
 	{"/api/v1/automations/{automationId}", "automationId", "automation"},
-	{"/api/v1/awake/sessions/{awakeId}", "awakeId", "awake"},
 	{"/api/v1/agents/accounts/sessions/{sessionId}", "sessionId", "session"},
 	{"/api/v1/shell-terminals/{handleId}", "handleId", "terminal"},
 }
@@ -53,7 +51,7 @@ func resolveOuterRouteTarget(w http.ResponseWriter, r *http.Request, match *chi.
 	// Only these creation contracts select an existing owner in their body.
 	// All other routes are host-scoped or held; JSON cannot move their scope.
 	switch key {
-	case "POST /api/v1/sessions", "POST /api/v1/orchestrators", "POST /api/v1/orchestrators/delegate", "POST /api/v1/runs", "POST /api/v1/reports", "POST /api/v1/automations", "POST /api/v1/awake/sessions":
+	case "POST /api/v1/sessions", "POST /api/v1/orchestrators", "POST /api/v1/orchestrators/delegate", "POST /api/v1/runs", "POST /api/v1/reports", "POST /api/v1/automations":
 	default:
 		return "", "", nil
 	}
@@ -61,20 +59,16 @@ func resolveOuterRouteTarget(w http.ResponseWriter, r *http.Request, match *chi.
 		ProjectID       domain.ProjectID `json:"projectId"`
 		SessionID       domain.SessionID `json:"sessionId"`
 		ParentSessionID domain.SessionID `json:"parentSessionId"`
-		Scope           string           `json:"scope"`
 	}
 	if decodeOuterOwnerBody(w, r, &in) != nil {
 		return "", "", domain.ErrOuterHeld
 	}
-	if key == "POST /api/v1/reports" || key == "POST /api/v1/runs" || (key == "POST /api/v1/awake/sessions" && in.Scope == "session") {
+	if key == "POST /api/v1/reports" || key == "POST /api/v1/runs" {
 		project, session, err := svc.ResolveTarget(r.Context(), "session", string(in.SessionID))
 		if err == nil && in.ProjectID != "" && project != in.ProjectID {
 			err = domain.ErrOuterHeld
 		}
 		return project, session, err
-	}
-	if key == "POST /api/v1/awake/sessions" {
-		return "", "", nil
 	}
 	if in.ProjectID == "" {
 		return "", "", nil // Standalone creation still requires native authority.

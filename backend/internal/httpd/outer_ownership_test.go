@@ -47,11 +47,7 @@ func seedOuterRouteOwners(t *testing.T, st *sqlite.Store, worker domain.SessionI
 	if err := st.WritePR(ctx, domain.PullRequest{URL: "https://github.com/test/selected/pull/41", Number: 41, SessionID: worker, UpdatedAt: now}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	document, _ := json.Marshal(domain.AwakeDocument{Sessions: []domain.AwakeSession{{ID: "selected-awake", Scope: "ao"}}})
-	if err := st.SaveAwake(ctx, string(document)); err != nil {
-		t.Fatal(err)
-	}
-	return map[string]string{"sessionId": string(worker), "projectId": "selected", "reviewId": "selected-review", "reviewSessionID": "selected-review", "runId": "selected-run", "automationId": "selected-automation", "reportId": "selected-report", "awakeId": "selected-awake", "handleId": string(worker), "otherSession": string(other.ID)}
+	return map[string]string{"sessionId": string(worker), "projectId": "selected", "reviewId": "selected-review", "reviewSessionID": "selected-review", "runId": "selected-run", "automationId": "selected-automation", "reportId": "selected-report", "handleId": string(worker), "otherSession": string(other.ID)}
 }
 
 func outerOwnershipPath(pattern string, ids map[string]string) string {
@@ -120,7 +116,7 @@ func TestOuterEveryMutationRouteRejectsOmittedAndForgedOwnership(t *testing.T) {
 				if attempt.name == "forged ownership" && (pattern == "/api/v1/sessions" || pattern == "/api/v1/orchestrators" || pattern == "/api/v1/orchestrators/delegate" || pattern == "/api/v1/automations") {
 					attempt.body = strings.ReplaceAll(attempt.body, `"projectId":"other"`, `"projectId":"selected"`)
 				}
-				if attempt.name == "forged ownership" && (pattern == "/api/v1/reports" || pattern == "/api/v1/runs" || pattern == "/api/v1/awake/sessions") {
+				if attempt.name == "forged ownership" && (pattern == "/api/v1/reports" || pattern == "/api/v1/runs") {
 					attempt.body = strings.ReplaceAll(attempt.body, `"sessionId":"`+ids["otherSession"]+`"`, `"sessionId":"`+ids["sessionId"]+`"`)
 				}
 				before := effects
@@ -259,9 +255,8 @@ func TestOuterNativeRelayAndLocalCredentialsResolveTheSameStoredOwners(t *testin
 			for _, owner := range outerResourceRoutes {
 				owned = owned || pattern == owner.Prefix || strings.HasPrefix(pattern, owner.Prefix+"/")
 			}
-			creation := key == "POST /api/v1/sessions" || key == "POST /api/v1/runs" || key == "POST /api/v1/reports" || key == "POST /api/v1/awake/sessions" || key == "POST /api/v1/orchestrators" || key == "POST /api/v1/orchestrators/delegate"
-			// Stay Awake requests are global, so a project-local caller owns none of them and stays held.
-			allowed := (owned || creation) && operation != "native_only" && operation != "mailbox.scoped" && !strings.HasPrefix(pattern, "/api/v1/awake/sessions/{awakeId}")
+			creation := key == "POST /api/v1/sessions" || key == "POST /api/v1/runs" || key == "POST /api/v1/reports" || key == "POST /api/v1/orchestrators" || key == "POST /api/v1/orchestrators/delegate"
+			allowed := (owned || creation) && operation != "native_only" && operation != "mailbox.scoped"
 			body := outerOwnerBody(ids, !creation)
 			req := httptest.NewRequest(method, path, strings.NewReader(body))
 			req.Header.Set("X-AO-Scope-Credential", token)

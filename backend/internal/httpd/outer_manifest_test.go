@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,6 +51,20 @@ func TestOuterCatalogKeysResolveToLiveRoutes(t *testing.T) {
 	}
 	for key := range outerDesktopRoutes {
 		check("outer_desktop_routes.json", key)
+	}
+	var live []string
+	if err := chi.Walk(r, func(_, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		live = append(live, route)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, owner := range outerResourceRoutes {
+		if !slices.ContainsFunc(live, func(route string) bool {
+			return route == owner.Prefix || strings.HasPrefix(route, owner.Prefix+"/")
+		}) {
+			t.Errorf("outerResourceRoutes: STALE %s owns no live route", owner.Prefix)
+		}
 	}
 	for action, control := range outerNativeControls {
 		rctx := chi.NewRouteContext()
