@@ -58,15 +58,20 @@ func rolePlanPullRequestURL(value string) bool {
 }
 
 // rolePlanResultUnsafe matches the credential-like values and link schemes a
-// step result may not carry. Credentials are matched by shape: a secret
-// keyword assigned a long value, a known token prefix with a long body, a
-// bearer header, a private key block, an AWS key id or a JWT. Links to scripts,
-// inline data, local files and Multica mentions that act (agent, squad, member,
-// all) are refused. Paths, http(s) links and prose such as "auth flow" stay.
-// The desktop app's ROLE_PLAN_CREDENTIAL and ROLE_PLAN_UNSAFE_LINK match the same.
+// step result may not carry. Credentials are matched by shape: an Azure
+// account or shared access key, a Slack webhook, a known token prefix with a
+// long body, a Google API key, a bearer header, a private key block, an AWS key
+// id or a JWT. The token shapes follow the repository's gitleaks rules. Links to
+// scripts, inline data, local files and Multica mentions that act (agent,
+// squad, member, all) are refused. Paths, http(s) links and prose such as "auth
+// flow" stay. Secret assignments and links with a password are checked by
+// rolePlanCredentialLike. Whitespace is ASCII only (\s in RE2), and the desktop
+// app's ROLE_PLAN_CREDENTIAL and ROLE_PLAN_UNSAFE_LINK use the same classes.
 var rolePlanResultUnsafe = regexp.MustCompile(`(?i)(` +
-	`\b(?:[a-z0-9]+[_.-])*(?:password|passwd|pwd|passphrase|secrets?|tokens?|keys?|auth|authorization|credentials?|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|connection[_ -]?string)["']?\s*[:=]\s*["']?[a-z0-9+/_.-]{8,}` +
-	`|\b(?:mul_|mat_|mcn_|mpi_|mpc_|gh[pousr]_|github_pat_|npm_|sk-)[a-z0-9_-]{16,}` +
+	`\b(?:AccountKey|SharedAccessKey)\s*=\s*[a-z0-9+/]{20,}` +
+	`|\bhooks\.slack\.com/services/T[a-z0-9_]{8,}/B[a-z0-9_]{8,}/[a-z0-9_]{20,}` +
+	`|\b(?:mul_|mat_|mcn_|mpi_|mpc_|gh[pousr]_|github_pat_|npm_|sk-|[sr]k_live_|glpat-|xapp-)[a-z0-9_-]{16,}` +
+	`|\bAIza[a-z0-9_-]{35}` +
 	`|\bxox[baprs]-[a-z0-9-]{10,}` +
 	`|\bbearer\s+[a-z0-9+/_.=-]{16,}` +
 	`|-----BEGIN` +
@@ -74,13 +79,71 @@ var rolePlanResultUnsafe = regexp.MustCompile(`(?i)(` +
 	`|\beyJ[a-z0-9_-]{10,}\.[a-z0-9_-]+\.[a-z0-9_-]+` +
 	`|\b(?:javascript|vbscript):|\b(?:data|file):\S|\bmention://(?:agent|squad|member|all)/)`)
 
+// rolePlanSecretAssignment finds a secret keyword assigned a value; the
+// keyword is group 1 and the value group 2.
+var rolePlanSecretAssignment = regexp.MustCompile(`(?i)\b(?:[a-z0-9]+[_.-])*(password|passwd|pwd|passphrase|secrets?|tokens?|keys?|auth|authorization|credentials?|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|connection[_ -]?string)["']?\s*[:=]\s*["']?([^\s"']+)`)
+
+var rolePlanPasswordKeyword = regexp.MustCompile(`(?i)^(?:password|passwd|pwd|passphrase|secrets?|client[_ -]?secret)$`)
+
+var rolePlanLongValue = regexp.MustCompile(`(?i)^[a-z0-9+/_.-]{8,}`)
+
+// rolePlanURLCredential finds a link with a password; the password is group 1.
+var rolePlanURLCredential = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/:@]*:([^\s/@]+)@`)
+
+var rolePlanPlaceholderPassword = regexp.MustCompile(`(?i)^(?:[<${*].*|x+|password|pass|pwd|secret|changeme)$`)
+
+// rolePlanFold maps the only non-ASCII letters that (?i) folds onto ASCII
+// letters (long s and the Kelvin sign) to those letters before the rules run,
+// so word boundaries and case folding agree with the desktop app's rule.
+var rolePlanFold = strings.NewReplacer("\u017f", "s", "\u212a", "k")
+
+// rolePlanCredentialLike reports whether a step result carries a credential:
+// one of the rolePlanResultUnsafe shapes, a secret keyword assigned a long
+// value, a password or secret assigned a value with a digit or symbol, or a
+// link with a password. Placeholders (<…>, ${…}, {…}, *…, x… masks) and
+// parenthetical values are not credentials, and trailing punctuation does not
+// count towards a value. The scan resumes after each keyword, so a second
+// assignment inside a value (key=x;secret=…) is still checked. The desktop
+// app's rolePlanCredentialLike matches the same.
+func rolePlanCredentialLike(text string) bool {
+	text = rolePlanFold.Replace(text)
+	if rolePlanResultUnsafe.MatchString(text) {
+		return true
+	}
+	for pos := 0; pos < len(text); {
+		loc := rolePlanSecretAssignment.FindStringSubmatchIndex(text[pos:])
+		if loc == nil {
+			break
+		}
+		keyword, raw := text[pos+loc[2]:pos+loc[3]], text[pos+loc[4]:pos+loc[5]]
+		pos += loc[3]
+		if len(raw) < 8 || strings.ContainsAny(raw[:1], "*<{$(") {
+			continue
+		}
+		value := strings.TrimRight(raw, ".,;:!?)")
+		if rolePlanLongValue.MatchString(value) || rolePlanPasswordKeyword.MatchString(keyword) && strings.ContainsFunc(value, rolePlanNotLetter) {
+			return true
+		}
+	}
+	for _, m := range rolePlanURLCredential.FindAllStringSubmatch(text, -1) {
+		if !rolePlanPlaceholderPassword.MatchString(m[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+func rolePlanNotLetter(r rune) bool {
+	return !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z')
+}
+
 // RolePlanResultTextSafe reports whether an untrusted step result is bounded
 // text: at most 32768 UTF-8 bytes, not blank, no control characters other than
 // line breaks and tabs, no credential-like values and no unsafe link schemes.
 // Unlike SpecialistTextSafe it allows paths and http(s) links, because the
 // text is only ever quoted inside a labelled untrusted block.
 func RolePlanResultTextSafe(text string) bool {
-	if len(text) > 32768 || strings.TrimSpace(text) == "" || !utf8.ValidString(text) || rolePlanResultUnsafe.MatchString(text) {
+	if len(text) > 32768 || strings.TrimSpace(text) == "" || !utf8.ValidString(text) || rolePlanCredentialLike(text) {
 		return false
 	}
 	for _, ch := range text {

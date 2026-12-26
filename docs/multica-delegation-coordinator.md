@@ -704,9 +704,23 @@ the next pass tries again.
   `file:` links are not, nor are `mention://` links to an agent, squad, member
   or `all`; issue references such as `mention://issue/<id>` are allowed.
   Credential-like text is matched by shape rather than by keyword: a secret
-  keyword assigned a long value (`token: …`, `api_key=…`), a known token
-  prefix with a long body, a bearer header, a private key block, an AWS key id
-  or a JWT. Prose such as "auth flow" or "cache keys" is kept. Credential-like
+  keyword assigned a long value (`token: …`, `api_key=…`), a password or
+  secret assigned a value with symbols (`password: P@ssw0rd!`), an Azure
+  `AccountKey=` or `SharedAccessKey=`, a link with a password, with or
+  without a user name (`scheme://user:pass@host`, `scheme://:pass@host`), a
+  Slack webhook, a known token prefix with a
+  long body (including `sk_live_`, `glpat-` and `xapp-`), a Google `AIza` key,
+  a bearer header, a private key block, an AWS key id or a JWT. The token shapes
+  follow the repository's gitleaks rules. Prose such as "auth flow", "cache
+  keys", "password reset" or "password: updated, see the vault", links
+  without a password, and masked or placeholder values (`<password>`,
+  `${DB_PASS}`, `***`, `xxxx`, `(required)`, or the word `password` in
+  `user:password@localhost`) are kept. Trailing punctuation does not count
+  towards a value. Every assignment is checked, including one inside another
+  value (`key=x;secret=…`). Both sides treat only ASCII space, tab, line feed,
+  form feed and carriage return as whitespace, and both map the long s and the
+  Kelvin sign to `s` and `k` before checking, so the desktop app and the daemon
+  agree on every text. Credential-like
   text, oversized text and text that breaks these rules is withheld, with the reason `credential_like`, `too_large` or
   `unsupported_text`; it is never trimmed into shape. A step with no final
   comment is recorded as `absent`. Every result is flagged `untrusted`, and an

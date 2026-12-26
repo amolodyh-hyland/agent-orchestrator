@@ -19,17 +19,24 @@ export type RolePlanStepResult = {
 /** What was read from Multica for an ended step: its final comment, if any, and its pull requests. */
 export type RolePlanResultRead = { comment: { id: string; content: string } | null; pullRequests: RolePlanPullRequest[] };
 
+/** Go's RE2 \s is ASCII whitespace only; the role plan rules use the same class so both sides agree on every text. */
+const WS = String.raw`[ \t\n\f\r]`;
+const NOT_WS = String.raw`[^ \t\n\f\r]`;
+
 /**
- * Credential-like values in a step result, matched by shape: a secret keyword assigned a long value, a known
- * token prefix with a long body, a bearer header, a private key block, an AWS key id or a JWT. Prose such as
- * "auth flow" or "format_date" is not matched. Matches the daemon's rule; the #62 rule is stricter.
+ * Credential-like values in a step result, matched by shape: an Azure account or shared access key, a Slack
+ * webhook, a known token prefix with a long body, a Google API key, a bearer header, a private key block, an AWS
+ * key id or a JWT. The token shapes follow the repository's gitleaks rules. Secret assignments and links with a
+ * password are checked by rolePlanCredentialLike. Matches the daemon's rule; the #62 rule is stricter.
  */
 export const ROLE_PLAN_CREDENTIAL = new RegExp(
 	[
-		String.raw`\b(?:[a-z0-9]+[_.-])*(?:password|passwd|pwd|passphrase|secrets?|tokens?|keys?|auth|authorization|credentials?|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|connection[_ -]?string)["']?\s*[:=]\s*["']?[a-z0-9+/_.-]{8,}`,
-		String.raw`\b(?:mul_|mat_|mcn_|mpi_|mpc_|gh[pousr]_|github_pat_|npm_|sk-)[a-z0-9_-]{16,}`,
+		String.raw`\b(?:AccountKey|SharedAccessKey)${WS}*=${WS}*[a-z0-9+/]{20,}`,
+		String.raw`\bhooks\.slack\.com/services/T[a-z0-9_]{8,}/B[a-z0-9_]{8,}/[a-z0-9_]{20,}`,
+		String.raw`\b(?:mul_|mat_|mcn_|mpi_|mpc_|gh[pousr]_|github_pat_|npm_|sk-|[sr]k_live_|glpat-|xapp-)[a-z0-9_-]{16,}`,
+		String.raw`\bAIza[a-z0-9_-]{35}`,
 		String.raw`\bxox[baprs]-[a-z0-9-]{10,}`,
-		String.raw`\bbearer\s+[a-z0-9+/_.=-]{16,}`,
+		String.raw`\bbearer${WS}+[a-z0-9+/_.=-]{16,}`,
 		"-----BEGIN",
 		String.raw`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`,
 		String.raw`\beyJ[a-z0-9_-]{10,}\.[a-z0-9_-]+\.[a-z0-9_-]+`,
@@ -37,8 +44,50 @@ export const ROLE_PLAN_CREDENTIAL = new RegExp(
 	"i",
 );
 
+const SECRET_ASSIGNMENT = new RegExp(
+	String.raw`\b(?:[a-z0-9]+[_.-])*(password|passwd|pwd|passphrase|secrets?|tokens?|keys?|auth|authorization|credentials?|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|connection[_ -]?string)["']?${WS}*[:=]${WS}*["']?([^ \t\n\f\r"']+)`,
+	"di",
+);
+const PASSWORD_KEYWORD = /^(?:password|passwd|pwd|passphrase|secrets?|client[_ -]?secret)$/i;
+const LONG_VALUE = /^[a-z0-9+/_.-]{8,}/i;
+const URL_CREDENTIAL = new RegExp(String.raw`\b[a-z][a-z0-9+.-]*://[^ \t\n\f\r/:@]*:([^ \t\n\f\r/@]+)@`, "gi");
+const PLACEHOLDER_PASSWORD = /^(?:[<${*][^]*|x+|password|pass|pwd|secret|changeme)$/i;
+
+/**
+ * Maps the only non-ASCII letters that Go's (?i) folds onto ASCII letters (long s and the Kelvin sign) to those
+ * letters, so the rules see the same text as the daemon's rolePlanFold and agree on case and word boundaries.
+ */
+export function rolePlanFold(text: string): string {
+	return text.replace(/\u017f/g, "s").replace(/\u212a/g, "k");
+}
+
+/**
+ * Whether a step result carries a credential: one of the ROLE_PLAN_CREDENTIAL shapes, a secret keyword assigned a
+ * long value, a password or secret assigned a value with a digit or symbol, or a link with a password.
+ * Placeholders (<…>, ${…}, {…}, *…, x… masks) and parenthetical values are not credentials, and trailing
+ * punctuation does not count towards a value. The scan resumes after each keyword, so a second assignment inside a
+ * value (key=x;secret=…) is still checked. Matches the daemon's rolePlanCredentialLike.
+ */
+export function rolePlanCredentialLike(text: string): boolean {
+	text = rolePlanFold(text);
+	if (ROLE_PLAN_CREDENTIAL.test(text)) return true;
+	for (let rest = text; ; ) {
+		const m = SECRET_ASSIGNMENT.exec(rest);
+		if (!m?.indices) break;
+		const [, keyword, raw] = m;
+		rest = rest.slice(m.indices[1][1]);
+		if (Buffer.byteLength(raw) < 8 || "*<{$(".includes(raw[0])) continue;
+		const value = raw.replace(/[.,;:!?)]+$/, "");
+		if (LONG_VALUE.test(value) || (PASSWORD_KEYWORD.test(keyword) && /[^a-zA-Z]/.test(value))) return true;
+	}
+	for (const [, password] of text.matchAll(URL_CREDENTIAL)) {
+		if (!PLACEHOLDER_PASSWORD.test(password)) return true;
+	}
+	return false;
+}
+
 /** Link schemes a step result may not carry: script, inline data, local file and Multica mentions that act. Matches the daemon's rule. */
-export const ROLE_PLAN_UNSAFE_LINK = /\b(?:javascript|vbscript):|\b(?:data|file):\S|\bmention:\/\/(?:agent|squad|member|all)\//i;
+export const ROLE_PLAN_UNSAFE_LINK = new RegExp(String.raw`\b(?:javascript|vbscript):|\b(?:data|file):${NOT_WS}|\bmention://(?:agent|squad|member|all)/`, "i");
 
 /**
  * Whether a step result is text the handoff block may quote: not blank, well-formed UTF-8, no control
@@ -46,7 +95,7 @@ export const ROLE_PLAN_UNSAFE_LINK = /\b(?:javascript|vbscript):|\b(?:data|file)
  * paths and http(s) links are allowed. Size and credential-like text are checked separately.
  */
 export function rolePlanResultText(value: string): boolean {
-	return value.trim() !== "" && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(value) && !ROLE_PLAN_UNSAFE_LINK.test(value) && Buffer.from(value).toString("utf8") === value;
+	return value.trim() !== "" && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(value) && !ROLE_PLAN_UNSAFE_LINK.test(rolePlanFold(value)) && Buffer.from(value).toString("utf8") === value;
 }
 
 /** A pull request link worth carrying: https, no credentials, query or fragment, and nothing token-like. */
@@ -83,7 +132,7 @@ export function rolePlanStepResult(plan: RolePlanRecord, stepId: string, read: R
 	if (!read.comment) return { ...base, status: "absent", reason: "" };
 	const withheld = (reason: Exclude<RolePlanResultReason, "">): RolePlanStepResult => ({ ...base, status: "withheld", reason, commentId: read.comment!.id });
 	const content = read.comment.content;
-	if (ROLE_PLAN_CREDENTIAL.test(content)) return withheld("credential_like");
+	if (rolePlanCredentialLike(content)) return withheld("credential_like");
 	if (Buffer.byteLength(content) > MAX_RESULT_BYTES) return withheld("too_large");
 	if (!rolePlanResultText(content)) return withheld("unsupported_text");
 	return { ...base, status: "imported", reason: "", commentId: read.comment.id, text: content, digest: resultHash(content), byteCount: Buffer.byteLength(content) };
