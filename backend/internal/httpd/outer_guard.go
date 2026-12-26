@@ -301,8 +301,6 @@ var outerMutationManifest = map[string]string{
 	"POST /api/v1/awake/sessions/{awakeId}/extend":                                                     "session.scoped",
 	"PUT /api/v1/awake/settings":                                                                       "native_only",
 	"POST /api/v1/awake/stop":                                                                          "native_only",
-	"PATCH /api/v1/mobile/devices/{installId}":                                                         "native_only",
-	"DELETE /api/v1/mobile/devices/{installId}":                                                        "native_only",
 	"POST /api/v1/agents/accounts/login":                                                               "native_only",
 	"POST /api/v1/agents/accounts/login/{operationId}/cancel":                                          "native_only",
 	"POST /api/v1/agents/accounts/login/{operationId}/verify":                                          "native_only",
