@@ -19,14 +19,12 @@ import (
 var outerResourceRoutes = []struct{ Prefix, Parameter, Kind string }{
 	{"/api/v1/sessions/{sessionId}", "sessionId", "session"},
 	{"/api/v1/projects/{id}", "id", "project"},
-	{"/api/v1/projects/{projectId}", "projectId", "project"},
 	{"/api/v1/prs/{id}", "id", "pr"},
 	{"/api/v1/runs/{runId}", "runId", "run"},
 	{"/api/v1/reviews/{reviewId}", "reviewId", "review"},
 	{"/api/v1/reviews/{reviewSessionID}", "reviewSessionID", "review"},
 	{"/api/v1/reports/{reportId}", "reportId", "report"},
 	{"/api/v1/automations/{automationId}", "automationId", "automation"},
-	{"/api/v1/awake/sessions/{awakeId}", "awakeId", "awake"},
 	{"/api/v1/agents/accounts/sessions/{sessionId}", "sessionId", "session"},
 	{"/api/v1/shell-terminals/{handleId}", "handleId", "terminal"},
 }
