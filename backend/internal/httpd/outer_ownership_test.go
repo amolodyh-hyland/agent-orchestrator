@@ -116,7 +116,7 @@ func TestOuterEveryMutationRouteRejectsOmittedAndForgedOwnership(t *testing.T) {
 				if attempt.name == "forged ownership" && (pattern == "/api/v1/sessions" || pattern == "/api/v1/orchestrators" || pattern == "/api/v1/orchestrators/delegate" || pattern == "/api/v1/automations") {
 					attempt.body = strings.ReplaceAll(attempt.body, `"projectId":"other"`, `"projectId":"selected"`)
 				}
-				if attempt.name == "forged ownership" && (pattern == "/api/v1/reports" || pattern == "/api/v1/runs" || pattern == "/api/v1/awake/sessions") {
+				if attempt.name == "forged ownership" && (pattern == "/api/v1/reports" || pattern == "/api/v1/runs") {
 					attempt.body = strings.ReplaceAll(attempt.body, `"sessionId":"`+ids["otherSession"]+`"`, `"sessionId":"`+ids["sessionId"]+`"`)
 				}
 				before := effects
@@ -255,7 +255,7 @@ func TestOuterNativeRelayAndLocalCredentialsResolveTheSameStoredOwners(t *testin
 			for _, owner := range outerResourceRoutes {
 				owned = owned || pattern == owner.Prefix || strings.HasPrefix(pattern, owner.Prefix+"/")
 			}
-			creation := key == "POST /api/v1/sessions" || key == "POST /api/v1/runs" || key == "POST /api/v1/reports" || key == "POST /api/v1/awake/sessions" || key == "POST /api/v1/orchestrators" || key == "POST /api/v1/orchestrators/delegate"
+			creation := key == "POST /api/v1/sessions" || key == "POST /api/v1/runs" || key == "POST /api/v1/reports" || key == "POST /api/v1/orchestrators" || key == "POST /api/v1/orchestrators/delegate"
 			allowed := (owned || creation) && operation != "native_only" && operation != "mailbox.scoped"
 			body := outerOwnerBody(ids, !creation)
 			req := httptest.NewRequest(method, path, strings.NewReader(body))
