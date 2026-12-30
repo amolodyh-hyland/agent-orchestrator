@@ -73,9 +73,10 @@ export function rolePlanCredentialLike(text: string): boolean {
 	if (ROLE_PLAN_CREDENTIAL.test(text)) return true;
 	for (let rest = text; ; ) {
 		const m = SECRET_ASSIGNMENT.exec(rest);
-		if (!m?.indices) break;
+		const keywordEnd = m?.indices?.[1]?.[1];
+		if (!m || keywordEnd === undefined) break;
 		const [, keyword, raw] = m;
-		rest = rest.slice(m.indices[1][1]);
+		rest = rest.slice(keywordEnd);
 		if (Buffer.byteLength(raw) < 8 || "*<{$(".includes(raw[0])) continue;
 		const value = raw.replace(/[.,;:!?)]+$/, "");
 		if (LONG_VALUE.test(value) || (PASSWORD_KEYWORD.test(keyword) && /[^a-zA-Z]/.test(value))) return true;
