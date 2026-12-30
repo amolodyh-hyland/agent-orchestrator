@@ -200,7 +200,7 @@ import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { BotMascot } from "./bots/BotMascot";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
 import { type BotWorkspace, isProjectBotWorkspace, ProjectOrchestratorsRail, sidebarOrchestrators, useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
-import { isMacPlatform } from "../lib/platform";
+import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
@@ -429,6 +429,12 @@ function sidebarMinWidth(): number {
 		const style = getComputedStyle(controls);
 		trailing = (Number.parseFloat(style.columnGap) || 0) + (Number.parseFloat(style.paddingRight) || 0)
 			+ (controls.lastElementChild?.getBoundingClientRect().width ?? 0);
+	}
+	// Linux puts the titlebar history arrows right after the brand, so the floor
+	// must fit them too or they run into the first tab.
+	if (isLinuxPlatform()) {
+		const history = brand.closest('[data-slot="titlebar-nav"]')?.querySelector<HTMLElement>('[data-slot="titlebar-history"]');
+		trailing += history?.getBoundingClientRect().width ?? 0;
 	}
 	// +1px of slack: scrollWidth is rounded, and a fractional label width would
 	// otherwise clip the last letter at exactly the floor.

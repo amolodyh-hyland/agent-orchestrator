@@ -59,18 +59,11 @@ for (const mode of ["chat", "tui"] as const) {
 				await expect.poll(() => page.evaluate(() => Number.parseFloat(document.querySelector<HTMLElement>('[data-testid="session-terminal-region"]')!.style.getPropertyValue("--ao-sidebar-layout-width")))).toBeGreaterThan(100);
 			}
 			const expanded = await geometry(page);
-			// Windowed and fullscreen both draw the selected tab as a rounded pill,
-			// never the legacy underline.
-			const activeTab = await page.evaluate(() => {
-				const frame = document.querySelector<HTMLElement>("[data-terminal-tab-frame][data-active]")!;
-				const underline = frame.querySelector<HTMLElement>('[data-testid="active-terminal-tab-indicator"]');
-				return {
-					pillRadius: getComputedStyle(frame, "::before").borderTopLeftRadius,
-					underline: underline ? getComputedStyle(underline).display : "none",
-				};
-			});
-			expect(activeTab.underline).toBe("none");
-			expect(activeTab.pillRadius).not.toBe("0px");
+			// Windowed and fullscreen both mark the session's topbar tab active,
+			// never with the legacy underline.
+			const activeTab = page.locator('[data-testid="session-terminal-region"] [data-testid="topbar-tab"][data-active="true"]');
+			await expect(activeTab).toHaveAttribute("data-session-id", "chrome-worker");
+			await expect(activeTab.locator('[data-testid="active-terminal-tab-indicator"]')).toHaveCount(0);
 			const expandedTab = await page.getByRole("tab").first().boundingBox();
 			expect(Math.abs(expandedTab!.x - expanded.region.x)).toBeLessThanOrEqual(1);
 			await nav.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
