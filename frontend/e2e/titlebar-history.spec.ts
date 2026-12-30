@@ -17,7 +17,8 @@ for (const platform of ["MacIntel", "Linux x86_64"]) {
 				if (!open) await nav.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
 				const brand = nav.locator("[data-sidebar-brand]");
 				if (open) await expect(brand).toBeVisible();
-				else await expect(brand).toHaveCount(0);
+				// A shut sidebar keeps the brand mounted at zero width and inert.
+				else await expect(brand).toBeHidden();
 				const back = nav.getByRole("button", { name: "Go back", exact: true });
 				const forward = nav.getByRole("button", { name: "Go forward", exact: true });
 				await expect(back).toBeVisible();
@@ -25,7 +26,7 @@ for (const platform of ["MacIntel", "Linux x86_64"]) {
 				await expect(forward).toBeVisible();
 				await expect(forward).toBeDisabled();
 				// Use an app link so the router, rather than a document load, owns history.
-				await page.getByRole("button", { name: /^fake-proj \/repos\/fake-proj / }).click();
+				await page.getByRole("button", { name: /^fake-proj / }).click();
 				await expect(page).toHaveURL(/#\/projects\/fake-proj$/);
 				await expect(back).toBeEnabled();
 				await page.locator('[data-testid="board-session-card"][data-session-id="nav-worker"]').click();
@@ -44,13 +45,15 @@ for (const platform of ["MacIntel", "Linux x86_64"]) {
 						await expect(forward).toBeVisible();
 						// History updates the URL before the session tab finishes mounting.
 						await expect(page.getByRole("tab").first()).toBeVisible();
-						await expect.poll(() => nav.evaluate((el) => {
-							const right = el.querySelectorAll("button")[2].getBoundingClientRect().right;
+						// macOS puts the arrows ahead of the brand; Linux puts them after it.
+						await expect.poll(() => nav.evaluate((el, mac) => {
+							const history = el.querySelector('[data-slot="titlebar-history"]')!.getBoundingClientRect();
 							const brand = el.querySelector("[data-sidebar-brand]")!.getBoundingClientRect();
 							const sidebar = document.querySelector('[data-slot="sidebar-container"]')!.getBoundingClientRect();
 							const tab = document.querySelector('[role="tab"]')!.getBoundingClientRect();
-							return right <= brand.left && brand.right <= sidebar.right && brand.right <= tab.left;
-						})).toBe(true);
+							const [first, last] = mac ? [history, brand] : [brand, history];
+							return first.right <= last.left && last.right <= sidebar.right && last.right <= tab.left;
+						}, platform === "MacIntel")).toBe(true);
 						if (width === 1280) {
 							await expect.poll(() => brand.locator("[data-brand-label]").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 						}

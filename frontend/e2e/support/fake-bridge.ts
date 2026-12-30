@@ -87,7 +87,6 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					launch: async () => ({ ok: true }),
 				},
 					dictation: {
-						availability: async () => ({ available: false, error: "unsupported" }),
 						start: async () => true,
 						stop: async () => undefined,
 						cancel: async () => undefined,
@@ -563,10 +562,22 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onChanged: () => () => undefined,
 				},
 				multicaAwareness: {
-					getState: async () => ({ killSwitch: false, masterEnabled: false, maxSockets: 8, tokenStoragePersistent: false, servers: [], issues: [], runs: [], agents: [], runtimes: [], deleted: [], links: [] }),
+					getState: async () => ({ killSwitch: false, masterEnabled: false, maxSockets: 8, tokenStoragePersistent: false, servers: [], issues: [], runs: [], agents: [], runtimes: [], squads: [], deleted: [], links: [] }),
 					command: async () => ({ ok: false, reason: "invalid_request" }),
 					openIssue: async () => false,
 					onState: () => unsubscribe,
+				},
+				multicaRolePlans: {
+					status: async () => ({ ok: true, plans: [] }),
+					onChanged: () => unsubscribe,
+					roles: async () => ({ ok: true, roles: [] }),
+					preview: async () => ({ ok: false, code: "role_runs_disabled" }),
+					changeDraft: async () => ({ ok: false, code: "role_runs_disabled" }),
+					previewChange: async () => ({ ok: false, code: "role_runs_disabled" }),
+					cancelPreview: async () => undefined,
+					steerPreview: async () => ({ ok: false, code: "role_runs_disabled" }),
+					onResult: () => unsubscribe,
+					onActionResult: () => unsubscribe,
 				},
 				multicaActionLog: { read: async () => [] },
 				keybindings: {
@@ -1275,7 +1286,6 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					launch: async () => ({ ok: true }),
 				},
 					dictation: {
-						availability: async () => ({ available: false, error: "unsupported" }),
 						start: async () => true,
 						stop: async () => undefined,
 						cancel: async () => undefined,
@@ -1739,10 +1749,22 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					onChanged: () => () => undefined,
 				},
 				multicaAwareness: {
-					getState: async () => ({ killSwitch: false, masterEnabled: false, maxSockets: 8, tokenStoragePersistent: false, servers: [], issues: [], runs: [], agents: [], runtimes: [], deleted: [], links: [] }),
+					getState: async () => ({ killSwitch: false, masterEnabled: false, maxSockets: 8, tokenStoragePersistent: false, servers: [], issues: [], runs: [], agents: [], runtimes: [], squads: [], deleted: [], links: [] }),
 					command: async () => ({ ok: false, reason: "invalid_request" }),
 					openIssue: async () => false,
 					onState: () => unsubscribe,
+				},
+				multicaRolePlans: {
+					status: async () => ({ ok: true, plans: [] }),
+					onChanged: () => unsubscribe,
+					roles: async () => ({ ok: true, roles: [] }),
+					preview: async () => ({ ok: false, code: "role_runs_disabled" }),
+					changeDraft: async () => ({ ok: false, code: "role_runs_disabled" }),
+					previewChange: async () => ({ ok: false, code: "role_runs_disabled" }),
+					cancelPreview: async () => undefined,
+					steerPreview: async () => ({ ok: false, code: "role_runs_disabled" }),
+					onResult: () => unsubscribe,
+					onActionResult: () => unsubscribe,
 				},
 				multicaActionLog: { read: async () => [] },
 				keybindings: {
