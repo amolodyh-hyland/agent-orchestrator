@@ -433,11 +433,17 @@ function measureSidebarMinWidth(
 	// shrink the floor to whatever the sidebar already is. Without a separate
 	// label (the Windows header), the whole brand element is the label.
 	const label = brand.querySelector<HTMLElement>("[data-brand-label]");
+	// Linux puts the titlebar history arrows right after the brand, so the floor
+	// must fit them too or they run into the first tab.
+	const history = isLinuxPlatform()
+		? brand.closest('[data-slot="titlebar-nav"]')?.querySelector<HTMLElement>('[data-slot="titlebar-history"]')
+		: null;
+	const trailing = SIDEBAR_BRAND_TRAILING_GAP + (history?.getBoundingClientRect().width ?? 0);
 	// +1px of slack: scrollWidth is rounded, and a fractional label width would
 	// otherwise clip the last letter at exactly the floor.
 	const fit = label
-		? Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP + 1)
-		: Math.ceil(brand.getBoundingClientRect().left + brand.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP);
+		? Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + trailing + 1)
+		: Math.ceil(brand.getBoundingClientRect().left + brand.scrollWidth + trailing);
 	const value = Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, fit));
 	cacheRef.current = { key: sidebarMinWidthKey(brand), brand, value, viewportWidth, viewportHeight };
 	return value;

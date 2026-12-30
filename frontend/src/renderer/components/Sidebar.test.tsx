@@ -173,8 +173,10 @@ vi.mock("../hooks/useCloudLocalAuth", () => ({
 	}),
 }));
 
+const platformMock = vi.hoisted(() => ({ linux: false }));
+
 vi.mock("../lib/platform", () => ({
-	isLinuxPlatform: () => false,
+	isLinuxPlatform: () => platformMock.linux,
 	isMacPlatform: () => true,
 	isWindowsPlatform: () => false,
 }));
@@ -3830,6 +3832,38 @@ describe("Sidebar", () => {
 			await waitFor(() => expect(gap.style.getPropertyValue("--ao-sidebar-w")).toBe("253px"));
 		} finally {
 			brand.remove();
+		}
+	});
+
+	it("widens the floor on Linux to fit the history arrows after the brand", () => {
+		// Linux titlebar: the brand label, then the history arrows, in one nav.
+		const nav = document.createElement("nav");
+		nav.setAttribute("data-slot", "titlebar-nav");
+		const brand = document.createElement("span");
+		brand.setAttribute("data-sidebar-brand", "");
+		const label = document.createElement("span");
+		label.setAttribute("data-brand-label", "");
+		brand.append(label);
+		const history = document.createElement("div");
+		history.setAttribute("data-slot", "titlebar-history");
+		nav.append(brand, history);
+		document.body.append(nav);
+		brand.getBoundingClientRect = () => ({ width: 130 }) as DOMRect;
+		label.getBoundingClientRect = () => ({ left: 66 }) as DOMRect;
+		Object.defineProperty(label, "scrollWidth", { value: 84 });
+		history.getBoundingClientRect = () => ({ width: 60 }) as DOMRect;
+		platformMock.linux = true;
+		try {
+			renderSidebar();
+			const gap = document.querySelector<HTMLElement>('[data-slot="sidebar-gap"]')!;
+			fireEvent.pointerDown(screen.getByTestId("resize-handle"), { clientX: SIDEBAR_DEFAULT_WIDTH });
+			fireEvent.pointerMove(window, { clientX: 0 });
+			fireEvent.pointerUp(window);
+			// 66 + 84 label + 60 arrows + 13 gap; the label alone fits in 200.
+			expect(gap.style.getPropertyValue("--ao-sidebar-w")).toBe("223px");
+		} finally {
+			platformMock.linux = false;
+			nav.remove();
 		}
 	});
 
