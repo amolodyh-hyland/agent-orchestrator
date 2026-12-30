@@ -9422,7 +9422,7 @@ html[data-new-desktop-ui] .left-titlebar-cluster-left-fullscreen:not([data-sideb
 	left: var(--spacing-titlebar-cluster-left-fullscreen);
 }
 
-html[data-new-desktop-ui][data-native-fullscreen] [data-slot="titlebar-history"] > div {
+html[data-new-desktop-ui][data-native-fullscreen] [data-slot="titlebar-history"]:not([data-beside-brand]) > div {
 	padding-left: var(--titlebar-history-inset-fullscreen);
 }
 

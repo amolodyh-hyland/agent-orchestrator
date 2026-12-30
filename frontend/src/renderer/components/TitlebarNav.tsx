@@ -136,11 +136,6 @@ export function TitlebarNav({
   const topClass = isMac ? "top-0" : "top-0.75";
   const heightClass = isMac ? "h-traffic-light-clearance" : "h-toolbar";
 
-  // On macOS the brand sits where the history arrows would be while the sidebar
-  // is open; collapsed, the arrows take its place immediately. Linux has no
-  // traffic-light reserve to trade for, so its arrows stay beside the brand.
-  const arrowsVisible = !showBrand || !isMac;
-
   // The brand sits in this fixed row, not inside the sidebar, so it does not
   // shrink when a small window caps the sidebar narrower than the label. Cap it
   // to the sidebar's right edge so it truncates instead of overlapping the tabs.
@@ -183,6 +178,37 @@ export function TitlebarNav({
     </TitlebarButton>
   );
 
+  // The history arrows stay visible in both sidebar states and never shrink;
+  // the brand truncates instead. On macOS they sit ahead of the brand, so the
+  // brand's fit and the sidebar's measured floor both start after them. Linux
+  // keeps them after the brand.
+  const history = (
+    <div
+      className="shrink-0 overflow-hidden"
+      data-beside-brand={showBrand ? "" : undefined}
+      data-slot="titlebar-history"
+    >
+      <div className={`flex items-center gap-1${isMac && showBrand ? " pr-1" : ""}`}>
+        <TitlebarButton
+          disabled={!onBack && (historyLocked || !canGoBack)}
+          label={t("titlebar.goBack")}
+          onClick={onBack ?? (() => traverseHistory(router.history, "back"))}
+          shortcut="history-back"
+        >
+          <ArrowLeft className="size-icon-md" aria-hidden="true" />
+        </TitlebarButton>
+        <TitlebarButton
+          disabled={historyLocked || !canGoForward}
+          label={t("titlebar.goForward")}
+          onClick={() => traverseHistory(router.history, "forward")}
+          shortcut="history-forward"
+        >
+          <ArrowRight className="size-icon-md" aria-hidden="true" />
+        </TitlebarButton>
+      </div>
+    </div>
+  );
+
   return (
     <nav
       aria-label={t("shell.titlebarNavLabel")}
@@ -192,10 +218,10 @@ export function TitlebarNav({
       data-slot="titlebar-nav"
     >
       {!splitControls && toggle}
-      {/* The brand and the history arrows trade places instantly with the sidebar.
-          The hidden side collapses to width 0 and is inert, so it never leaves an
-          invisible no-drag hole in the window-drag region. */}
+      {/* The brand collapses to width 0 and goes inert while the sidebar is shut,
+          so it never leaves an invisible no-drag hole in the window-drag region. */}
       <div className="flex min-w-0 items-center">
+        {isMac && history}
         <div
           aria-hidden={showBrand ? undefined : true}
           className="overflow-hidden"
@@ -205,32 +231,7 @@ export function TitlebarNav({
         >
           <TitlebarBrand brandRef={brandRef} onHome={onHome} />
         </div>
-        <div
-          aria-hidden={arrowsVisible ? undefined : true}
-          className="overflow-hidden"
-          data-slot="titlebar-history"
-          inert={!arrowsVisible}
-          style={{ width: arrowsVisible ? "auto" : "0px", opacity: arrowsVisible ? 1 : 0 }}
-        >
-          <div className="flex items-center gap-1">
-            <TitlebarButton
-              disabled={!onBack && (historyLocked || !canGoBack)}
-              label={t("titlebar.goBack")}
-              onClick={onBack ?? (() => traverseHistory(router.history, "back"))}
-              shortcut="history-back"
-            >
-              <ArrowLeft className="size-icon-md" aria-hidden="true" />
-            </TitlebarButton>
-            <TitlebarButton
-              disabled={historyLocked || !canGoForward}
-              label={t("titlebar.goForward")}
-              onClick={() => traverseHistory(router.history, "forward")}
-              shortcut="history-forward"
-            >
-              <ArrowRight className="size-icon-md" aria-hidden="true" />
-            </TitlebarButton>
-          </div>
-        </div>
+        {!isMac && history}
       </div>
       {splitControls && toggle}
     </nav>
