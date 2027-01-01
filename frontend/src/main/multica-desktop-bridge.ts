@@ -45,6 +45,8 @@ export type MulticaDesktopBridgeOptions = {
 	openExternal: (url: string) => Promise<void>;
 	/** Delivers a main-to-renderer message to the Multica view. */
 	send: (channel: string, payload?: unknown) => void;
+	/** Whether the person is looking at the Multica view (Multica keeps items unread while it is not). */
+	isForeground: () => boolean;
 	/** Receives Multica's notification, auth-session and badge messages. */
 	notifications: Pick<MulticaNotifications, "showNotification" | "reportAuthSession" | "hasActiveSession" | "setBadge">;
 	/** Queues renderer-bound links before the renderer subscribes. */
@@ -62,6 +64,8 @@ export type MulticaDesktopBridge = {
 	pendingSnapshot: () => Array<[string, unknown[]]>;
 	/** A page load drops every renderer subscription, so readiness must be re-announced. */
 	resetReadiness: () => void;
+	/** Tells the renderer the current foreground state; call it when the window or the view's visibility changes. */
+	refreshForeground: () => void;
 	dispose: () => void;
 };
 
@@ -121,9 +125,66 @@ const NOTIFICATION_CHANNELS = ["auth:session-state", "notification:show", "badge
 
 const NOOP_SEND_CHANNELS = [
 	"freeze:ack",
+	"locale:set",
 	"renderer:route-context",
 	"window:close",
 ] as const;
+
+/**
+ * Channels Multica's preload uses that AO deliberately leaves unserved. The jail
+ * refuses them the way an unanswered channel fails (`invoke` rejects, a send is
+ * dropped, `sendSync` throws), and each caller in the preload or renderer
+ * already handles that, so the feature behind it is simply missing in AO:
+ * workspace windows, the system tray, the theme folder, the updater prompt,
+ * dictation and voice, daemon storage and hooks, browser login (AO opens the
+ * sign-in page through `shell:openExternal`) and similar desktop-only parts.
+ * Kept disjoint from multicaBridgeChannels(); the drift check holds Multica's
+ * preload to "served or listed here".
+ */
+export const MULTICA_UNSERVED_CHANNELS: readonly string[] = [
+	"auth:start-browser-login",
+	"context-menu:command",
+	"daemon:clean-storage",
+	"daemon:codex-hooks",
+	"daemon:focus-environment",
+	"daemon:get-storage",
+	"daemon:reveal-storage-path",
+	"dev-toolbar:get-visible",
+	"dictation:cancel",
+	"dictation:check",
+	"dictation:stop",
+	"dictation:transcribe",
+	"folder-selection:symlinks",
+	"github-star:check",
+	"github-star:star",
+	"theme-folder:open",
+	"theme-folder:read",
+	"theme-folder:write",
+	"tray:active-tasks:report",
+	"updater:dismiss-prompt",
+	"updater:get-download-state",
+	"updater:get-prompt-state",
+	"updater:mark-prompt-shown",
+	"voice:history:audio",
+	"voice:history:clear",
+	"voice:history:list",
+	"voice:history:remove",
+	"voice:history:retention",
+	"voice:history:save",
+	"voice:history:update",
+	"voice:models:cancel",
+	"voice:models:delete",
+	"voice:models:download",
+	"voice:models:list",
+	"voice:prepare",
+	"voice:transcribe",
+	"window:focus-workspace",
+	"window:fullscreen:get",
+	"window:open-workspace",
+	"window:other-workspaces",
+	"window:report-workspace",
+	"window:theme:set",
+];
 
 /**
  * Every channel Multica's preload may use. The Multica view's own preload gets
@@ -137,6 +198,7 @@ export function multicaBridgeChannels(): string[] {
 		"freeze:get-last",
 		CHANNEL_STATE_CHANNEL,
 		"shell:openExternal",
+		"window:foreground",
 		...NOOP_SEND_CHANNELS,
 		...NOTIFICATION_CHANNELS,
 		...LOG_STREAM_CHANNELS,
@@ -253,6 +315,7 @@ export function createMulticaDesktopBridge(options: MulticaDesktopBridgeOptions)
 				return undefined;
 			},
 		],
+		["window:foreground", (event) => options.isMulticaSender(event.sender) && options.isForeground()],
 		...Object.entries(invokeStubs(options.getHostName, options.daemon)).map(
 			([channel, stub]): [string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown] => [
 				channel,
@@ -291,6 +354,7 @@ export function createMulticaDesktopBridge(options: MulticaDesktopBridgeOptions)
 				.filter(([channel, payloads]) => channel !== "inbox:open" && payloads.length > 0)
 				.map(([channel, payloads]): [string, unknown[]] => [channel, [...payloads]]),
 		resetReadiness: () => ready.clear(),
+		refreshForeground: () => options.send("window:foreground-changed", options.isForeground()),
 		dispose: () => {
 			for (const [channel, listener] of [...syncListeners, ...noopListeners, ...notificationListeners, ...logStreamListeners]) {
 				options.ipc.removeListener(channel, listener);
