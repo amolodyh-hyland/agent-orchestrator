@@ -1,10 +1,9 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
 export type MulticaDesktopBundle = {
-	/** file:// URL of Multica's built renderer entry. */
-	rendererUrl: string;
+	/** Directory holding Multica's built renderer (`index.html` and its assets), served on the Multica session. */
+	rendererDir: string;
 	/** Multica's built preload. Sandboxed preloads must be CommonJS. */
 	preloadPath: string;
 };
@@ -26,5 +25,5 @@ export function resolveMulticaDesktopBundle(
 	if (!exists(renderer)) return null;
 	const preload = PRELOAD_NAMES.map((name) => path.join(outDir, "preload", name)).find((file) => exists(file));
 	if (!preload) return null;
-	return { rendererUrl: pathToFileURL(renderer).href, preloadPath: preload };
+	return { rendererDir: path.dirname(renderer), preloadPath: preload };
 }

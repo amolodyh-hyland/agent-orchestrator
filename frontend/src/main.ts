@@ -130,7 +130,7 @@ import { childStdioDrained } from "./main/child-stdio-drained";
 import { createListenPortScanner, defaultRunFilePath, parseRunFile } from "./shared/daemon-discovery";
 import type { DaemonStatus } from "./shared/daemon-status";
 import { canonicalPathInside, sameCanonicalPath } from "./shared/path-identity";
-import { MULTICA_DEEP_LINK_PROTOCOL, MULTICA_WEB_SECURITY } from "./shared/multica";
+import { MULTICA_DEEP_LINK_PROTOCOL, MULTICA_RENDERER_SCHEME, MULTICA_WEB_SECURITY } from "./shared/multica";
 import {
 	refreshSlowDaemonStartupDetails,
 	slowDaemonStartupStatus,
@@ -994,6 +994,9 @@ protocol.registerSchemesAsPrivileged([
 	// User-opened local media files outside the session workspace (main/local-file.ts).
 	// Token-gated per open; corsEnabled + supportFetchAPI + stream enable PDF.js fetches and <video>/<audio> Range seeks.
 	{ scheme: LOCAL_FILE_SCHEME, privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true, stream: true } },
+	// The embedded Multica renderer (main/multica-renderer-protocol.ts), handled on the Multica partition only.
+	// Its module scripts need a real origin: packaged builds keep file:// unprivileged (fuses in forge.config.ts).
+	{ scheme: MULTICA_RENDERER_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
 ]);
 
 // Only the app's single instance claims (or, for a loopback dev build,
@@ -2077,6 +2080,7 @@ async function createWindowInternal(): Promise<void> {
 			resolveMulticaDesktopBundle(
 				app.isPackaged ? path.join(process.resourcesPath, "multica-desktop") : process.env.AO_MULTICA_DESKTOP_OUT,
 			),
+		fetchFile: (fileUrl) => net.fetch(fileUrl),
 		ipcJailPreload: writeMulticaIpcJail(path.join(app.getPath("userData"), "multica"), multicaBridgeChannels()),
 		webSecurity: MULTICA_WEB_SECURITY,
 		isWindowForeground: () => !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized() && mainWindow.isFocused(),
