@@ -27,15 +27,24 @@ describe("multica ipc jail", () => {
 		}
 	});
 
-	it("rejects every other channel on every outbound method, including AO's own", () => {
+	it("refuses every other channel on every outbound method, including AO's own", async () => {
 		const { ipcRenderer, originals, methods } = loadJail(["app:get-info"]);
 
-		for (const method of methods) {
-			expect(() => ipcRenderer[method]("terminal:spawn")).toThrow("not available in the Multica view");
-			expect(() => ipcRenderer[method]("daemon:status-of-ao")).toThrow();
-			expect(() => ipcRenderer[method](undefined)).toThrow();
-			expect(originals[method]).not.toHaveBeenCalled();
+		for (const channel of ["terminal:spawn", "daemon:status-of-ao", undefined]) {
+			await expect(ipcRenderer.invoke(channel)).rejects.toThrow("not available in the Multica view");
+			expect(() => ipcRenderer.sendSync(channel)).toThrow("not available in the Multica view");
+			for (const method of ["send", "postMessage", "sendToHost"] as const) expect(ipcRenderer[method](channel)).toBeUndefined();
 		}
+		for (const method of methods) expect(originals[method]).not.toHaveBeenCalled();
+	});
+
+	it("never throws synchronously from a refused invoke or send", () => {
+		const { ipcRenderer } = loadJail([]);
+
+		expect(() => ipcRenderer.send("locale:set", "en")).not.toThrow();
+		const pending = ipcRenderer.invoke("updater:get-prompt-state") as Promise<unknown>;
+		expect(pending).toBeInstanceOf(Promise);
+		pending.catch(() => undefined);
 	});
 
 	it("leaves the receiving side alone", () => {
