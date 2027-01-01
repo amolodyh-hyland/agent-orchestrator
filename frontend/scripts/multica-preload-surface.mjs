@@ -296,6 +296,28 @@ function importedModuleIssue(sourceFile, relativeFile) {
 	return undefined;
 }
 
+// An imported module that only uses IPC through a plain `import { ipcRenderer } from "electron"`
+// is scanned like the preload; any other Electron use still fails closed.
+function isIpcApiModule(sourceFile) {
+	let runtimeImports = 0;
+	for (const statement of sourceFile.statements) {
+		if (!isRuntimeElectronModuleReference(statement)) continue;
+		if (!ts.isImportDeclaration(statement)) return false;
+		const clause = statement.importClause;
+		if (!clause || clause.name || !clause.namedBindings || !ts.isNamedImports(clause.namedBindings)) return false;
+		const runtime = clause.namedBindings.elements.filter((element) => !element.isTypeOnly);
+		if (runtime.length !== 1 || runtime[0].propertyName || runtime[0].name.text !== "ipcRenderer") return false;
+		runtimeImports += 1;
+	}
+	let usesContextBridge = false;
+	const visit = (node) => {
+		if (!isTypeOnlyPosition(node) && ts.isIdentifier(node) && node.text === "contextBridge") usesContextBridge = true;
+		ts.forEachChild(node, visit);
+	};
+	visit(sourceFile);
+	return runtimeImports > 0 && !usesContextBridge;
+}
+
 function isAssignmentOperator(kind) {
 	return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
 }
@@ -459,6 +481,7 @@ export function extractPreloadSurface({ root, readFile, fileExists }) {
 	const relativeFile = relativeToRoot(preloadPath);
 	const constsByFile = new Map([...parsed].map(([absPath, sourceFile]) => [absPath, moduleConstants(sourceFile)]));
 	const importsByFile = new Map([...parsed].map(([absPath, sourceFile]) => [absPath, moduleImports(sourceFile)]));
+	const ipcModules = [];
 	for (const [absPath, sourceFile] of parsed) {
 		for (const reference of unsupportedElectronReferences(sourceFile)) {
 			issueFor(
@@ -472,7 +495,9 @@ export function extractPreloadSurface({ root, readFile, fileExists }) {
 		}
 		if (absPath === preloadPath) continue;
 		const issue = importedModuleIssue(sourceFile, relativeToRoot(absPath));
-		if (issue) {
+		if (issue && isIpcApiModule(sourceFile)) {
+			ipcModules.push([absPath, sourceFile]);
+		} else if (issue) {
 			issueFor(
 				issues,
 				"ipc-in-imported-module",
@@ -627,25 +652,48 @@ export function extractPreloadSurface({ root, readFile, fileExists }) {
 			}
 		}
 	};
+	function importedApiObject(identifier) {
+		const filePath = path.resolve(identifier.getSourceFile().fileName);
+		if (hasEnclosingBinding(identifier, identifier.text, parsed.get(filePath))) return undefined;
+		const imported = importsByFile.get(filePath)?.get(identifier.text);
+		if (!imported || !isRelativeSpecifier(imported.statement.moduleSpecifier.text)) return undefined;
+		const importedPath = importTargets.get(`${filePath}\0${imported.statement.moduleSpecifier.text}`);
+		const binding = constsByFile.get(importedPath)?.get(imported.importedName);
+		const initializer = binding?.exported ? unwrapExpression(binding.declaration.initializer) : undefined;
+		return initializer && ts.isObjectLiteralExpression(initializer) ? initializer : undefined;
+	}
+
 	for (const { name, objectLiteral } of exposedObjects) {
 		validateObjectMembers(objectLiteral);
 		const keys = objectLiteral.properties.map((member) => propertyNameText(member.name)).filter((key) => key !== undefined);
 		members[name] = [...new Set(keys)].sort();
-		const walkApiObject = (node, currentPath, isRoot = false) => {
+		// `apiValue` marks a node that is itself the value of an exposed API member, as opposed to
+		// an object literal built inside a member's function body (for example an IPC payload).
+		const walkApiObject = (node, currentPath, { apiValue = false, apiMember = false } = {}) => {
 			if (ts.isCallExpression(node)) apiPathByCall.set(node, currentPath.join("."));
-			if (!isRoot && ts.isObjectLiteralExpression(node)) {
-				validateObjectMembers(node);
+			if (apiValue && ts.isIdentifier(node)) {
+				const imported = importedApiObject(node);
+				if (imported) {
+					walkApiObject(imported, currentPath, { apiValue: true });
+					return;
+				}
+			}
+			if (ts.isObjectLiteralExpression(node)) {
+				if (apiValue) validateObjectMembers(node);
 				for (const member of node.properties) {
 					const key = propertyNameText(member.name);
-					walkApiObject(member, key === undefined ? currentPath : [...currentPath, key]);
+					walkApiObject(member, key === undefined ? currentPath : [...currentPath, key], { apiMember: apiValue });
 				}
 				return;
 			}
-			ts.forEachChild(node, (child) => walkApiObject(child, currentPath));
+			ts.forEachChild(node, (child) => walkApiObject(child, currentPath, {
+				apiValue: (apiMember && ts.isPropertyAssignment(node) && child === node.initializer) ||
+					(apiValue && unwrapExpression(node) !== node && child === node.expression),
+			}));
 		};
 		for (const member of objectLiteral.properties) {
 			const key = propertyNameText(member.name);
-			walkApiObject(member, key === undefined ? [name] : [name, key]);
+			walkApiObject(member, key === undefined ? [name] : [name, key], { apiMember: true });
 		}
 	}
 
@@ -679,36 +727,39 @@ export function extractPreloadSurface({ root, readFile, fileExists }) {
 	}
 
 	const ipcCalls = [];
-	const scanIpc = (node) => {
-		if (isTypeOnlyPosition(node)) return;
-		if (ts.isElementAccessExpression(node) && ts.isIdentifier(node.expression) && ipcNames.has(node.expression.text)) {
-			issueFor(issues, "computed-ipc-access", `Computed ipcRenderer access: ${sourceText(preloadSource, node)}`, relativeFile, preloadSource, node);
-		}
-		if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
-			ts.isIdentifier(node.expression.expression) && ipcNames.has(node.expression.expression.text)) {
-			ipcCalls.push(node);
-		}
-		if (ts.isIdentifier(node) && ipcNames.has(node.text)) {
-			let inImport = false;
-			for (let current = node; current; current = current.parent) {
-				if (ts.isImportDeclaration(current)) {
-					inImport = true;
-					break;
+	const scanIpcIn = (sourceFile, moduleFile, names, calls) => {
+		const scanIpc = (node) => {
+			if (isTypeOnlyPosition(node)) return;
+			if (ts.isElementAccessExpression(node) && ts.isIdentifier(node.expression) && names.has(node.expression.text)) {
+				issueFor(issues, "computed-ipc-access", `Computed ipcRenderer access: ${sourceText(sourceFile, node)}`, moduleFile, sourceFile, node);
+			}
+			if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+				ts.isIdentifier(node.expression.expression) && names.has(node.expression.expression.text)) {
+				calls.push(node);
+			}
+			if (ts.isIdentifier(node) && names.has(node.text)) {
+				let inImport = false;
+				for (let current = node; current; current = current.parent) {
+					if (ts.isImportDeclaration(current)) {
+						inImport = true;
+						break;
+					}
+				}
+				if (!inImport) {
+					const parent = node.parent;
+					const computed = ts.isElementAccessExpression(parent) && parent.expression === node;
+					const receiver = ts.isPropertyAccessExpression(parent) && parent.expression === node &&
+						ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+					if (!computed && !receiver) {
+						issueFor(issues, "ipcrenderer-alias", `ipcRenderer is used outside a property-access call receiver: ${sourceText(sourceFile, node)}`, moduleFile, sourceFile, node);
+					}
 				}
 			}
-			if (!inImport) {
-				const parent = node.parent;
-				const computed = ts.isElementAccessExpression(parent) && parent.expression === node;
-				const receiver = ts.isPropertyAccessExpression(parent) && parent.expression === node &&
-					ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
-				if (!computed && !receiver) {
-					issueFor(issues, "ipcrenderer-alias", `ipcRenderer is used outside a property-access call receiver: ${sourceText(preloadSource, node)}`, relativeFile, preloadSource, node);
-				}
-			}
-		}
-		ts.forEachChild(node, scanIpc);
+			ts.forEachChild(node, scanIpc);
+		};
+		scanIpc(sourceFile);
 	};
-	scanIpc(preloadSource);
+	scanIpcIn(preloadSource, relativeFile, ipcNames, ipcCalls);
 
 	const helpers = new Map();
 	const watchedCalls = [];
@@ -756,6 +807,25 @@ export function extractPreloadSurface({ root, readFile, fileExists }) {
 		}
 	}
 
+	// Imported API modules get no channel-helper support: every call must name its channel directly.
+	for (const [absPath, sourceFile] of ipcModules) {
+		const moduleFile = relativeToRoot(absPath);
+		const calls = [];
+		scanIpcIn(sourceFile, moduleFile, new Set(["ipcRenderer"]), calls);
+		for (const call of calls) {
+			const method = call.expression.name.text;
+			const watched = outboundMethods.has(method) || inboundMethods.has(method);
+			if (!watched && !bookkeepingMethods.has(method)) continue;
+			const channelArgument = call.arguments[0];
+			const channel = channelArgument ? resolveChannel(channelArgument, absPath) : undefined;
+			if (channel === undefined) {
+				issueFor(issues, "unresolved-channel", `Unresolved channel ${JSON.stringify(sourceText(sourceFile, channelArgument))} in ${sourceText(sourceFile, call)}`, moduleFile, sourceFile, call);
+				continue;
+			}
+			if (watched) watchedCalls.push({ call, method, channel, filePath: absPath });
+		}
+	}
+
 	const helperFunctions = new Set([...helpers.values()].map((helper) => helper.node));
 	const allCalls = [];
 	const collectCalls = (node) => {
@@ -779,14 +849,15 @@ export function extractPreloadSurface({ root, readFile, fileExists }) {
 	const addEntry = (api, channel, method, entryCall) => {
 		const kind = inboundMethods.has(method) ? "on" : method;
 		const direction = kind === "on" ? "inbound" : "outbound";
+		const entrySource = entryCall.getSourceFile();
 		entryCandidates.push({
 			api,
 			channel,
 			kind,
 			direction,
-			file: relativeFile,
-			line: getLine(preloadSource, entryCall),
-			start: entryCall.getStart(preloadSource),
+			file: relativeToRoot(path.resolve(entrySource.fileName)),
+			line: getLine(entrySource, entryCall),
+			start: entryCall.getStart(entrySource),
 		});
 	};
 

@@ -2079,6 +2079,7 @@ async function createWindowInternal(): Promise<void> {
 			),
 		ipcJailPreload: writeMulticaIpcJail(path.join(app.getPath("userData"), "multica"), multicaBridgeChannels()),
 		webSecurity: MULTICA_WEB_SECURITY,
+		isWindowForeground: () => !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized() && mainWindow.isFocused(),
 		locale: app.getLocale(),
 		appInfo: {
 			version: app.getVersion(),
@@ -2250,7 +2251,10 @@ async function createWindowInternal(): Promise<void> {
 	mainWindow.on("maximize", pushMaximized);
 	mainWindow.on("unmaximize", pushMaximized);
 	// Whether the person is using the app follows the window's focus and visibility.
-	const refreshAttention = () => desktopAttention?.refresh();
+	const refreshAttention = () => {
+		desktopAttention?.refresh();
+		multicaViewHost?.refreshForeground();
+	};
 	const pushFocused = () => {
 		if (!mainWindow || mainWindow.isDestroyed()) return;
 		getShellWebContents()?.send("window:focused", mainWindow.isFocused());

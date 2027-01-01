@@ -79,6 +79,22 @@ describe("diffBridge", () => {
 		expect(report.removed).toEqual([{ channel: "window:open", aoKind: "invoke" }]);
 	});
 
+	it("accepts an outbound channel AO lists as unserved and warns once the preload stops using one", () => {
+		const entries = [entry("desktopAPI.voice", "voice:prepare")];
+		const report = diffBridge({
+			surface: surface(entries),
+			inventory: { ...inventory(), unserved: ["voice:prepare", "voice:gone"] },
+			baseline: baseline(entries),
+		});
+
+		expect(report.ok).toBe(true);
+		expect(report.added).toEqual([]);
+		expect(report.removed).toEqual([]);
+		expect(report.warnings).toEqual([
+			{ code: "unserved-stale", message: "Listed as unserved but no longer used by the preload: voice:gone" },
+		]);
+	});
+
 	it("pairs an unambiguous rename with a baseline and reports both sides without one", () => {
 		const before = [entry("desktopAPI.open", "window:open")];
 		const after = [entry("desktopAPI.open", "window:open-external", "invoke", 27)];

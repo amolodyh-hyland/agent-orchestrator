@@ -77,6 +77,8 @@ export type MulticaViewHostOptions = {
 	onServerChange?: (serverKey: string) => void;
 	/** Called when the Multica view takes over the whole window or gives it back. */
 	onTakeover?: (takenOver: boolean) => void;
+	/** Whether AO's window is visible, not minimized and focused. */
+	isWindowForeground: () => boolean;
 	/** Receives every page title the Multica view reports (Multica sets "MUL-1: Title" on an issue page). */
 	onPageTitleChange?: (title: string) => void;
 	/** Offered each external-open target before the allowlist; return true when the URL was handled. */
@@ -107,6 +109,8 @@ export type MulticaViewHost = {
 	getServer: () => MulticaServer | null;
 	/** Surfaces Multica and asks its renderer to open an inbox item. False when ignored (no Multica URL, no view). */
 	openInboxItem: (target: MulticaInboxTarget) => boolean;
+	/** Re-reports the foreground state to the Multica page after AO's window gains or loses focus or visibility. */
+	refreshForeground: () => void;
 	dispose: () => void;
 };
 
@@ -233,6 +237,7 @@ export async function createMulticaViewHost(options: MulticaViewHostOptions): Pr
 			}
 			if (shown) {
 				shown = false;
+				bridge?.refreshForeground();
 				options.onTakeover?.(false);
 			}
 			return;
@@ -246,6 +251,7 @@ export async function createMulticaViewHost(options: MulticaViewHostOptions): Pr
 		view.setVisible(true);
 		view.webContents.focus();
 		shown = true;
+		bridge?.refreshForeground();
 		options.onTakeover?.(true);
 	}
 
@@ -302,6 +308,7 @@ export async function createMulticaViewHost(options: MulticaViewHostOptions): Pr
 			send: (channel, payload) => {
 				if (!contents.isDestroyed()) contents.send(channel, payload);
 			},
+			isForeground: () => shown && view?.webContents === contents && options.isWindowForeground(),
 		});
 		carriedPending = [];
 
@@ -581,6 +588,7 @@ export async function createMulticaViewHost(options: MulticaViewHostOptions): Pr
 			bridge.dispatch("inbox:open", target);
 			return true;
 		},
+		refreshForeground: () => bridge?.refreshForeground(),
 		dispose: () => {
 			for (const [channel] of handlers) options.ipcMain.removeHandler(channel);
 			try {

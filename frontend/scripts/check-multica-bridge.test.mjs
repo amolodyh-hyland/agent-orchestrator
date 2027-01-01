@@ -399,7 +399,7 @@ describe("check-multica-bridge CLI", () => {
 });
 
 describe("reviewed preload fail-closed cases", () => {
-	it("rejects IPC in an imported helper module", () => {
+	it("reports IPC in an imported helper module as a channel to serve", () => {
 		const surface = extractProbe(
 			probePreload('import {request} from "./helper"; const api = {old:()=>ipcRenderer.invoke("old"),x:()=>request()};'),
 			{
@@ -407,8 +407,7 @@ describe("reviewed preload fail-closed cases", () => {
 			},
 		);
 
-		expect(surface.issues.map(({ code }) => code)).toContain("ipc-in-imported-module");
-		expect(surface.entries.some(({ channel }) => channel === "new:unserved")).toBe(false);
+		expect(surface.entries.some(({ channel }) => channel === "new:unserved")).toBe(true);
 	});
 
 	it("rejects a shadowed module channel constant", () => {
@@ -446,10 +445,8 @@ describe("reviewed preload fail-closed cases", () => {
 			},
 		);
 
-		expect(surface.issues.map(({ code }) => code)).toEqual(expect.arrayContaining([
-			"ipc-in-imported-module",
-			"unsupported-exposed-member",
-		]));
+		expect(surface.issues.map(({ code }) => code)).toContain("unsupported-exposed-member");
+		expect(surface.entries.some(({ channel }) => channel === "new:unserved")).toBe(true);
 	});
 
 	it("rejects a missing re-export dependency", () => {

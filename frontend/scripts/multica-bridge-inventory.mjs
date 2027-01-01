@@ -37,6 +37,7 @@ function makeBridgeOptions() {
 		},
 		openExternal: async () => undefined,
 		send: () => undefined,
+		isForeground: () => false,
 		notifications: {
 			showNotification: () => undefined,
 			reportAuthSession: () => false,
@@ -57,7 +58,12 @@ function allowlistMismatch(allowlist, registered) {
 
 export function collectBridgeInventory({ bridge = realBridge } = {}) {
 	const allowlist = [...bridge.multicaBridgeChannels()].sort();
+	const unserved = [...(bridge.MULTICA_UNSERVED_CHANNELS ?? [])].sort();
 	const issues = [];
+	const servedAndUnserved = unserved.filter((channel) => allowlist.includes(channel));
+	if (servedAndUnserved.length) {
+		issues.push({ code: "unserved-overlap", message: `Channels both served and listed as unserved: ${servedAndUnserved.join(", ")}` });
+	}
 	const options = makeBridgeOptions();
 	let instance;
 	let served = {};
@@ -66,7 +72,7 @@ export function collectBridgeInventory({ bridge = realBridge } = {}) {
 		instance = bridge.createMulticaDesktopBridge(options);
 	} catch (error) {
 		issues.push({ code: "bridge-error", message: errorMessage(error) });
-		return { served, allowlist, issues };
+		return { served, allowlist, unserved, issues };
 	}
 
 	try {
@@ -94,5 +100,5 @@ export function collectBridgeInventory({ bridge = realBridge } = {}) {
 		instance.dispose();
 	}
 
-	return { served, allowlist, issues };
+	return { served, allowlist, unserved, issues };
 }

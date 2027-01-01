@@ -34,6 +34,8 @@ class FakeWebContents extends EventEmitter {
 	executeJavaScriptInIsolatedWorld = vi.fn(async (_worldId: number, _scripts: Array<{ code: string }>): Promise<unknown> => undefined);
 	focus = vi.fn();
 	send = vi.fn();
+	/** Messages to the page other than the foreground pushes every show and hide produces. */
+	pageMessages = () => this.send.mock.calls.filter(([channel]) => channel !== "window:foreground-changed");
 	ipc = fakeIpc();
 	close = vi.fn(() => {
 		this.destroyed = true;
@@ -130,6 +132,7 @@ async function setup(initial: MulticaSettings = local(URL), overrides: Partial<M
 		}),
 	};
 	const onTakeover = vi.fn();
+	const windowState = { foreground: true };
 	const daemonDispose = vi.fn();
 	const notifications = {
 		showNotification: vi.fn(),
@@ -180,6 +183,7 @@ async function setup(initial: MulticaSettings = local(URL), overrides: Partial<M
 			dispose: daemonDispose,
 		}),
 		onTakeover,
+		isWindowForeground: () => windowState.foreground,
 		...overrides,
 	} as unknown as MulticaViewHostOptions);
 	const shellEvent = { sender: shell };
@@ -191,6 +195,7 @@ async function setup(initial: MulticaSettings = local(URL), overrides: Partial<M
 		contentViewListeners,
 		contentBounds,
 		onTakeover,
+		windowState,
 		daemonDispose,
 		notifications,
 		ipc,
@@ -364,6 +369,28 @@ describe("multica view host: lazy creation and switching", () => {
 		expect(t.host.isShown()).toBe(false);
 	});
 
+	it("reports the page as foreground only while it covers a focused AO window, and pushes each change", async () => {
+		const t = await setup();
+		t.host.setActive(true);
+		const contents = t.view().webContents;
+		const foreground = () => contents.ipc.invoke("window:foreground", { sender: contents });
+		const pushed = () => contents.send.mock.calls.filter(([channel]) => channel === "window:foreground-changed").map(([, value]) => value);
+		expect(foreground()).toBe(false);
+
+		contents.emit("did-finish-load");
+		expect(foreground()).toBe(true);
+		expect(contents.ipc.invoke("window:foreground", { sender: { id: -1 } })).toBe(false);
+
+		t.windowState.foreground = false;
+		t.host.refreshForeground();
+		expect(foreground()).toBe(false);
+		t.windowState.foreground = true;
+		t.host.refreshForeground();
+		t.host.setActive(false);
+		expect(foreground()).toBe(false);
+		expect(pushed()).toEqual([true, false, true, false]);
+	});
+
 	it("covers the whole window when ready, and hands the window chrome back with focus when switching to AO", async () => {
 		const t = await setup();
 		t.host.setActive(true);
@@ -489,7 +516,7 @@ describe("multica view host: lockdown", () => {
 		// AO's own close-terminal chord also consumes Cmd+W; either way the menu's Close never sees it.
 		expect(first.preventDefault).toHaveBeenCalled();
 		expect(repeat.preventDefault).toHaveBeenCalled();
-		expect(contents.send).toHaveBeenCalledExactlyOnceWith("tab:close-active");
+		expect(contents.pageMessages()).toEqual([["tab:close-active"]]);
 	});
 });
 
@@ -912,7 +939,7 @@ describe("multica view host: changing the URL", () => {
 		expect(t.view()).not.toBe(oldView);
 		expect(oldView.webContents.close).toHaveBeenCalledOnce();
 		expect(t.notifications.reset).toHaveBeenCalledOnce();
-		expect(t.view().webContents.send).not.toHaveBeenCalled();
+		expect(t.view().webContents.pageMessages()).toEqual([]);
 	});
 
 	it("drops a queued sign-in link when another server is selected: its token belongs to the old one", async () => {
@@ -927,7 +954,7 @@ describe("multica view host: changing the URL", () => {
 
 		expect(t.view()).not.toBe(oldView);
 		expect(oldView.webContents.close).toHaveBeenCalledOnce();
-		expect(t.view().webContents.send).not.toHaveBeenCalled();
+		expect(t.view().webContents.pageMessages()).toEqual([]);
 	});
 
 	it("treats another API address for the same web address as another server: new partition, queued sign-in dropped", async () => {
@@ -948,7 +975,7 @@ describe("multica view host: changing the URL", () => {
 
 		expect(t.view()).not.toBe(oldView);
 		expect(t.view().options.webPreferences.partition).not.toBe(oldPartition);
-		expect(t.view().webContents.send).not.toHaveBeenCalled();
+		expect(t.view().webContents.pageMessages()).toEqual([]);
 	});
 
 	it("keeps the default partition away from a custom API address on the default web address", async () => {
@@ -1371,7 +1398,7 @@ describe("multica view host: a stale document after a URL change", () => {
 		oldView.webContents.emit("did-start-loading");
 
 		expect(t.host.openInboxItem(target)).toBe(true);
-		expect(newView.webContents.send).toHaveBeenCalledExactlyOnceWith("inbox:open", target);
+		expect(newView.webContents.pageMessages()).toEqual([["inbox:open", target]]);
 	});
 });
 
@@ -1381,11 +1408,11 @@ describe("multica view host: deep links", () => {
 
 		expect(t.host.handleDeepLink("multica://acme/issues/MUL-123")).toBe(true);
 		expect(t.host.getState().active).toBe(true);
-		expect(t.view().webContents.send).not.toHaveBeenCalled();
+		expect(t.view().webContents.pageMessages()).toEqual([]);
 
 		t.view().webContents.ipc.emit("main-renderer:channel-state", t.multicaEvent(), { channel: "issue:open", ready: true });
 
-		expect(t.view().webContents.send).toHaveBeenCalledExactlyOnceWith("issue:open", { slug: "acme", issueId: "MUL-123" });
+		expect(t.view().webContents.pageMessages()).toEqual([["issue:open", { slug: "acme", issueId: "MUL-123" }]]);
 	});
 
 	it("holds a sign-in token until the renderer subscribes, then delivers it and surfaces Multica", async () => {
@@ -1396,11 +1423,11 @@ describe("multica view host: deep links", () => {
 		expect(t.host.handleDeepLink("multica://auth/callback?token=abc.def")).toBe(true);
 
 		expect(t.host.getState().active).toBe(true);
-		expect(t.view().webContents.send).not.toHaveBeenCalled();
+		expect(t.view().webContents.pageMessages()).toEqual([]);
 
 		t.view().webContents.ipc.emit("main-renderer:channel-state", t.multicaEvent(), { channel: "auth:token", ready: true });
 
-		expect(t.view().webContents.send).toHaveBeenCalledExactlyOnceWith("auth:token", "abc.def");
+		expect(t.view().webContents.pageMessages()).toEqual([["auth:token", "abc.def"]]);
 	});
 
 	it("waits again after the page reloads, since reloading drops the renderer's listeners", async () => {
@@ -1412,7 +1439,7 @@ describe("multica view host: deep links", () => {
 		t.view().webContents.emit("did-start-loading");
 		t.host.handleDeepLink("multica://auth/callback?token=late");
 
-		expect(t.view().webContents.send).not.toHaveBeenCalled();
+		expect(t.view().webContents.pageMessages()).toEqual([]);
 	});
 
 	describe("sign-in links name no server, so they need a sign-in this view started", () => {
@@ -1427,7 +1454,7 @@ describe("multica view host: deep links", () => {
 
 			ready(t);
 			expect(t.host.handleDeepLink(LINK)).toBe(false);
-			expect(t.view().webContents.send).not.toHaveBeenCalled();
+			expect(t.view().webContents.pageMessages()).toEqual([]);
 		});
 
 		it("only counts the login page of the view's own server as the start of a sign-in", async () => {
@@ -1468,7 +1495,7 @@ describe("multica view host: deep links", () => {
 			t.view().webContents.emit("did-finish-load");
 
 			expect(t.host.handleDeepLink(LINK)).toBe(false);
-			expect(t.view().webContents.send).not.toHaveBeenCalled();
+			expect(t.view().webContents.pageMessages()).toEqual([]);
 			// The new server's own sign-in works.
 			await startSignIn(t, "https://multica.ai");
 			expect(t.host.handleDeepLink(LINK)).toBe(true);
@@ -1513,7 +1540,7 @@ describe("multica view host: inbox items", () => {
 		expect(t.host.openInboxItem(target)).toBe(true);
 
 		expect(t.host.getState().active).toBe(true);
-		expect(t.view().webContents.send).toHaveBeenCalledExactlyOnceWith("inbox:open", target);
+		expect(t.view().webContents.pageMessages()).toEqual([["inbox:open", target]]);
 	});
 
 	it("queues an inbox item until the renderer announces readiness", async () => {
@@ -1521,11 +1548,11 @@ describe("multica view host: inbox items", () => {
 		const target = { slug: "team/project", itemId: "42", issueKey: "AO-42" };
 
 		expect(t.host.openInboxItem(target)).toBe(true);
-		expect(t.view().webContents.send).not.toHaveBeenCalled();
+		expect(t.view().webContents.pageMessages()).toEqual([]);
 
 		t.view().webContents.ipc.emit("main-renderer:channel-state", t.multicaEvent(), { channel: "inbox:open", ready: true });
 
-		expect(t.view().webContents.send).toHaveBeenCalledExactlyOnceWith("inbox:open", target);
+		expect(t.view().webContents.pageMessages()).toEqual([["inbox:open", target]]);
 	});
 });
 
