@@ -79,7 +79,7 @@ The server chosen in Settings feeds Multica's runtime config (see [Choosing the 
 
 ## What is real and what is a stub
 
-Real: app info, system locale, runtime config, `windowContext` (`main`), freeze breadcrumb (always "none"), `shell:openExternal` (AO's http/https/mailto allowlist), Cmd/Ctrl+W as `tab:close-active`, and `multica://auth/callback?token=` / `multica://invite/<id>` deep links.
+Real: app info, system locale, runtime config, `windowContext` (`main`), freeze breadcrumb (always "none"), window foreground (`window:foreground` and the `window:foreground-changed` push: true while the Multica view covers a visible, unminimized, focused AO window, which Multica uses to mark items read), `shell:openExternal` (AO's http/https/mailto allowlist), Cmd/Ctrl+W as `tab:close-active`, and `multica://auth/callback?token=` / `multica://invite/<id>` deep links.
 
 Daemon (`src/main/multica-daemon-cli.ts`): `daemonAPI` drives the installed `multica` CLI with fixed argument arrays and timeouts. `getStatus`/`onStatusChange` poll `multica daemon status --output json` every 5 s, `start`/`stop`/`restart` run `multica daemon start|stop|restart`, `probeRuntimes` reports what a running daemon lists, and the log stream tails `~/.multica/daemon.log`. The binary is found on `PATH` (plus `/usr/local/bin`, `/opt/homebrew/bin`, `~/.local/bin`); `AO_MULTICA_CLI` overrides it with an absolute path. Only start and restart scan other profiles, including the default profile and named profiles recursively under `~/.multica/profiles/`. A named profile is a directory containing `config.json`; its slash-separated relative path is the profile name and is used to derive its health port and `daemon.pid` path. Directory symlinks are followed only when their resolved target stays inside the profiles root and is not an ancestor already being scanned; an outside directory link makes discovery unknown, while cycles are skipped. Discovery scans at most 6 directory levels and 500 entries. If either bound is exceeded, the scan returns unknown and start/restart refuse to continue. Each discovered profile's health probe is a GET to `127.0.0.1`, with a 1 s wall-clock deadline and a 256 KiB response limit; exceeding either limit, a non-2xx response, an aborted request, or an unusable payload produces no usable answer. A usable health response must be an object with status `running` or `starting`, a numeric PID, and a non-empty daemon ID. If health does not answer, POSIX systems also inspect the command for a live PID from `daemon.pid`; Windows conservatively treats any live PID there as Multica. Start/restart refuse when the scan is unknown or finds a running daemon AO does not own. Stop does not enumerate other profiles: it runs the CLI only when fresh status says `running` or `starting` and the PID, profile, and required process-start identity match AO's marker. If the marker contains a daemon ID, status must also contain the same ID. A missing marker or any other status refuses with `No Multica daemon started by AO is running; stop it where it was started`. After a successful stop, AO removes the marker only when the recorded PID is confirmed gone; a stopped or failed status read does not prove exit. While that PID is alive, AO keeps the marker and reports the last owned running/starting status. The marker stores `{ pid, profile, daemonId, processStart, startedAt }` in `multica-daemon-owner.json` under Electron's user-data directory and is written atomically with mode `0600`. Process-start identity is required to establish ownership. Windows has no process-start lookup, so AO never establishes ownership there; a running Windows daemon is treated as externally managed and AO refuses to stop or restart it.
 
@@ -101,7 +101,9 @@ AO does not emit `installing_cli`, `recovery_paused`, or `auth_expired`; Multica
 
 Notifications and badge: `notification:show` becomes an OS banner with a title and body, using AO's icon off macOS. `src/main/multica-notifications.ts` handles banners, and `src/main/multica-notification-gate.ts` validates payloads and filters duplicates using Multica's payload limits. It shows at most one banner per inbox item id and remembers ids even when suppressed, up to 1000 ids. Banners require a signed-in account tracked through `auth:session-state` in `src/main/multica-auth-session.ts`. A click is ignored if the user signed out or switched accounts after the banner appeared. No banner appears while AO's window is focused and the Multica view is showing; a banner appears when AO's window is in the background or the AO view is showing. Clicking a banner fronts AO, switches to Multica and opens the item with `inbox:open`, using the same route as Multica's own desktop app. If the renderer is not ready, the message waits for it. `badge:set` feeds the combined dock/taskbar badge in `src/main/combined-badge.ts`: AO's unread count plus Multica's. Multica's share drops to zero on sign-out, account switch, a change of the Multica URL, and when the Multica view is destroyed. Changing the URL replaces the Multica view with a new page and new IPC registrations, so the previous page can no longer report state; it closes live banners, forgets the signed-in account, drops a queued `inbox:open`, and carries queued sign-in and invite links over. A positive badge count reported after the renderer signs out is ignored.
 
-Stubbed: `daemonAPI.openLogFile`, `window:open-issue`, `window:close`, immersive mode, downloads, directory picker, the updater, and the macOS navigation gesture. The channel list lives in `src/main/multica-desktop-bridge.ts`.
+Stubbed: `daemonAPI.openLogFile`, `window:open-issue`, `window:close`, `locale:set` (the locale comes from the launch argument), immersive mode, downloads, directory picker, the updater, and the macOS navigation gesture. The channel list lives in `src/main/multica-desktop-bridge.ts`.
+
+Not served: `MULTICA_UNSERVED_CHANNELS` in the same file lists the preload channels AO leaves unanswered on purpose (workspace windows, tray, theme folder, updater prompt, dictation and voice, daemon storage and hooks, browser login and similar desktop-only parts). The jail refuses them, and Multica's callers already handle the refusal, so those features are simply missing in the embed.
 
 `multica://` deep links are only routed when something hands them to AO (`open-url`, `second-instance`, launch argv). AO does not register itself as the OS handler for `multica://`.
 
@@ -631,7 +633,7 @@ Multica's preload is attached to the Multica view only, in its own persistent pa
 Multica's preload also exposes a generic `window.electron.ipcRenderer`, and several of its channel names (`daemon:start`, `daemon:stop`, `daemon:restart`) collide with AO's own global handlers. Two layers deal with that:
 
 - The bridge registers on the view's own `webContents.ipc`, which Electron consults before the global `ipcMain`, so the Multica view reaches the bridge's stubs and never AO's handlers. Every handler also checks the sender.
-- `src/main/multica-ipc-jail.ts` writes a small preload that runs before Multica's own and limits every outbound `ipcRenderer` method to the bridge's channel list.
+- `src/main/multica-ipc-jail.ts` writes a small preload that runs before Multica's own and limits every outbound `ipcRenderer` method to the bridge's channel list. A refused channel fails the way an unanswered one does: `invoke` rejects, `send`/`postMessage`/`sendToHost` are dropped, and `sendSync` throws. Multica calls some optional channels unconditionally while it boots, so a synchronous throw there would crash its renderer.
 
 `webSecurity` stays on (`MULTICA_WEB_SECURITY` in `src/shared/multica.ts`). Multica's cloud API and a default local self-host both accept REST calls from the `file://` renderer.
 
@@ -686,7 +688,7 @@ Read the report sections as follows:
 
 | Section | Meaning and action |
 | --- | --- |
-| `ADDED` | Multica uses an outbound channel AO does not serve, so the jail blocks it. Add it to the bridge as a real handler or stub; this also adds it to the jail list. |
+| `ADDED` | Multica uses an outbound channel AO does not serve, so the jail blocks it. Add it to the bridge as a real handler or stub (this also adds it to the jail list), or, when Multica's caller handles the refusal and the feature does not belong in the embed, add it to `MULTICA_UNSERVED_CHANNELS`. |
 | `REMOVED` | AO serves an outbound channel Multica no longer uses. Delete the stale handler or stub. |
 | `CHANGED` | The channel's IPC kind differs. Match the bridge kind; a `sendSync` listener must set `event.returnValue`. |
 | `RENAMED` | The same API member now uses a different channel. Update the bridge to the new channel. |
@@ -707,11 +709,19 @@ The command refuses to update while outbound differences remain. Inbound-only di
 block the write, so decide and record their disposition before refreshing. Commit the baseline
 together with the submodule bump so reviewers can inspect the accepted surface change.
 
+The check itself needs a Multica checkout, so CI does not run it. A unit test
+(`scripts/multica-bridge-inventory.test.mjs`) holds the committed baseline to the Multica pin in
+`backend/go.mod` and requires every outbound baseline channel to be served with a compatible kind
+or listed in `MULTICA_UNSERVED_CHANNELS`. It runs whenever the frontend suite does; CI does not
+start that suite for a `backend/go.mod`-only change, so commit the refreshed baseline with the pin
+bump.
+
 The check does not compare arguments or payload shapes for unchanged channels, does not read
 Multica's main-process registrations, and does not cover AO's own shell IPC. A preload construct
 the extractor cannot resolve is an error, not a silently omitted channel. The extractor follows
 string literals, shared constants, one-level helper functions and API members written as inline
-values or inline functions, and treats any other way to reach `ipcRenderer` as an error, so ordinary
+values, inline functions or object literals exported from an imported preload module, also reads
+relative modules that import `ipcRenderer` by name (such as `dictation.ts`), and treats any other way to reach `ipcRenderer` as an error, so ordinary
 refactors are caught and unusual code makes the check fail loudly rather than pass. API member labels
 in the report are best effort (calls made inside module-level helper functions are labelled `(module) <function>`); AO serves channels by name, so only channels and IPC kinds decide whether the check passes.
 

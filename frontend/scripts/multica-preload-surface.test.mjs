@@ -296,7 +296,7 @@ export {};
 		expect(surface.declaredMembers).toEqual({ desktopAPI: ["listen", "value"], daemonAPI: ["start", "stop"] });
 	});
 
-	it("fails closed when an imported helper module contains IPC", () => {
+	it("reports the channels of an imported ipcRenderer module, so an unserved one cannot hide there", () => {
 		const surface = extract(`import { contextBridge, ipcRenderer } from "electron";
 import { request } from "./helper";
 const api = { old: () => ipcRenderer.invoke("old"), x: () => request() };
@@ -304,13 +304,41 @@ contextBridge.exposeInMainWorld("desktopAPI", api);
 window.desktopAPI = api;`, {
 			files: {
 				"apps/desktop/src/preload/helper.ts": `import { ipcRenderer } from "electron";
-export function request() { return ipcRenderer.invoke("new:unserved"); }`,
+export function request() { return ipcRenderer.invoke("new:unserved"); }
+export function ask(channel) { return ipcRenderer.invoke(channel); }`,
 			},
 		});
-		expect(surface.issues.filter(({ code }) => code === "ipc-in-imported-module")).toEqual([
-			{ code: "ipc-in-imported-module", message: "Imported module contains ipcRenderer", file: "apps/desktop/src/preload/helper.ts", line: 1 },
+		expect(surface.entries.map(({ api, channel, file, line }) => ({ api, channel, file, line }))).toEqual([
+			{ api: "(module) request", channel: "new:unserved", file: "apps/desktop/src/preload/helper.ts", line: 2 },
+			{ api: "desktopAPI.old", channel: "old", file: preloadPath, line: 3 },
 		]);
-		expect(surface.entries.map(({ channel }) => channel)).toEqual(["old"]);
+		expect(surface.issues.filter(({ code }) => code === "unresolved-channel").map(({ file, line }) => ({ file, line }))).toEqual([
+			{ file: "apps/desktop/src/preload/helper.ts", line: 3 },
+		]);
+		expect(surface.issues.map(({ code }) => code)).not.toContain("ipc-in-imported-module");
+	});
+
+	it("names the channels of an imported API object by where the preload exposes it", () => {
+		const surface = extract(`import { contextBridge, ipcRenderer } from "electron";
+import { dictationAPI } from "./dictation";
+const api = { old: () => ipcRenderer.invoke("old"), dictation: dictationAPI, send: () => ipcRenderer.sendSync("sync:x", { ...{ a: 1 } }) };
+contextBridge.exposeInMainWorld("desktopAPI", api);
+window.desktopAPI = api;`, {
+			declarations: `interface DesktopAPI { old: () => void; dictation: unknown; send: () => void; }
+declare global { interface Window { desktopAPI: DesktopAPI; } }
+export {};
+`,
+			files: {
+				"apps/desktop/src/preload/dictation.ts": `import { ipcRenderer } from "electron";
+export const dictationAPI = { check: () => ipcRenderer.invoke("dictation:check") };`,
+			},
+		});
+		expect(surface.issues).toEqual([]);
+		expect(entrySignature(surface).filter(({ direction }) => direction === "outbound").map(({ api, channel }) => [api, channel])).toEqual([
+			["desktopAPI.dictation.check", "dictation:check"],
+			["desktopAPI.old", "old"],
+			["desktopAPI.send", "sync:x"],
+		]);
 	});
 
 	it("detects an imported channel constant shadowed by a local binding", () => {
@@ -481,7 +509,7 @@ window.desktopAPI = api;`);
 		expect(surface.entries.map(({ channel }) => channel)).toEqual(["old"]);
 	});
 
-	it("rejects an exposed API spread and catches IPC in its imported module", () => {
+	it("rejects an exposed API spread and still reports the IPC in its imported module", () => {
 		const surface = extract(`import { contextBridge, ipcRenderer } from "electron";
 import { extraAPI } from "./helper";
 const api = {
@@ -498,8 +526,7 @@ export const extraAPI = { x: () => ipcRenderer.invoke("new:unserved") };`,
 		expect(surface.issues.filter(({ code }) => code === "unsupported-exposed-member")).toEqual([
 			{ code: "unsupported-exposed-member", message: "Spread members are not supported in an exposed API object", file: preloadPath, line: 5 },
 		]);
-		expect(surface.issues.map(({ code }) => code)).toContain("ipc-in-imported-module");
-		expect(surface.entries.map(({ channel }) => channel)).toEqual(["old"]);
+		expect(surface.entries.map(({ channel }) => channel)).toEqual(["new:unserved", "old"]);
 	});
 
 	it("loads relative re-exports and reports a missing re-export target", () => {
@@ -683,14 +710,14 @@ window.desktopAPI = api;`, {
 		const preloadPathOnDisk = path.join(multicaRoot, preloadPath);
 		const original = fs.readFileSync(preloadPathOnDisk, "utf8");
 		const modified = original
-			.replace('import { contextBridge, ipcRenderer } from "electron";', 'import { contextBridge, ipcRenderer } from "electron";\nimport * as electron from "electron";')
+			.replace(/^(import \{ contextBridge, ipcRenderer[^}]*\} from "electron";)$/m, '$1\nimport * as electron from "electron";')
 			.replace('openExternal: (url: string) => ipcRenderer.invoke("shell:openExternal", url),', 'openExternal: (url: string) => { electron["ipcRenderer"].invoke("probe:new", url); return ipcRenderer.invoke("shell:openExternal", url); },');
 		expect(modified).not.toBe(original);
 		const surface = extractPreloadSurface({
 			root: multicaRoot,
 			readFile: (absPath) => absPath === preloadPathOnDisk ? modified : fs.readFileSync(absPath, "utf8"),
 		});
-		expect(surface.entries).toHaveLength(52);
+		expect(surface.entries).toHaveLength(113);
 		expect(surface.issues.map(({ code }) => code)).toContain("unsupported-electron-import");
 		expect(surface.issues.map(({ code }) => code)).toContain("ipcrenderer-alias");
 	});

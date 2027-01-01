@@ -185,6 +185,11 @@ function makeWarnings(surface, inventory, baseline, renamed) {
 		});
 	}
 
+	const outboundChannels = new Set(surface.entries.filter((entry) => entry.direction === "outbound").map((entry) => entry.channel));
+	const staleUnserved = (inventory.unserved ?? []).filter((channel) => !outboundChannels.has(channel));
+	if (staleUnserved.length) {
+		warnings.push({ code: "unserved-stale", message: `Listed as unserved but no longer used by the preload: ${staleUnserved.join(", ")}` });
+	}
 	for (const issue of inventory.issues ?? []) {
 		warnings.push({ code: issue.code, message: issue.message });
 	}
@@ -203,12 +208,14 @@ export function diffBridge({ surface, inventory, baseline }) {
 	const inbound = surface.entries.filter((entry) => entry.direction === "inbound");
 	const baselineEntries = baseline?.entries ?? [];
 	const served = inventory.served ?? {};
+	const unserved = new Set(inventory.unserved ?? []);
 	const surfaceOutboundChannels = new Set(outbound.map((entry) => entry.channel));
 	const addedCandidates = [];
 	const changed = [];
 
 	for (const entry of outbound) {
 		if (!Object.hasOwn(served, entry.channel)) {
+			if (unserved.has(entry.channel)) continue;
 			addedCandidates.push({
 				channel: entry.channel,
 				kind: entry.kind,

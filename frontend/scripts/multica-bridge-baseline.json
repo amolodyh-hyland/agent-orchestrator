@@ -1,5 +1,5 @@
 {
-  "multicaCommit": "7a03a8f1f66d7bfdfc27a6668e1539ea66cf05e0",
+  "multicaCommit": "9528b563109f9c3315fb50d0cd471b0bdae8b70c",
   "preload": "apps/desktop/src/preload/index.ts",
   "globals": [
     "daemonAPI",
@@ -10,10 +10,14 @@
   "members": {
     "daemonAPI": [
       "autoStart",
+      "cleanStorage",
       "clearToken",
+      "codexHooks",
+      "focusEnvironment",
       "getHostName",
       "getPrefs",
       "getStatus",
+      "getStorage",
       "isCliInstalled",
       "onLogLine",
       "onStatusChange",
@@ -22,6 +26,7 @@
       "reauthenticate",
       "restart",
       "retryInstall",
+      "revealStoragePath",
       "setPrefs",
       "setTargetApiUrl",
       "start",
@@ -33,37 +38,74 @@
     "desktopAPI": [
       "ackFreeze",
       "appInfo",
+      "checkGithubStar",
       "closeWindow",
+      "dictation",
       "downloadURL",
+      "focusWorkspaceWindow",
+      "folderSelectionSymlinks",
+      "getDevToolbarVisible",
       "getLastFreeze",
+      "getOtherWindowWorkspaces",
+      "getWindowForeground",
+      "isFullScreen",
+      "onAppConnectCallback",
+      "onAppMenuCommand",
+      "onAuthCallbackRejected",
       "onAuthToken",
       "onCloseActiveTab",
+      "onContextMenu",
+      "onDevToolbarVisibleChange",
+      "onFullScreenChanged",
       "onInboxOpen",
       "onInviteOpen",
       "onIssueOpen",
+      "onIssueUrlOpen",
       "onNavigationGesture",
+      "onNewWindowShortcut",
       "onOpenSettings",
+      "onOpenWorkspacePath",
       "onSelectTabShortcut",
       "onSystemLocaleChanged",
+      "onThemeFolderChange",
+      "onWindowForegroundChanged",
       "openExternal",
       "openIssueWindow",
+      "openThemeFolder",
+      "openWorkspaceWindow",
       "pickDirectory",
+      "readThemeFolder",
       "reportAuthSession",
+      "reportTrayActiveTasks",
+      "reportWindowWorkspace",
+      "runContextMenuCommand",
       "runtimeConfig",
       "setImmersiveMode",
+      "setLocale",
       "setRendererRouteContext",
+      "setThemeMode",
       "setUnreadBadge",
       "showNotification",
+      "starGithubRepo",
+      "startBrowserLogin",
       "systemLocale",
       "validateLocalDirectory",
-      "windowContext"
+      "voice",
+      "windowContext",
+      "writeThemeFolder"
     ],
     "updater": [
       "checkForUpdates",
+      "dismissPrompt",
       "downloadUpdate",
+      "getDownloadState",
       "getPreferences",
+      "getPromptState",
       "installUpdate",
+      "markPromptShown",
       "onDownloadProgress",
+      "onDownloadState",
+      "onPromptState",
       "onUpdateAvailable",
       "onUpdateDownloaded",
       "setAutomaticUpdates"
@@ -71,14 +113,34 @@
   },
   "entries": [
     {
+      "api": "desktopAPI.onAppMenuCommand",
+      "channel": "app-menu:command",
+      "kind": "on"
+    },
+    {
       "api": "(module) fetchAppInfo",
       "channel": "app:get-info",
       "kind": "sendSync"
     },
     {
+      "api": "desktopAPI.onAppConnectCallback",
+      "channel": "apps:connect-callback",
+      "kind": "on"
+    },
+    {
+      "api": "desktopAPI.onAuthCallbackRejected",
+      "channel": "auth:callback-rejected",
+      "kind": "on"
+    },
+    {
       "api": "desktopAPI.reportAuthSession",
       "channel": "auth:session-state",
       "kind": "send"
+    },
+    {
+      "api": "desktopAPI.startBrowserLogin",
+      "channel": "auth:start-browser-login",
+      "kind": "invoke"
     },
     {
       "api": "desktopAPI.onAuthToken",
@@ -91,13 +153,38 @@
       "kind": "send"
     },
     {
+      "api": "desktopAPI.runContextMenuCommand",
+      "channel": "context-menu:command",
+      "kind": "send"
+    },
+    {
+      "api": "desktopAPI.onContextMenu",
+      "channel": "context-menu:request",
+      "kind": "on"
+    },
+    {
       "api": "daemonAPI.autoStart",
       "channel": "daemon:auto-start",
       "kind": "invoke"
     },
     {
+      "api": "daemonAPI.cleanStorage",
+      "channel": "daemon:clean-storage",
+      "kind": "invoke"
+    },
+    {
       "api": "daemonAPI.clearToken",
       "channel": "daemon:clear-token",
+      "kind": "invoke"
+    },
+    {
+      "api": "daemonAPI.codexHooks",
+      "channel": "daemon:codex-hooks",
+      "kind": "invoke"
+    },
+    {
+      "api": "daemonAPI.focusEnvironment",
+      "channel": "daemon:focus-environment",
       "kind": "invoke"
     },
     {
@@ -113,6 +200,11 @@
     {
       "api": "daemonAPI.getStatus",
       "channel": "daemon:get-status",
+      "kind": "invoke"
+    },
+    {
+      "api": "daemonAPI.getStorage",
+      "channel": "daemon:get-storage",
       "kind": "invoke"
     },
     {
@@ -148,6 +240,11 @@
     {
       "api": "daemonAPI.retryInstall",
       "channel": "daemon:retry-install",
+      "kind": "invoke"
+    },
+    {
+      "api": "daemonAPI.revealStoragePath",
+      "channel": "daemon:reveal-storage-path",
       "kind": "invoke"
     },
     {
@@ -191,8 +288,48 @@
       "kind": "invoke"
     },
     {
+      "api": "desktopAPI.getDevToolbarVisible",
+      "channel": "dev-toolbar:get-visible",
+      "kind": "sendSync"
+    },
+    {
+      "api": "desktopAPI.onDevToolbarVisibleChange",
+      "channel": "dev-toolbar:visible-changed",
+      "kind": "on"
+    },
+    {
+      "api": "desktopAPI.dictation.cancel",
+      "channel": "dictation:cancel",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.dictation.check",
+      "channel": "dictation:check",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.dictation.onRecording",
+      "channel": "dictation:recording",
+      "kind": "on"
+    },
+    {
+      "api": "desktopAPI.dictation.stop",
+      "channel": "dictation:stop",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.dictation.transcribe",
+      "channel": "dictation:transcribe",
+      "kind": "invoke"
+    },
+    {
       "api": "desktopAPI.downloadURL",
       "channel": "file:download-url",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.folderSelectionSymlinks",
+      "channel": "folder-selection:symlinks",
       "kind": "invoke"
     },
     {
@@ -204,6 +341,16 @@
       "api": "desktopAPI.getLastFreeze",
       "channel": "freeze:get-last",
       "kind": "sendSync"
+    },
+    {
+      "api": "desktopAPI.checkGithubStar",
+      "channel": "github-star:check",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.starGithubRepo",
+      "channel": "github-star:star",
+      "kind": "invoke"
     },
     {
       "api": "desktopAPI.onInboxOpen",
@@ -221,6 +368,11 @@
       "kind": "on"
     },
     {
+      "api": "desktopAPI.onIssueUrlOpen",
+      "channel": "issue:open-url",
+      "kind": "on"
+    },
+    {
       "api": "desktopAPI.pickDirectory",
       "channel": "local-directory:pick",
       "kind": "invoke"
@@ -229,6 +381,11 @@
       "api": "desktopAPI.validateLocalDirectory",
       "channel": "local-directory:validate",
       "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.setLocale",
+      "channel": "locale:set",
+      "kind": "send"
     },
     {
       "api": "desktopAPI.onSystemLocaleChanged",
@@ -281,8 +438,38 @@
       "kind": "on"
     },
     {
+      "api": "desktopAPI.onThemeFolderChange",
+      "channel": "theme-folder:changed",
+      "kind": "on"
+    },
+    {
+      "api": "desktopAPI.openThemeFolder",
+      "channel": "theme-folder:open",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.readThemeFolder",
+      "channel": "theme-folder:read",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.writeThemeFolder",
+      "channel": "theme-folder:write",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.reportTrayActiveTasks",
+      "channel": "tray:active-tasks:report",
+      "kind": "send"
+    },
+    {
       "api": "updater.checkForUpdates",
       "channel": "updater:check",
+      "kind": "invoke"
+    },
+    {
+      "api": "updater.dismissPrompt",
+      "channel": "updater:dismiss-prompt",
       "kind": "invoke"
     },
     {
@@ -296,14 +483,39 @@
       "kind": "on"
     },
     {
+      "api": "updater.onDownloadState",
+      "channel": "updater:download-state",
+      "kind": "on"
+    },
+    {
+      "api": "updater.getDownloadState",
+      "channel": "updater:get-download-state",
+      "kind": "invoke"
+    },
+    {
       "api": "updater.getPreferences",
       "channel": "updater:get-preferences",
+      "kind": "invoke"
+    },
+    {
+      "api": "updater.getPromptState",
+      "channel": "updater:get-prompt-state",
       "kind": "invoke"
     },
     {
       "api": "updater.installUpdate",
       "channel": "updater:install",
       "kind": "invoke"
+    },
+    {
+      "api": "updater.markPromptShown",
+      "channel": "updater:mark-prompt-shown",
+      "kind": "invoke"
+    },
+    {
+      "api": "updater.onPromptState",
+      "channel": "updater:prompt-state",
+      "kind": "on"
     },
     {
       "api": "updater.setAutomaticUpdates",
@@ -321,9 +533,114 @@
       "kind": "on"
     },
     {
+      "api": "desktopAPI.voice.history.audio",
+      "channel": "voice:history:audio",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.voice.history.onChanged",
+      "channel": "voice:history:changed",
+      "kind": "on"
+    },
+    {
+      "api": "desktopAPI.voice.history.clear",
+      "channel": "voice:history:clear",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.voice.history.list",
+      "channel": "voice:history:list",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.voice.history.remove",
+      "channel": "voice:history:remove",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.voice.history.setRetention",
+      "channel": "voice:history:retention",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.voice.history.save",
+      "channel": "voice:history:save",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.voice.history.update",
+      "channel": "voice:history:update",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.voice.cancelDownload",
+      "channel": "voice:models:cancel",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.voice.onModelsChanged",
+      "channel": "voice:models:changed",
+      "kind": "on"
+    },
+    {
+      "api": "desktopAPI.voice.deleteModel",
+      "channel": "voice:models:delete",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.voice.downloadModel",
+      "channel": "voice:models:download",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.voice.listModels",
+      "channel": "voice:models:list",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.voice.prepare",
+      "channel": "voice:prepare",
+      "kind": "send"
+    },
+    {
+      "api": "desktopAPI.voice.transcribe",
+      "channel": "voice:transcribe",
+      "kind": "invoke"
+    },
+    {
       "api": "desktopAPI.closeWindow",
       "channel": "window:close",
       "kind": "send"
+    },
+    {
+      "api": "desktopAPI.focusWorkspaceWindow",
+      "channel": "window:focus-workspace",
+      "kind": "sendSync"
+    },
+    {
+      "api": "desktopAPI.getWindowForeground",
+      "channel": "window:foreground",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.onWindowForegroundChanged",
+      "channel": "window:foreground-changed",
+      "kind": "on"
+    },
+    {
+      "api": "desktopAPI.onFullScreenChanged",
+      "channel": "window:fullscreen:changed",
+      "kind": "on"
+    },
+    {
+      "api": "desktopAPI.isFullScreen",
+      "channel": "window:fullscreen:get",
+      "kind": "sendSync"
+    },
+    {
+      "api": "desktopAPI.onNewWindowShortcut",
+      "channel": "window:new-by-shortcut",
+      "kind": "on"
     },
     {
       "api": "desktopAPI.openIssueWindow",
@@ -331,9 +648,34 @@
       "kind": "invoke"
     },
     {
+      "api": "desktopAPI.openWorkspaceWindow",
+      "channel": "window:open-workspace",
+      "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.getOtherWindowWorkspaces",
+      "channel": "window:other-workspaces",
+      "kind": "sendSync"
+    },
+    {
+      "api": "desktopAPI.reportWindowWorkspace",
+      "channel": "window:report-workspace",
+      "kind": "send"
+    },
+    {
       "api": "desktopAPI.setImmersiveMode",
       "channel": "window:setImmersive",
       "kind": "invoke"
+    },
+    {
+      "api": "desktopAPI.setThemeMode",
+      "channel": "window:theme:set",
+      "kind": "send"
+    },
+    {
+      "api": "desktopAPI.onOpenWorkspacePath",
+      "channel": "workspace:open-path",
+      "kind": "on"
     }
   ]
 }
