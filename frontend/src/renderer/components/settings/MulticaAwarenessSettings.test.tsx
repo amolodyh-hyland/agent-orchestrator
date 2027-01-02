@@ -144,6 +144,38 @@ describe("MulticaAwarenessSettings", () => {
 		]);
 	});
 
+	it("adds a local server with its API URL", async () => {
+		useMulticaAwarenessStore.setState({ state: EMPTY_AWARENESS_STATE });
+		render(<MulticaAwarenessSettings />);
+		await userEvent.type(screen.getByLabelText("Local or self-hosted server address"), "http://localhost:3300");
+		await userEvent.type(screen.getByLabelText("API URL (optional)"), " http://localhost:8380 ");
+		await userEvent.click(screen.getByRole("button", { name: "Add server" }));
+		expect(commands).toEqual([{ type: "addServer", mode: "local", customUrl: "http://localhost:3300", apiUrl: "http://localhost:8380" }]);
+	});
+
+	it("corrects the API URL of a listed local server, and offers none for Multica Cloud", async () => {
+		const state = awarenessState();
+		state.servers.push({ ...state.servers[0], serverKey: "http://localhost:3300", label: "localhost:3300", mode: "local", customUrl: "localhost:3300", apiUrl: "", workspaces: [] });
+		useMulticaAwarenessStore.setState({ state });
+		render(<MulticaAwarenessSettings />);
+		const [cloud, local] = screen.getAllByTestId("multica-awareness-server");
+		expect(within(cloud).queryByText("API URL (optional)")).toBeNull();
+		expect(within(local).getByText(/makes this a different server/)).toBeInTheDocument();
+		await userEvent.click(within(local).getByRole("button", { name: /API URL \(optional\)/ }));
+		await userEvent.type(within(local).getByRole("textbox", { name: "API URL (optional)" }), "http://localhost:8380{Enter}");
+		expect(commands).toEqual([{ type: "setServerApiUrl", serverKey: "http://localhost:3300", apiUrl: "http://localhost:8380" }]);
+	});
+
+	it("sends nothing when the API URL is left unchanged", async () => {
+		const state = awarenessState();
+		state.servers[0] = { ...state.servers[0], serverKey: "http://localhost:3300", mode: "local", customUrl: "localhost:3300", apiUrl: "" };
+		useMulticaAwarenessStore.setState({ state });
+		render(<MulticaAwarenessSettings />);
+		await userEvent.click(screen.getByRole("button", { name: /API URL \(optional\)/ }));
+		await userEvent.keyboard("{Enter}");
+		expect(commands).toEqual([]);
+	});
+
 	it("shows the activity log read-only and filtered by kind", async () => {
 		const read = vi.fn(async () => [{ v: 1 as const, id: "r1", ts: "2026-10-10T10:00:00.000Z", kind: "connect" as const, direction: "local" as const, actor: "system" as const, identifier: "MUL-1", result: { ok: true } }]);
 		window.ao!.multicaActionLog.read = read;

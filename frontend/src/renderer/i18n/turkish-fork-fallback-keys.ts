@@ -140,6 +140,7 @@ export const TURKISH_FORK_ENGLISH_FALLBACK_KEYS = [
 	"multica.awareness.addCloud",
 	"multica.awareness.addServer",
 	"multica.awareness.addUrl",
+	"multica.awareness.apiUrlNote",
 	"multica.awareness.assignee.agent",
 	"multica.awareness.assignee.agentAnonymous",
 	"multica.awareness.assignee.me",

@@ -61,6 +61,8 @@ describe("isAwarenessCommand", () => {
 			{ type: "setMaster", enabled: true },
 			{ type: "addServer", mode: "local", customUrl: "http://localhost:3000", apiUrl: "" },
 			{ type: "removeServer", serverKey: "cloud" },
+			{ type: "setServerApiUrl", serverKey: "http://localhost:3300", apiUrl: "http://localhost:8380" },
+			{ type: "setServerApiUrl", serverKey: "http://localhost:3300", apiUrl: "" },
 			{ type: "setServerEnabled", serverKey: "cloud", enabled: false },
 			{ type: "setCredentialSource", serverKey: "cloud", source: "pasted" },
 			{ type: "grantConsent", serverKey: "cloud" },
@@ -88,6 +90,9 @@ describe("isAwarenessCommand", () => {
 			{ type: "setMaxSockets", value: 0 },
 			{ type: "setMaxSockets", value: 1.5 },
 			{ type: "addServer", mode: "remote", customUrl: "", apiUrl: "" },
+			{ type: "setServerApiUrl", serverKey: "", apiUrl: "http://localhost:8380" },
+			{ type: "setServerApiUrl", serverKey: "http://localhost:3300" },
+			{ type: "setServerApiUrl", serverKey: "http://localhost:3300", apiUrl: "http://localhost:8380", customUrl: "http://localhost:3300" },
 		];
 		for (const command of refused) expect(isAwarenessCommand(command)).toBe(false);
 	});

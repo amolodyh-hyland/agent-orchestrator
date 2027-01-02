@@ -7,7 +7,7 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { MulticaActivityLog } from "./MulticaActivityLog";
-import { SettingsRow } from "./SettingsRow";
+import { SettingsInputRow, SettingsRow } from "./SettingsRow";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsSection } from "./SettingsSection";
 
@@ -55,6 +55,8 @@ export function MulticaAwarenessSettings() {
 	const [consentFor, setConsentFor] = useState<string | null>(null);
 	const [tokens, setTokens] = useState<Record<string, string>>({});
 	const [newUrl, setNewUrl] = useState("");
+	const [newApiUrl, setNewApiUrl] = useState("");
+	const [apiDrafts, setApiDrafts] = useState<Record<string, string>>({});
 
 	useEffect(() => {
 		void load();
@@ -65,6 +67,13 @@ export function MulticaAwarenessSettings() {
 		setError(result.ok ? null : result.reason);
 		return result.ok;
 	};
+
+	const dropApiDraft = (serverKey: string) =>
+		setApiDrafts((current) => {
+			const next = { ...current };
+			delete next[serverKey];
+			return next;
+		});
 
 	const sourceOptions: SettingsOption<MulticaCredentialSource>[] = [
 		{ value: "profile", label: t("multica.awareness.credential.profile") },
@@ -104,6 +113,23 @@ export function MulticaAwarenessSettings() {
 							</Button>
 						</div>
 					</SettingsRow>
+					{server.mode === "local" ? (
+						<>
+							<SettingsInputRow
+								id={`multica-awareness-api-${server.serverKey}`}
+								label={t("multica.settings.apiUrl")}
+								value={apiDrafts[server.serverKey] ?? server.apiUrl}
+								onChange={(apiUrl) => setApiDrafts((current) => ({ ...current, [server.serverKey]: apiUrl }))}
+								onCommit={(apiUrl) => {
+									dropApiDraft(server.serverKey);
+									if (apiUrl.trim() !== server.apiUrl) void run({ type: "setServerApiUrl", serverKey: server.serverKey, apiUrl: apiUrl.trim() });
+								}}
+								onCancel={() => dropApiDraft(server.serverKey)}
+								placeholder={t("multica.settings.apiUrlAuto")}
+							/>
+							<p className="px-3 pb-2 text-caption leading-4 text-muted-foreground">{t("multica.awareness.apiUrlNote")}</p>
+						</>
+					) : null}
 					<SettingsRow label={t("multica.awareness.credential")}>
 						<SettingsOptionMenu
 							aria-label={t("multica.awareness.credential")}
@@ -198,13 +224,23 @@ export function MulticaAwarenessSettings() {
 						value={newUrl}
 						onChange={(event) => setNewUrl(event.target.value)}
 					/>
+					<input
+						className="h-8 min-w-48 flex-1 rounded-md border border-border bg-background px-2 text-xs"
+						aria-label={t("multica.settings.apiUrl")}
+						placeholder={t("multica.settings.apiUrl")}
+						value={newApiUrl}
+						onChange={(event) => setNewApiUrl(event.target.value)}
+					/>
 					<Button
 						size="sm"
 						type="button"
 						variant="outline"
 						disabled={newUrl.trim() === ""}
 						onClick={async () => {
-							if (await run({ type: "addServer", mode: "local", customUrl: newUrl.trim(), apiUrl: "" })) setNewUrl("");
+							if (await run({ type: "addServer", mode: "local", customUrl: newUrl.trim(), apiUrl: newApiUrl.trim() })) {
+								setNewUrl("");
+								setNewApiUrl("");
+							}
 						}}
 					>
 						{t("multica.awareness.addServer")}
