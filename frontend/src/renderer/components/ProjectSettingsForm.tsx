@@ -350,6 +350,15 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			}
 		}
 	};
+	// An orchestrator's General page (Orchestrator V2) shows the same project extras.
+	const extra = <>
+		{workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
+		<SettingsRow label={t("sessionImport.settingsLabel")} description={t("sessionImport.settingsDescription")}>
+			<Button type="button" variant="quiet" size="sm" onClick={() => openProjectImport(projectId)}>{t("sessionImport.menuItem")}</Button>
+		</SettingsRow>
+		</SettingsSection> : undefined}
+		<ProjectContextSettings key={project.id} project={project} hostId={hostId} disabled={!hostConnected} onSaveState={setContextSaveState} submitRef={contextSubmitRef} onSaved={() => { void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) }); void onSaved(); }} /><LibrarySettings key={`${hostId ?? "local"}:${project.id}`} projectId={project.id} hostId={hostId} disabled={!hostConnected} />
+		{multicaRoleRunsEnabled && !hostId ? <ProjectMulticaRoles key={project.id} project={project} disabled={!hostConnected} onSaved={() => { void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) }); void onSaved(); }} /> : null}</>;
 	return <>
 		<ConfirmDialog
 			open={stopPrompt !== undefined}
@@ -371,14 +380,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		modelHostId={hostId}
 		additionalSave={section === "general" ? { state: contextSaveState, submit: () => contextSubmitRef.current?.() ?? Promise.resolve(false) } : undefined}
 		repositories={asOrchestrator && workspace ? <OrchestratorReposSettings workspace={workspace} name={project.identity?.name ?? project.name} color={project.identity?.color} target={hostId ? { hostId } : {}} /> : undefined}
-		generalExtra={<>
-			{workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
-			<SettingsRow label={t("sessionImport.settingsLabel")} description={t("sessionImport.settingsDescription")}>
-				<Button type="button" variant="quiet" size="sm" onClick={() => openProjectImport(projectId)}>{t("sessionImport.menuItem")}</Button>
-			</SettingsRow>
-		</SettingsSection> : undefined}
-			<ProjectContextSettings key={project.id} project={project} hostId={hostId} disabled={!hostConnected} onSaveState={setContextSaveState} submitRef={contextSubmitRef} onSaved={() => { void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) }); void onSaved(); }} /><LibrarySettings key={`${hostId ?? "local"}:${project.id}`} projectId={project.id} hostId={hostId} disabled={!hostConnected} />
-			{multicaRoleRunsEnabled && !hostId ? <ProjectMulticaRoles key={project.id} project={project} disabled={!hostConnected} onSaved={() => { void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) }); void onSaved(); }} /> : null}</>}
+		generalExtra={extra} orchestratorExtra={extra}
 		renderAgent={(props) => <LocalAgentPicker {...props} projectId={projectId} hostId={hostId} agentsQuery={agentsQuery} />} />
 	</>;
 }

@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { TooltipProvider } from "./ui/tooltip";
+import { useMulticaRoleRunsStore } from "../stores/multica-role-runs-store";
 
 function render(ui: ReactElement) {
 	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
@@ -28,6 +29,7 @@ const { getMock, putMock, patchMock, postMock, navigateMock, closeSettingsMock, 
 	defaultPermissionsGate: { claude: undefined as string | undefined },
 }));
 
+vi.mock("./ProjectMulticaRoles", () => ({ ProjectMulticaRoles: () => <h2>Role map</h2> }));
 vi.mock("../lib/apply-orchestrator-selection", async (importOriginal) => ({ ...await importOriginal<typeof import("../lib/apply-orchestrator-selection")>(), applyOrchestratorSelection: applySelectionMock }));
 
 vi.mock("../hooks/useAgentReadinessQuery", async (importOriginal) => {
@@ -567,6 +569,21 @@ describe("ProjectSettingsForm", () => {
 			expect(screen.queryByText(gone)).not.toBeInTheDocument();
 		}
 		expect(screen.queryByRole("switch", { name: "Auto review PRs" })).not.toBeInTheDocument();
+	});
+
+	it("in Orchestrator V2 keeps the project's role map on General while role runs are on", async () => {
+		useMulticaRoleRunsStore.setState({ enabled: true, loaded: true });
+		try {
+			mockProject({
+				id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "git@github.com:acme/shop.git", defaultBranch: "main",
+				config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+			} as unknown as Parameters<typeof mockProject>[0]);
+			renderSettings("shop", undefined, "general", true);
+			await screen.findByRole("button", { name: "Edit Name" });
+			expect(screen.getByRole("heading", { name: "Role map" })).toBeInTheDocument();
+		} finally {
+			useMulticaRoleRunsStore.setState({ enabled: false, loaded: false });
+		}
 	});
 
 	it("in Orchestrator V2 lists the orchestrator's repositories on General", async () => {

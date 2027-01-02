@@ -1,9 +1,4 @@
-import { useFactoryControlsStore } from "../stores/factory-controls-store";
-import { FactoryRunDialog } from "./FactoryRunDialog";
-import { MulticaIssueLinkChip } from "./MulticaIssueLinkChip";
-import { MulticaDelegationDialog } from "./MulticaDelegationDialog";
-import { MulticaRolePlanDialog } from "./MulticaRolePlanDialog";
-import { MulticaRoleRunPanel } from "./MulticaRoleRunPanel";
+import { SessionMulticaActions } from "./SessionMulticaActions";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "@tanstack/react-router";
@@ -21,7 +16,6 @@ import {
 	CLOUD_PROJECT_KIND,
 	isScratchpadWorkspace,
 	STANDALONE_WORKSPACE_ID,
-	toProjectKind,
 	type WorkspaceSession,
 	type WorkspaceSummary,
 } from "../types/workspace";
@@ -67,7 +61,6 @@ export function SessionTopbarActions({
 	startingOrchestrator = false,
 	route,
 }: SessionTopbarActionsProps = {}) {
-	const factoryControlsEnabled = useFactoryControlsStore((state) => state.enabled);
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
@@ -131,11 +124,7 @@ export function SessionTopbarActions({
 			data-compact-actions={compactActions ? "true" : "false"}
 			data-testid="workspace-topbar-actions"
 		>
-{session && !isOrchestrator && !hostId && !session.cloud ? <MulticaIssueLinkChip projectId={session.workspaceId} sessionId={session.id} /> : null}
-{factoryControlsEnabled && session && !hostId && !session.cloud && project?.kind !== CLOUD_PROJECT_KIND ? <FactoryRunDialog key={`run-${session.id}`} projectId={session.workspaceId} sessionId={session.id} /> : null}
-{factoryControlsEnabled && session && !hostId && !session.cloud && project && toProjectKind(project.kind) ? <MulticaDelegationDialog key={`delegate-${session.id}`} orchestrator={isOrchestrator ? "project" : "task"} projectId={session.workspaceId} taskId={isOrchestrator ? undefined : session.id} title={isOrchestrator ? undefined : session.title} /> : null}
-{session && !hostId && !session.cloud && project && toProjectKind(project.kind) ? <MulticaRolePlanDialog key={`role-plan-${session.id}`} projectId={session.workspaceId} sessionId={session.id} /> : null}
-{session && !hostId && !session.cloud && project && toProjectKind(project.kind) ? <MulticaRoleRunPanel key={`role-runs-${session.id}`} projectId={session.workspaceId} sessionId={session.id} /> : null}
+			<SessionMulticaActions session={session} project={project} hostId={hostId} isOrchestrator={isOrchestrator} />
 			{session ? <SessionOwnerTag session={session} /> : null}
 			{/* While the org runs on the free hour, the minutes it has left. */}
 			{session?.cloud && !hostId ? <FreeCloudChip session={session} /> : null}
