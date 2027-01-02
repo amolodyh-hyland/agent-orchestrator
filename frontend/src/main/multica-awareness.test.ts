@@ -209,6 +209,60 @@ describe("multica awareness service", () => {
 	const watch = async (workspaceId: string, on = true) => h.cmd({ type: "setWorkspaceWatch", serverKey: keyA(), workspaceId, watch: on });
 	const live = (workspaceId = "ws-1") => h.serverState().workspaces.find((workspace) => workspace.workspaceId === workspaceId)?.state === "live";
 
+	describe("the API URL of a watched server", () => {
+		const derivedKey = () => new URL(a.webUrl).origin;
+
+		it("is taken from Add server, so the key matches the Multica view's server", async () => {
+			await connect();
+			expect(h.serverState()).toMatchObject({ serverKey: keyA(), apiUrl: a.server.origin });
+			await until(() => h.serverState().status === "live");
+		});
+
+		it("can be corrected on an existing server: it becomes that server, off and with nothing granted carried over", async () => {
+			expect(await h.cmd({ type: "addServer", mode: "local", customUrl: a.webUrl, apiUrl: "" })).toMatchObject({ ok: true });
+			await h.cmd({ type: "grantConsent", serverKey: derivedKey() });
+			await h.cmd({ type: "setCredentialSource", serverKey: derivedKey(), source: "pasted" });
+			await h.cmd({ type: "setToken", serverKey: derivedKey(), token: TOKEN_A });
+			await h.cmd({ type: "setServerEnabled", serverKey: derivedKey(), enabled: true });
+			await h.cmd({ type: "setMaster", enabled: true });
+			expect(h.serverState()).toMatchObject({ serverKey: derivedKey(), hasPastedToken: true, consentGranted: true, enabled: true });
+
+			expect(await h.cmd({ type: "setServerApiUrl", serverKey: derivedKey(), apiUrl: ` ${a.server.origin} ` })).toMatchObject({ ok: true });
+			expect(h.state().servers).toHaveLength(1);
+			expect(h.serverState()).toMatchObject({ serverKey: keyA(), apiUrl: a.server.origin, credentialSource: "pasted", enabled: false, consentGranted: false, hasPastedToken: false, workspaces: [] });
+			const credentialsFile = await readFile(path.join(h.dir, "multica-credentials.json"), "utf8").catch(() => "");
+			expect(credentialsFile).not.toContain(Buffer.from(`enc:${TOKEN_A}`).toString("base64"));
+
+			await h.cmd({ type: "setToken", serverKey: keyA(), token: TOKEN_A });
+			await h.cmd({ type: "setServerEnabled", serverKey: keyA(), enabled: true });
+			await until(() => h.serverState().status === "live");
+			expect(h.serverState().workspaces.map((workspace) => workspace.workspaceId)).toContain("ws-1");
+		});
+
+		it("keeps consent and the token when the address names the same server", async () => {
+			expect(await h.cmd({ type: "addServer", mode: "local", customUrl: a.webUrl, apiUrl: "" })).toMatchObject({ ok: true });
+			await h.cmd({ type: "grantConsent", serverKey: derivedKey() });
+			const derivedApi = new URL(a.webUrl);
+			derivedApi.port = "8080";
+			expect(await h.cmd({ type: "setServerApiUrl", serverKey: derivedKey(), apiUrl: derivedApi.origin })).toMatchObject({ ok: true });
+			expect(h.serverState()).toMatchObject({ serverKey: derivedKey(), apiUrl: derivedApi.origin, consentGranted: true });
+		});
+
+		it("refuses an invalid address, a cloud server, and an address that names a server already listed", async () => {
+			await h.cmd({ type: "addServer", mode: "local", customUrl: a.webUrl, apiUrl: "" });
+			await h.cmd({ type: "addServer", mode: "local", customUrl: a.webUrl, apiUrl: a.server.origin });
+			await h.cmd({ type: "addServer", mode: "cloud", customUrl: "", apiUrl: "" });
+			expect(await h.cmd({ type: "setServerApiUrl", serverKey: derivedKey(), apiUrl: "ftp://127.0.0.1:1" })).toEqual({ ok: false, reason: "invalid_server" });
+			expect(await h.cmd({ type: "setServerApiUrl", serverKey: derivedKey(), apiUrl: a.server.origin })).toEqual({ ok: false, reason: "invalid_server" });
+			expect(await h.cmd({ type: "setServerApiUrl", serverKey: "cloud", apiUrl: a.server.origin })).toEqual({ ok: false, reason: "invalid_request" });
+			expect(h.state().servers.map((server) => [server.serverKey, server.apiUrl])).toEqual([
+				[derivedKey(), ""],
+				[keyA(), a.server.origin],
+				["cloud", ""],
+			]);
+		});
+	});
+
 	describe("nothing is watched by default", () => {
 		it("does not probe protected storage on startup or initial get-state IPC", async () => {
 			const probe = vi.spyOn(vault, "isProtected").mockRejectedValue(new Error("unexpected Keychain access"));

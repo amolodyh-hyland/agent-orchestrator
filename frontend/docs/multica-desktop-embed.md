@@ -581,7 +581,7 @@ The executor is derived from facts on every change and never stored (`frontend/s
 Settings > General > Multica awareness:
 
 1. Switch **Watch Multica** on (the master switch).
-2. Add a server (Multica Cloud, or a local or self-hosted address) and switch it on, and choose its credential.
+2. Add a server (Multica Cloud, or a local or self-hosted address) and switch it on, and choose its credential. A local or self-hosted server takes an optional API URL, as in the Multica view settings; left empty, the API address is derived the same way (`resolveMulticaServer`), so a server watched with the view's web and API addresses has the view's server key, CLI profile and links. Changing the API URL of a listed server makes it a different server: its pasted token is dropped and it is switched off, with consent withdrawn and no workspace watched.
 3. Switch on each workspace to watch. At most 8 sockets are open in total, one per watched workspace (`maxSockets`, default 8, never above 8).
 
 `AO_MULTICA_WATCH=0` forces everything off and refuses to switch anything on.

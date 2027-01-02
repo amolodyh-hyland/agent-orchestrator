@@ -172,6 +172,7 @@ export type AwarenessCommand =
 	| { type: "setMaster"; enabled: boolean }
 	| { type: "addServer"; mode: "cloud" | "local"; customUrl: string; apiUrl: string }
 	| { type: "removeServer"; serverKey: string }
+	| { type: "setServerApiUrl"; serverKey: string; apiUrl: string }
 	| { type: "setServerEnabled"; serverKey: string; enabled: boolean }
 	| { type: "setCredentialSource"; serverKey: string; source: MulticaCredentialSource }
 	| { type: "grantConsent"; serverKey: string }
@@ -299,6 +300,8 @@ export function isAwarenessCommand(value: unknown): value is AwarenessCommand {
 				typeof value.apiUrl === "string" &&
 				value.apiUrl.length <= 2048
 			);
+		case "setServerApiUrl":
+			return only("serverKey", "apiUrl") && text("serverKey") && typeof value.apiUrl === "string" && value.apiUrl.length <= 2048;
 		case "removeServer":
 		case "refreshWorkspaces":
 		case "grantConsent":

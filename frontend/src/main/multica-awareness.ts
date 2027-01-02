@@ -110,6 +110,7 @@ function describe(command: AwarenessCommand): { trigger: string; serverKey?: str
 		case "setToken":
 		case "clearToken":
 		case "removeServer":
+		case "setServerApiUrl":
 		case "grantConsent":
 		case "revokeConsent":
 		case "refreshWorkspaces":
@@ -377,6 +378,26 @@ export function createMulticaAwareness(options: MulticaAwarenessOptions): Multic
 					await options.credentials.clearPasted(command.serverKey);
 					await update((value) => ({ ...value, servers: value.servers.filter((server) => server.serverKey !== command.serverKey) }));
 					break;
+				case "setServerApiUrl": {
+					const held = serverOf(command.serverKey);
+					const apiUrl = command.apiUrl.trim();
+					if (!held || held.mode !== "local") return failure("invalid_request");
+					if (apiUrl !== "" && !validateMulticaServerUrl(apiUrl).ok) return failure("invalid_server");
+					const resolved = resolveMulticaServer({ mode: "local", customUrl: held.customUrl, apiUrl });
+					if (!resolved) return failure("invalid_server");
+					if (resolved.key === held.serverKey) {
+						await update(mapServer(held.serverKey, (server) => ({ ...server, apiUrl })));
+						break;
+					}
+					if (current.servers.some((server) => server.serverKey === resolved.key)) return failure("invalid_server");
+					// Another API address is another server: nothing granted for the old one carries over.
+					await options.credentials.clearPasted(held.serverKey);
+					credentialVersion.set(held.serverKey, (credentialVersion.get(held.serverKey) ?? 0) + 1);
+					await update(
+						mapServer(held.serverKey, (server) => ({ ...server, serverKey: resolved.key, apiUrl, enabled: false, consentGranted: false, workspaces: [] })),
+					);
+					break;
+				}
 				case "setServerEnabled":
 					await update(mapServer(command.serverKey, (server) => ({ ...server, enabled: command.enabled })));
 					break;
