@@ -7,7 +7,8 @@ import type { BotView } from "./bot-ops";
 const state = vi.hoisted(() => ({ cloud: undefined as object | undefined, presence: vi.fn(), hold: "none" as "none" | "blank" | "loading", held: [] as (string | undefined)[], last: null as { fromUser: boolean } | null }));
 
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
-	useWorkspaceSession: (id: string) => ({ data: { id, cloud: state.cloud }, isLoading: false }),
+	useWorkspaceSession: (id: string) => ({ data: { id, workspaceId: "p1", cloud: state.cloud }, isLoading: false }),
+	useWorkspaceScope: () => ({ data: { project: { id: "p1", kind: "single_repo" } } }),
 }));
 vi.mock("../../hooks/useSwitchHistoryRead", () => ({
 	readsSessionChatHistory: (session?: { cloud?: object }) => !session?.cloud,
@@ -20,13 +21,15 @@ vi.mock("../../hooks/useBotLastMessage", () => ({ useBotLastMessage: () => ({ is
 vi.mock("../../hooks/useCloudSessionPresence", () => ({ useCloudSessionPresence: state.presence }));
 vi.mock("../PageTopbar", () => ({
 	noDragStyle: undefined,
-	PageTopbar: ({ lead }: { lead: ReactNode }) => <header>{lead}</header>,
+	PageTopbar: ({ lead, actions }: { lead: ReactNode; actions?: ReactNode }) => <header>{lead}{actions}</header>,
 	PageTopbarTrailingAction: () => null,
 }));
 vi.mock("../SessionInspectorRail", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../SessionInspectorRail")>()),
 	SessionInspectorRail: () => null,
 }));
+vi.mock("../MulticaRolePlanDialog", () => ({ MulticaRolePlanDialog: ({ projectId, sessionId }: { projectId: string; sessionId: string }) => <button type="button">{`Role plan ${projectId} ${sessionId}`}</button> }));
+vi.mock("../MulticaRoleRunPanel", () => ({ MulticaRoleRunPanel: ({ projectId, sessionId }: { projectId: string; sessionId: string }) => <button type="button">{`Role runs ${projectId} ${sessionId}`}</button> }));
 vi.mock("./BotInspector", () => ({ useBotInspector: () => ({ enabled: false }) }));
 vi.mock("./BotPanel", () => ({ BotPanel: () => null }));
 vi.mock("./BotChatReader", () => ({
@@ -64,6 +67,18 @@ describe("BotChatSurface", () => {
 		state.last = null;
 		window.localStorage.clear();
 		resetBotSetupCache();
+	});
+
+	it("shows a local orchestrator's role plan and role runs in its top bar, as a session's tab strip does", () => {
+		show();
+		expect(screen.getByRole("button", { name: "Role plan p1 home-1" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Role runs p1 home-1" })).toBeInTheDocument();
+	});
+
+	it("keeps the role actions off a Cloud orchestrator's top bar", () => {
+		state.cloud = { orgId: "org-1", orchestratorV2: true };
+		show();
+		expect(screen.queryByRole("button", { name: /^Role / })).not.toBeInTheDocument();
 	});
 
 	it("asks a new orchestrator's setup inside its chat", () => {

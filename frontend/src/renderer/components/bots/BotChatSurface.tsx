@@ -5,13 +5,14 @@ import { useBotLastMessage } from "../../hooks/useBotLastMessage";
 import { useCloudSessionPresence } from "../../hooks/useCloudSessionPresence";
 import { SESSION_HOLD_LIMIT_MS } from "../../hooks/useHeldSession";
 import { readsSessionChatHistory, useHistoryReadHold } from "../../hooks/useSwitchHistoryRead";
-import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
+import { useWorkspaceScope, useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
 import { useBotSetupRecord } from "../../lib/bot-setup";
 import { cloudStartupProblem } from "../../lib/cloud-lifecycle";
 import { useBotChatStyle } from "../../stores/ui-store";
 import { inspectorMaxWidthCss } from "../../lib/inspector-width";
 import { noDragStyle, PageTopbar, PageTopbarTrailingAction } from "../PageTopbar";
 import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "../SessionInspectorRail";
+import { SessionMulticaActions } from "../SessionMulticaActions";
 import { Button } from "../ui/button";
 import { STALLED_SETUP_MS } from "../chat/ChatTimelineItems";
 import { TimelineStartTime } from "../chat/chatTimeStamps";
@@ -78,6 +79,8 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	const home = homeQuery.data;
 	// The home session's read is done and found nothing (it failed, or the session is gone).
 	const homeMissing = Boolean(homeSessionId) && !home && !homeQuery.isLoading;
+	// The home session's project, for the same Multica and factory actions a V1 orchestrator's tab strip shows.
+	const homeProject = useWorkspaceScope(home?.workspaceId, home?.id, hostId).data?.project;
 	const lastMessage = useBotLastMessage(homeSessionId || undefined, hostId, home?.cloud?.orgId, home?.cloud?.orchestratorV2);
 	const chatStyle = useBotChatStyle(bot.id);
 	// The chat opens on its whole history: a cached copy that changed while the page
@@ -153,6 +156,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 								{headerBadge}
 							</div>
 						}
+						actions={<SessionMulticaActions session={home} project={homeProject} hostId={hostId} isOrchestrator />}
 					/>
 					<div className="relative min-h-0 min-w-0 flex-1" data-setup-open={setupActive || undefined}>
 						<div className="h-full min-h-0" inert={covered}>
