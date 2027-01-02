@@ -8,7 +8,9 @@ import {
 	multicaCliSignInCommand,
 	multicaPartitionFor,
 	multicaRuntimeConfig,
-	multicaWebSocketHeaders,
+	multicaRequestHeaders,
+	multicaResponseHeaders,
+	MULTICA_RENDERER_ORIGIN,
 	parseMulticaDeepLink,
 	parseMulticaUrl,
 	resolveMulticaServer,
@@ -335,26 +337,51 @@ describe("parseMulticaDeepLink", () => {
 	});
 });
 
-describe("multicaWebSocketHeaders", () => {
+describe("multicaRequestHeaders", () => {
 	const CONFIG = { schemaVersion: 1, apiUrl: "http://localhost:8080", wsUrl: "ws://localhost:8080/ws", appUrl: "http://localhost:3000" } as const;
 	const CLOUD = { schemaVersion: 1, apiUrl: "https://api.multica.ai", wsUrl: "wss://api.multica.ai/ws", appUrl: "https://multica.ai" } as const;
+	const ours = { Origin: MULTICA_RENDERER_ORIGIN };
 
-	it("presents the app origin for a handshake to the configured API", () => {
-		expect(multicaWebSocketHeaders("ws://localhost:8080/ws?workspace_slug=x", { Origin: "null", Cookie: "a=b" }, CONFIG)).toEqual({
+	it("presents the app origin for the renderer's requests and handshakes to the configured API", () => {
+		expect(multicaRequestHeaders("ws://localhost:8080/ws?workspace_slug=x", { ...ours, Cookie: "a=b" }, CONFIG)).toEqual({
 			Origin: CONFIG.appUrl,
 			Cookie: "a=b",
 		});
-		expect(multicaWebSocketHeaders("ws://localhost:8080/ws", { Origin: "file://" }, CONFIG)).toEqual({ Origin: CONFIG.appUrl });
-		expect(multicaWebSocketHeaders("wss://api.multica.ai/ws", { origin: "null" }, CLOUD)).toEqual({ origin: "https://multica.ai" });
+		expect(multicaRequestHeaders("http://localhost:8080/api/me", ours, CONFIG)).toEqual({ Origin: CONFIG.appUrl });
+		expect(multicaRequestHeaders("wss://api.multica.ai/ws", { origin: MULTICA_RENDERER_ORIGIN }, CLOUD)).toEqual({ origin: "https://multica.ai" });
+		expect(multicaRequestHeaders("https://api.multica.ai/api/config", ours, CLOUD)).toEqual({ Origin: "https://multica.ai" });
 	});
 
-	it("leaves other requests alone", () => {
-		const headers = { Origin: "null" };
-		expect(multicaWebSocketHeaders("ws://evil.example.com/ws", headers, CONFIG)).toBe(headers);
-		expect(multicaWebSocketHeaders("http://localhost:8080/api/me", headers, CONFIG)).toBe(headers);
-		expect(multicaWebSocketHeaders("ws://localhost:8080/ws", headers, null)).toBe(headers);
-		expect(multicaWebSocketHeaders("wss://api.multica.ai/ws", headers, CONFIG)).toBe(headers);
-		const real = { Origin: "http://other.example" };
-		expect(multicaWebSocketHeaders("ws://localhost:8080/ws", real, CONFIG)).toBe(real);
+	it("leaves other servers, other origins and other schemes alone", () => {
+		expect(multicaRequestHeaders("ws://evil.example.com/ws", ours, CONFIG)).toBe(ours);
+		expect(multicaRequestHeaders("http://localhost:3000/login", ours, CONFIG)).toBe(ours);
+		expect(multicaRequestHeaders("ftp://localhost:8080/x", ours, CONFIG)).toBe(ours);
+		expect(multicaRequestHeaders("ws://localhost:8080/ws", ours, null)).toBe(ours);
+		expect(multicaRequestHeaders("wss://api.multica.ai/ws", ours, CONFIG)).toBe(ours);
+		for (const origin of ["null", "file://", "http://other.example", "app://renderer"]) {
+			const headers = { Origin: origin };
+			expect(multicaRequestHeaders("http://localhost:8080/api/me", headers, CONFIG)).toBe(headers);
+		}
+	});
+});
+
+describe("multicaResponseHeaders", () => {
+	const CONFIG = { schemaVersion: 1, apiUrl: "http://localhost:8080", wsUrl: "ws://localhost:8080/ws", appUrl: "http://localhost:3000" } as const;
+	const allowApp = { "Access-Control-Allow-Origin": ["http://localhost:3000"], "Access-Control-Allow-Credentials": ["true"] };
+
+	it("hands the renderer an allow for its own origin when the API allowed the app origin", () => {
+		expect(multicaResponseHeaders("http://localhost:8080/api/me", allowApp, CONFIG)).toEqual({
+			"Access-Control-Allow-Origin": [MULTICA_RENDERER_ORIGIN],
+			"Access-Control-Allow-Credentials": ["true"],
+		});
+	});
+
+	it("changes nothing for other servers, other allowed origins or missing headers", () => {
+		expect(multicaResponseHeaders("http://evil.example.com/api/me", allowApp, CONFIG)).toBeNull();
+		expect(multicaResponseHeaders("http://localhost:3000/api/me", allowApp, CONFIG)).toBeNull();
+		expect(multicaResponseHeaders("http://localhost:8080/api/me", allowApp, null)).toBeNull();
+		expect(multicaResponseHeaders("http://localhost:8080/api/me", undefined, CONFIG)).toBeNull();
+		expect(multicaResponseHeaders("http://localhost:8080/api/me", { "Access-Control-Allow-Origin": ["*"] }, CONFIG)).toBeNull();
+		expect(multicaResponseHeaders("http://localhost:8080/api/me", { "content-type": ["application/json"] }, CONFIG)).toBeNull();
 	});
 });

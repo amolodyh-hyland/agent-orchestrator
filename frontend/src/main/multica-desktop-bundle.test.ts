@@ -13,7 +13,7 @@ describe("resolveMulticaDesktopBundle", () => {
 		const bundle = resolveMulticaDesktopBundle(OUT, has(renderer, preload));
 
 		expect(bundle?.preloadPath).toBe(preload);
-		expect(bundle?.rendererUrl).toBe(`file://${renderer}`);
+		expect(bundle?.rendererDir).toBe(path.join(OUT, "renderer"));
 	});
 
 	it("finds the CommonJS preload when it uses the .cjs extension", () => {
@@ -23,7 +23,7 @@ describe("resolveMulticaDesktopBundle", () => {
 		const bundle = resolveMulticaDesktopBundle(OUT, has(renderer, preload));
 
 		expect(bundle?.preloadPath).toBe(preload);
-		expect(bundle?.rendererUrl).toBe(`file://${renderer}`);
+		expect(bundle?.rendererDir).toBe(path.join(OUT, "renderer"));
 	});
 
 	it("reports nothing when the directory is unset or either half is missing", () => {

@@ -8,7 +8,11 @@ import {
 	MULTICA_SET_SETTINGS_CHANNEL,
 	MULTICA_STATE_CHANNEL,
 	TOGGLE_MULTICA_SHORTCUT_CHANNEL,
-	multicaWebSocketHeaders,
+	MULTICA_RENDERER_HOST,
+	MULTICA_RENDERER_SCHEME,
+	MULTICA_RENDERER_URL,
+	multicaRequestHeaders,
+	multicaResponseHeaders,
 	parseMulticaDeepLink,
 	resolveMulticaServer,
 	validateMulticaServerUrl,
@@ -29,6 +33,7 @@ import type { MulticaDaemonService } from "./multica-daemon-cli";
 import { createMulticaDesktopBridge, type MulticaAppInfo, type MulticaDesktopBridge } from "./multica-desktop-bridge";
 import type { MulticaDesktopBundle } from "./multica-desktop-bundle";
 import type { MulticaInboxTarget, MulticaNotifications } from "./multica-notifications";
+import { installMulticaRendererProtocol } from "./multica-renderer-protocol";
 
 const SIGN_IN_WINDOW_MS = 10 * 60 * 1000;
 const CLOSE_ACTIVE_TAB_CHANNEL = "tab:close-active";
@@ -40,7 +45,9 @@ type MulticaWebContents = Pick<
 	WebContents,
 	"id" | "on" | "loadURL" | "executeJavaScript" | "executeJavaScriptInIsolatedWorld" | "focus" | "close" | "isDestroyed" | "setWindowOpenHandler" | "send" | "ipc"
 > & {
-	session: Pick<Session, "setPermissionRequestHandler" | "setPermissionCheckHandler" | "setPreloads" | "webRequest">;
+	session: Pick<Session, "setPermissionRequestHandler" | "setPermissionCheckHandler" | "setPreloads" | "webRequest"> & {
+		protocol: Pick<Electron.Protocol, "handle" | "unhandle" | "isProtocolHandled">;
+	};
 };
 
 type MulticaViewLike = Pick<WebContentsView, "setBounds" | "setVisible"> & { webContents: MulticaWebContents };
@@ -60,6 +67,8 @@ export type MulticaViewHostOptions = {
 	checkServer: (request: Pick<MulticaSetSettingsRequest, "customUrl" | "apiUrl">) => Promise<MulticaCheckResult>;
 	/** Locates Multica's built renderer and preload; null when they have not been built. */
 	resolveBundle: () => MulticaDesktopBundle | null;
+	/** Reads a file:// URL of the built renderer for the view's scheme handler (Electron's net.fetch). */
+	fetchFile: (fileUrl: string) => Promise<Response>;
 	/** Preload run in the Multica view before Multica's own, confining its IPC (see multica-ipc-jail.ts). */
 	ipcJailPreload: string;
 	webSecurity: boolean;
@@ -164,7 +173,6 @@ export async function createMulticaViewHost(options: MulticaViewHostOptions): Pr
 	// the browser) is pending.
 	let signInUntil = 0;
 	const now = options.now ?? Date.now;
-	let rendererUrl = "";
 	let shown = false;
 	let attached = false;
 	let loadFailed = false;
@@ -264,7 +272,6 @@ export async function createMulticaViewHost(options: MulticaViewHostOptions): Pr
 			setStatus("error", BUNDLE_MISSING_MESSAGE, "bundle-missing");
 			return undefined;
 		}
-		rendererUrl = bundle.rendererUrl;
 		const created = new options.WebContentsView({
 			webPreferences: {
 				partition: createdFor.partition,
@@ -284,10 +291,16 @@ export async function createMulticaViewHost(options: MulticaViewHostOptions): Pr
 		// Session-level preloads run just before the view's own preload. This
 		// partition is used by the Multica view alone.
 		contents.session.setPreloads([options.ipcJailPreload]);
-		// The file:// renderer's WebSocket handshake carries `Origin: null`, which a
-		// Multica server rejects (403) unless its allowlist names it.
-		contents.session.webRequest.onBeforeSendHeaders({ urls: ["ws://*/*", "wss://*/*"] }, (details, callback) => {
-			callback({ requestHeaders: multicaWebSocketHeaders(details.url, details.requestHeaders, createdFor.config) });
+		installMulticaRendererProtocol(contents.session.protocol, bundle.rendererDir, options.fetchFile);
+		// A Multica server trusts only its own web app origin, not the renderer's
+		// ao-multica:// one: requests to the configured API present the app origin,
+		// and the API's allow for it is handed back as an allow for the renderer.
+		contents.session.webRequest.onBeforeSendHeaders({ urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] }, (details, callback) => {
+			callback({ requestHeaders: multicaRequestHeaders(details.url, details.requestHeaders, createdFor.config) });
+		});
+		contents.session.webRequest.onHeadersReceived({ urls: ["http://*/*", "https://*/*"] }, (details, callback) => {
+			const responseHeaders = multicaResponseHeaders(details.url, details.responseHeaders, createdFor.config);
+			callback(responseHeaders ? { responseHeaders } : {});
 		});
 
 		bridge = createMulticaDesktopBridge({
@@ -317,7 +330,7 @@ export async function createMulticaViewHost(options: MulticaViewHostOptions): Pr
 		const isBundle = (target: string): boolean => {
 			try {
 				const parsed = new URL(target);
-				return parsed.protocol === "file:" && parsed.pathname === new URL(rendererUrl).pathname;
+				return parsed.protocol === `${MULTICA_RENDERER_SCHEME}:` && parsed.host === MULTICA_RENDERER_HOST && parsed.pathname === new URL(MULTICA_RENDERER_URL).pathname;
 			} catch {
 				return false;
 			}
@@ -413,7 +426,7 @@ export async function createMulticaViewHost(options: MulticaViewHostOptions): Pr
 		loadFailed = false;
 		setStatus("loading");
 		// A failed load surfaces through did-fail-load; the rejection carries nothing new.
-		void view.webContents.loadURL(rendererUrl).catch(() => undefined);
+		void view.webContents.loadURL(MULTICA_RENDERER_URL).catch(() => undefined);
 	};
 
 	// A view is replaced when its identity changes: another server (its own

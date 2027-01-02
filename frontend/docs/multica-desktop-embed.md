@@ -635,7 +635,7 @@ Multica's preload also exposes a generic `window.electron.ipcRenderer`, and seve
 - The bridge registers on the view's own `webContents.ipc`, which Electron consults before the global `ipcMain`, so the Multica view reaches the bridge's stubs and never AO's handlers. Every handler also checks the sender.
 - `src/main/multica-ipc-jail.ts` writes a small preload that runs before Multica's own and limits every outbound `ipcRenderer` method to the bridge's channel list. A refused channel fails the way an unanswered one does: `invoke` rejects, `send`/`postMessage`/`sendToHost` are dropped, and `sendSync` throws. Multica calls some optional channels unconditionally while it boots, so a synchronous throw there would crash its renderer.
 
-`webSecurity` stays on (`MULTICA_WEB_SECURITY` in `src/shared/multica.ts`). Multica's cloud API and a default local self-host both accept REST calls from the `file://` renderer.
+`webSecurity` stays on (`MULTICA_WEB_SECURITY` in `src/shared/multica.ts`). The built renderer is not loaded from `file://`: packaged builds turn off the `GrantFileProtocolExtraPrivileges` fuse, so a `file://` page gets an opaque origin and every module script it loads fails CORS, which leaves a blank view. Instead the Multica view's session serves the bundle's `renderer/` folder on the privileged `ao-multica://renderer` scheme (`src/main/multica-renderer-protocol.ts`). The handler is registered on the Multica partition only, maps paths inside that folder only, and answers 404 for anything else. Main-frame navigation is pinned to `ao-multica://renderer/index.html`.
 
 Status sync adds no stored secret and no new network path: its requests run inside the Multica page with the
 signed-in user's own token (see [Status sync to Multica](#status-sync-to-multica)).
@@ -654,7 +654,7 @@ The Open in AO controller runs in Electron's isolated world (`MULTICA_AO_WORLD_I
 separate from Multica's page script. Its per-process nonce is not written to the DOM, menu labels
 use `textContent`, and action rows require trusted events.
 
-The WebSocket is different: the handshake carries `Origin: file://`, and a Multica server checks it by exact match against `FRONTEND_ORIGIN`/`CORS_ALLOWED_ORIGINS`, so it answers 403. The view's session therefore replaces `file://`/`null` with the configured Multica app origin on WebSocket handshakes to the configured API origin only (`multicaWebSocketHeaders`). Normal requests are not touched, so no server config is needed.
+A Multica server allows only its own app origin (`FRONTEND_ORIGIN`/`CORS_ALLOWED_ORIGINS`, exact match), for REST calls and the WebSocket handshake alike, so it does not know `ao-multica://renderer`. The view's session therefore replaces `Origin: ao-multica://renderer` with the configured Multica app origin on requests to the configured API origin only (`multicaRequestHeaders`). On replies from that API origin that allow exactly the app origin, it hands the renderer an `Access-Control-Allow-Origin` of its own origin (`multicaResponseHeaders`). Requests to any other server, and requests from any other origin, are not touched, so no server config is needed. Changing the origin means Multica's `localStorage` from an earlier `file://` load is not carried over, so sign in again once.
 
 ## Checking bridge drift when multica changes
 

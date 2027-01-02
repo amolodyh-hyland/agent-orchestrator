@@ -22,11 +22,13 @@ import { createMulticaViewHost, type MulticaViewHostOptions } from "./multica-vi
 const URL = "http://localhost:3000";
 const local = (customUrl: string): MulticaSettings => ({ mode: "local", customUrl, apiUrl: "" });
 const localRequest = (customUrl: string) => ({ mode: "local" as const, customUrl, force: true });
-const BUNDLE = { rendererUrl: "file:///multica/out/renderer/index.html", preloadPath: "/multica/out/preload/index.js" };
+const BUNDLE = { rendererDir: "/multica/out/renderer", preloadPath: "/multica/out/preload/index.js" };
+const RENDERER_URL = "ao-multica://renderer/index.html";
 
 class FakeWebContents extends EventEmitter {
 	private static nextId = 100;
 	static lastHeaderHandler: ((details: unknown, callback: (response: unknown) => void) => void) | undefined;
+	static lastResponseHandler: ((details: unknown, callback: (response: unknown) => void) => void) | undefined;
 	id = FakeWebContents.nextId++;
 	destroyed = false;
 	loadURL = vi.fn(async (_url: string) => undefined);
@@ -61,6 +63,19 @@ class FakeWebContents extends EventEmitter {
 			onBeforeSendHeaders: vi.fn((_filter: unknown, handler: (details: unknown, callback: (response: unknown) => void) => void) => {
 				FakeWebContents.lastHeaderHandler = handler;
 			}),
+			onHeadersReceived: vi.fn((_filter: unknown, handler: (details: unknown, callback: (response: unknown) => void) => void) => {
+				FakeWebContents.lastResponseHandler = handler;
+			}),
+		},
+		protocol: {
+			handlers: new Map<string, (request: Request) => Promise<Response>>(),
+			handle: vi.fn((scheme: string, handler: (request: Request) => Promise<Response>) => {
+				this.session.protocol.handlers.set(scheme, handler);
+			}),
+			unhandle: vi.fn((scheme: string) => {
+				this.session.protocol.handlers.delete(scheme);
+			}),
+			isProtocolHandled: vi.fn((scheme: string) => this.session.protocol.handlers.has(scheme)),
 		},
 	};
 }
@@ -162,6 +177,7 @@ async function setup(initial: MulticaSettings = local(URL), overrides: Partial<M
 		writeSettings,
 		checkServer,
 		resolveBundle: () => BUNDLE,
+		fetchFile: async (fileUrl: string) => new Response(fileUrl),
 		ipcJailPreload: "/ao/multica-ipc-jail.cjs",
 		webSecurity: true,
 		locale: "en-US",
@@ -274,7 +290,7 @@ describe("multica view host: lazy creation and switching", () => {
 		t.host.setActive(true);
 
 		expect(FakeWebContentsView.instances).toHaveLength(1);
-		expect(t.view().webContents.loadURL).toHaveBeenCalledExactlyOnceWith(BUNDLE.rendererUrl);
+		expect(t.view().webContents.loadURL).toHaveBeenCalledExactlyOnceWith(RENDERER_URL);
 		expect(t.host.getState()).toEqual({ active: true, status: "loading", url: URL });
 	});
 
@@ -462,14 +478,47 @@ describe("multica view host: lockdown", () => {
 		}
 	});
 
-	it("presents the Multica app origin on WebSocket handshakes to the API, since the file:// page sends a null origin", async () => {
+	it("serves the built renderer from its own scheme on the Multica session, never from file://", async () => {
 		const t = await setup();
 		t.host.setActive(true);
-		const callback = vi.fn();
+		const contents = t.view().webContents;
+		const handler = contents.session.protocol.handlers.get("ao-multica");
 
-		FakeWebContents.lastHeaderHandler?.({ url: "ws://localhost:8080/ws", requestHeaders: { Origin: "null" } }, callback);
+		expect(contents.loadURL).toHaveBeenCalledExactlyOnceWith(RENDERER_URL);
+		expect(contents.loadURL.mock.calls.every(([target]) => !target.startsWith("file:"))).toBe(true);
+		expect(await (await handler!(new Request("ao-multica://renderer/assets/app.js"))).text()).toBe("file:///multica/out/renderer/assets/app.js");
+		expect((await handler!(new Request("ao-multica://renderer/..%2F..%2Fpreload/index.js"))).status).toBe(404);
+	});
 
-		expect(callback).toHaveBeenCalledExactlyOnceWith({ requestHeaders: { Origin: "http://localhost:3000" } });
+	it("presents the Multica app origin on the renderer's requests to the API, and hands its allow back to the renderer", async () => {
+		const t = await setup();
+		t.host.setActive(true);
+		const request = vi.fn();
+		const response = vi.fn();
+
+		FakeWebContents.lastHeaderHandler?.({ url: "ws://localhost:8080/ws", requestHeaders: { Origin: "ao-multica://renderer" } }, request);
+		FakeWebContents.lastHeaderHandler?.({ url: "http://localhost:8080/api/me", requestHeaders: { Origin: "ao-multica://renderer" } }, request);
+		FakeWebContents.lastResponseHandler?.({ url: "http://localhost:8080/api/me", responseHeaders: { "Access-Control-Allow-Origin": ["http://localhost:3000"] } }, response);
+
+		expect(request.mock.calls).toEqual([
+			[{ requestHeaders: { Origin: "http://localhost:3000" } }],
+			[{ requestHeaders: { Origin: "http://localhost:3000" } }],
+		]);
+		expect(response).toHaveBeenCalledExactlyOnceWith({ responseHeaders: { "Access-Control-Allow-Origin": ["ao-multica://renderer"] } });
+	});
+
+	it("leaves requests to other servers untouched", async () => {
+		const t = await setup();
+		t.host.setActive(true);
+		const request = vi.fn();
+		const response = vi.fn();
+		const headers = { Origin: "ao-multica://renderer" };
+
+		FakeWebContents.lastHeaderHandler?.({ url: "https://evil.example.com/api", requestHeaders: headers }, request);
+		FakeWebContents.lastResponseHandler?.({ url: "https://evil.example.com/api", responseHeaders: { "Access-Control-Allow-Origin": ["http://localhost:3000"] } }, response);
+
+		expect(request).toHaveBeenCalledExactlyOnceWith({ requestHeaders: headers });
+		expect(response).toHaveBeenCalledExactlyOnceWith({});
 	});
 
 	it("denies every permission request and check", async () => {
@@ -526,7 +575,7 @@ describe("multica view host: navigation", () => {
 		t.host.setActive(true);
 		const event = { preventDefault: vi.fn() };
 
-		t.view().webContents.emit("will-navigate", event, `${BUNDLE.rendererUrl}#/issues`);
+		t.view().webContents.emit("will-navigate", event, `${RENDERER_URL}#/issues`);
 
 		expect(event.preventDefault).not.toHaveBeenCalled();
 		expect(t.openExternal).not.toHaveBeenCalled();
@@ -547,7 +596,7 @@ describe("multica view host: navigation", () => {
 		expect(t.openExternal).toHaveBeenCalledExactlyOnceWith(target);
 	});
 
-	it.each(["javascript:alert(1)", "file:///etc/passwd", "file:///multica/out/other.html", "data:text/html,hi"])(
+	it.each(["javascript:alert(1)", "file:///etc/passwd", "file:///multica/out/renderer/index.html", "ao-multica://renderer/other.html", "ao-multica://other/index.html", "data:text/html,hi"])(
 		"blocks %s without handing it to the system",
 		async (target) => {
 			const t = await setup();
@@ -790,7 +839,7 @@ describe("multica view host: load state", () => {
 		ready(t);
 		expect(t.view().setVisible).toHaveBeenLastCalledWith(true);
 
-		t.view().webContents.emit("did-fail-load", {}, -6, "ERR_FILE_NOT_FOUND", BUNDLE.rendererUrl, true);
+		t.view().webContents.emit("did-fail-load", {}, -6, "ERR_FILE_NOT_FOUND", RENDERER_URL, true);
 
 		expect(t.host.getState()).toEqual({ active: true, status: "error", url: URL, error: "ERR_FILE_NOT_FOUND" });
 		expect(t.view().setVisible).toHaveBeenLastCalledWith(false);
@@ -801,7 +850,7 @@ describe("multica view host: load state", () => {
 		t.host.setActive(true);
 
 		// Observed sequence for a failed load: loading, fail, then finish for the error page.
-		t.view().webContents.emit("did-fail-load", {}, -6, "ERR_FILE_NOT_FOUND", BUNDLE.rendererUrl, true);
+		t.view().webContents.emit("did-fail-load", {}, -6, "ERR_FILE_NOT_FOUND", RENDERER_URL, true);
 		t.view().webContents.emit("did-finish-load");
 
 		expect(t.host.getState()).toEqual({ active: true, status: "error", url: URL, error: "ERR_FILE_NOT_FOUND" });
@@ -811,7 +860,7 @@ describe("multica view host: load state", () => {
 	it("becomes ready after a retry that loads, even though an earlier load failed", async () => {
 		const t = await setup();
 		t.host.setActive(true);
-		t.view().webContents.emit("did-fail-load", {}, -6, "ERR_FILE_NOT_FOUND", BUNDLE.rendererUrl, true);
+		t.view().webContents.emit("did-fail-load", {}, -6, "ERR_FILE_NOT_FOUND", RENDERER_URL, true);
 		t.view().webContents.emit("did-finish-load");
 
 		t.ipc.invoke(MULTICA_RELOAD_CHANNEL, t.shellEvent);
@@ -824,7 +873,7 @@ describe("multica view host: load state", () => {
 		const t = await setup();
 		ready(t);
 
-		t.view().webContents.emit("did-fail-load", {}, -3, "ERR_ABORTED", BUNDLE.rendererUrl, true);
+		t.view().webContents.emit("did-fail-load", {}, -3, "ERR_ABORTED", RENDERER_URL, true);
 		t.view().webContents.emit("did-fail-load", {}, -102, "ERR_CONNECTION_REFUSED", "http://x/", false);
 
 		expect(t.host.getState().status).toBe("ready");
@@ -882,7 +931,7 @@ describe("multica view host: not configured", () => {
 		await t.ipc.invoke(MULTICA_SET_SETTINGS_CHANNEL, t.shellEvent, localRequest("localhost:3000"));
 
 		expect(FakeWebContentsView.instances).toHaveLength(1);
-		expect(t.view().webContents.loadURL).toHaveBeenCalledExactlyOnceWith(BUNDLE.rendererUrl);
+		expect(t.view().webContents.loadURL).toHaveBeenCalledExactlyOnceWith(RENDERER_URL);
 		expect(t.host.getState()).toEqual({ active: true, status: "loading", url: URL });
 	});
 
@@ -910,7 +959,7 @@ describe("multica view host: changing the URL", () => {
 		expect(FakeWebContentsView.instances).toHaveLength(2);
 		expect(oldView.webContents.close).toHaveBeenCalledOnce();
 		expect(t.view()).not.toBe(oldView);
-		expect(t.view().webContents.loadURL).toHaveBeenCalledExactlyOnceWith(BUNDLE.rendererUrl);
+		expect(t.view().webContents.loadURL).toHaveBeenCalledExactlyOnceWith(RENDERER_URL);
 		expect(t.notifications.reset).toHaveBeenCalledOnce();
 		const event = t.multicaEvent();
 		t.view().webContents.ipc.emit("runtime-config:get", event);
@@ -1042,7 +1091,7 @@ describe("multica view host: choosing the server", () => {
 		expect(FakeWebContentsView.instances).toHaveLength(2);
 		expect(partitionOf(1)).toBe(MULTICA_CLOUD_PARTITION);
 		expect(partitionOf(1)).not.toBe(MULTICA_PARTITION);
-		expect(t.view().webContents.loadURL).toHaveBeenCalledExactlyOnceWith(BUNDLE.rendererUrl);
+		expect(t.view().webContents.loadURL).toHaveBeenCalledExactlyOnceWith(RENDERER_URL);
 		const event = t.multicaEvent();
 		t.view().webContents.ipc.emit("runtime-config:get", event);
 		expect(event.returnValue).toMatchObject({
@@ -1152,7 +1201,7 @@ describe("multica view host: choosing the server", () => {
 		await save(t, { mode: "cloud", customUrl: URL });
 		const callback = vi.fn();
 
-		FakeWebContents.lastHeaderHandler?.({ url: "wss://api.multica.ai/ws", requestHeaders: { Origin: "null" } }, callback);
+		FakeWebContents.lastHeaderHandler?.({ url: "wss://api.multica.ai/ws", requestHeaders: { Origin: "ao-multica://renderer" } }, callback);
 
 		expect(callback).toHaveBeenCalledExactlyOnceWith({ requestHeaders: { Origin: "https://multica.ai" } });
 	});
@@ -1377,7 +1426,7 @@ describe("multica view host: a stale document after a URL change", () => {
 		const newView = t.view();
 		oldView.webContents.emit("did-finish-load");
 		expect(t.host.getState().status).toBe("loading");
-		oldView.webContents.emit("did-fail-load", {}, -6, "ERR_FILE_NOT_FOUND", BUNDLE.rendererUrl, true);
+		oldView.webContents.emit("did-fail-load", {}, -6, "ERR_FILE_NOT_FOUND", RENDERER_URL, true);
 		oldView.webContents.emit("render-process-gone", {}, { reason: "crashed" });
 
 		expect(newView).not.toBe(oldView);

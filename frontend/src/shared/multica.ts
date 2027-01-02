@@ -14,12 +14,23 @@ export const MULTICA_PARTITION = "persist:ao-multica";
 
 /**
  * Multica's own desktop app runs its renderer with webSecurity off because the
- * built renderer is a file:// page that calls the Multica API cross-origin.
+ * built renderer calls the Multica API cross-origin.
  * Kept on here until a live run proves it is needed; if it is turned off it
  * applies only to the Multica view (own partition, navigation pinned to the
  * built bundle, every permission denied).
  */
 export const MULTICA_WEB_SECURITY = true;
+
+/**
+ * The built renderer is served from this privileged scheme, not file://. A
+ * packaged app ships with the GrantFileProtocolExtraPrivileges fuse off, so a
+ * file:// page gets an opaque origin and every module script it loads is
+ * blocked by CORS. Only the Multica partition handles the scheme.
+ */
+export const MULTICA_RENDERER_SCHEME = "ao-multica";
+export const MULTICA_RENDERER_HOST = "renderer";
+export const MULTICA_RENDERER_ORIGIN = `${MULTICA_RENDERER_SCHEME}://${MULTICA_RENDERER_HOST}`;
+export const MULTICA_RENDERER_URL = `${MULTICA_RENDERER_ORIGIN}/index.html`;
 
 // Sent by the main process when the "toggle-multica" shortcut fires, so the
 // renderer can run the same toggle path as the sidebar button.
@@ -227,7 +238,7 @@ function hashOrigin(value: string): string {
 
 /**
  * One partition per server so a sign-in for one server is never offered to
- * another (the file:// renderer keeps its token in localStorage, which belongs
+ * another (the renderer keeps its token in localStorage, which belongs
  * to the partition). The original partition stays with the default local server
  * so existing sign-ins survive.
  */
@@ -380,28 +391,51 @@ export function parseMulticaDeepLink(raw: string): MulticaDeepLink | null {
 	return null;
 }
 
+/** The configured API origin, when `url` is an http(s) or ws(s) request to it. */
+function isMulticaApiRequest(url: string, config: MulticaRuntimeConfig): boolean {
+	try {
+		const target = new URL(url);
+		if (target.protocol === "ws:" || target.protocol === "wss:") target.protocol = target.protocol === "wss:" ? "https:" : "http:";
+		if (target.protocol !== "http:" && target.protocol !== "https:") return false;
+		return target.origin === new URL(config.apiUrl).origin;
+	} catch {
+		return false;
+	}
+}
+
 /**
- * The built renderer is a file:// page, so its WebSocket handshake carries
- * `Origin: file://` (or `null`), which a Multica server only accepts if its
- * allowlist says so.
- * For a handshake to the configured API origin, presents the Multica app origin
- * (which the server already trusts) instead. Everything else is left alone.
+ * The renderer's `ao-multica://renderer` origin is not one a Multica server
+ * trusts: it checks Origin by exact match against `FRONTEND_ORIGIN`/
+ * `CORS_ALLOWED_ORIGINS`, answering 403 to a WebSocket handshake and leaving
+ * CORS headers off REST replies. For a request from the renderer to the
+ * configured API origin, presents the Multica app origin (which the server
+ * already trusts) instead. Everything else is left alone.
  */
-export function multicaWebSocketHeaders(
+export function multicaRequestHeaders(
 	requestUrl: string,
 	headers: Record<string, string>,
 	config: MulticaRuntimeConfig | null,
 ): Record<string, string> {
 	const originKey = Object.keys(headers).find((key) => key.toLowerCase() === "origin");
-	if (!originKey || (headers[originKey] !== "null" && headers[originKey] !== "file://")) return headers;
-	if (!config) return headers;
-	try {
-		const target = new URL(requestUrl);
-		if (target.protocol !== "ws:" && target.protocol !== "wss:") return headers;
-		target.protocol = target.protocol === "wss:" ? "https:" : "http:";
-		if (target.origin !== new URL(config.apiUrl).origin) return headers;
-	} catch {
-		return headers;
-	}
+	if (!originKey || headers[originKey] !== MULTICA_RENDERER_ORIGIN || !config) return headers;
+	if (!isMulticaApiRequest(requestUrl, config)) return headers;
 	return { ...headers, [originKey]: config.appUrl };
+}
+
+/**
+ * The other half of `multicaRequestHeaders`: the API then allows the app
+ * origin, which the renderer's own CORS check would refuse, so a reply from the
+ * configured API origin that allows exactly the app origin is handed to the
+ * renderer as allowing its own. Returns null when nothing changes.
+ */
+export function multicaResponseHeaders(
+	responseUrl: string,
+	headers: Record<string, string[]> | undefined,
+	config: MulticaRuntimeConfig | null,
+): Record<string, string[]> | null {
+	if (!headers || !config || !isMulticaApiRequest(responseUrl, config)) return null;
+	const allowKey = Object.keys(headers).find((key) => key.toLowerCase() === "access-control-allow-origin");
+	const allowed = allowKey ? headers[allowKey] : undefined;
+	if (!allowKey || allowed?.length !== 1 || allowed[0] !== config.appUrl) return null;
+	return { ...headers, [allowKey]: [MULTICA_RENDERER_ORIGIN] };
 }
